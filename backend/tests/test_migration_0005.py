@@ -287,6 +287,7 @@ def test_migration_0005_fresh_db_schema_indexes_and_constraints(tmp_path: Path) 
             "0009_m6b_hitl_actions_skills.sql",
             "0010_m7_preferences_telegram.sql",
             "0011_record_position.sql",
+            "0012_source_empty_since.sql",
         }
         assert run_migrations(conn, migrations_dir=DEFAULT_MIGRATIONS_DIR) == []
         assert _read_fk_pragma(conn) == 1

@@ -617,6 +617,19 @@ function renderIncidentEvent(
       );
       break;
     }
+    case "empty_streak": {
+      const emptyHours = getPositiveSafeInt(event.after?.["hours"]) ?? 72;
+      heading =
+        locale === "en"
+          ? `The page has been empty for ${formatCount(emptyHours, locale)} hours.`
+          : `Sayfa ${formatCount(emptyHours, locale)} saattir boş.`;
+      description = tx(
+        'Bu kaynakta daha önce kayıt vardı. Liste gerçekten boş olabilir ya da site değişmiş olabilir; sayfayı açıp kontrol edin. Kayıtlar yeniden göründüğünde kaynak kendiliğinden Sağlıklı durumuna döner.',
+        "This source used to have records. The list may really be empty, or the site may have changed; open the page to check. When records appear again, the source returns to Healthy on its own.",
+        locale,
+      );
+      break;
+    }
     case "repair_exhausted":
       heading = tx(
         "Otomatik onarım tamamlanamadı.",

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 from dataclasses import FrozenInstanceError
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast, get_args
 
@@ -11,6 +12,7 @@ import pytest
 
 import faren.sources as sources_pkg
 from faren.radar.models import HealthState
+from faren.sources.empty_streak import should_escalate_empty_streak
 from faren.sources.health import (
     DEFAULT_SUSPECT_ESCALATION_THRESHOLD,
     HealthTransition,
@@ -517,3 +519,28 @@ def test_health_module_is_pure_with_zero_io_or_forbidden_imports() -> None:
         assert not mod.startswith(forbidden_prefixes), (
             f"Forbidden domain import in health.py: {mod}"
         )
+
+
+_NOW_STREAK = datetime(2026, 12, 22, 12, 0, 0, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("empty_for", "expected"),
+    [(timedelta(hours=73), True), (timedelta(hours=72), True), (timedelta(hours=71), False)],
+)
+def test_empty_streak_escalates_only_after_the_window(empty_for: timedelta, expected: bool) -> None:
+    assert (
+        should_escalate_empty_streak(empty_since=_NOW_STREAK - empty_for, now=_NOW_STREAK)
+        is expected
+    )
+
+
+def test_empty_streak_without_start_never_escalates() -> None:
+    assert should_escalate_empty_streak(empty_since=None, now=_NOW_STREAK) is False
+
+
+def test_empty_streak_outcome_escalates_once() -> None:
+    first = compute_next_health("healthy", 0, outcome="empty_streak")
+    assert (first.next_state, first.emit_escalation_event) == ("needs_attention", True)
+    second = compute_next_health("needs_attention", 1, outcome="empty_streak")
+    assert (second.next_state, second.emit_escalation_event) == ("needs_attention", False)

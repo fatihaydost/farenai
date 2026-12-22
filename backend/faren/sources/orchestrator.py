@@ -62,6 +62,7 @@ from faren.records.diff import DiffOutcome, compute_record_diff
 from faren.records.models import Expectations, Record, RecordSchema, validate_record_batch
 from faren.records.quarantine import AnomalyKind, evaluate_run_anomaly
 from faren.sandbox.base import SandboxRequest, SandboxRunner, SandboxStatus, SnapshotReader
+from faren.sources.empty_streak import should_escalate_empty_streak
 from faren.sources.health import (
     DEFAULT_SUSPECT_ESCALATION_THRESHOLD,
     HealthTransition,
@@ -1277,6 +1278,7 @@ class SourceRunOrchestrator:
                         "health_state": "healthy",
                         "consecutive_suspect_runs": 0,
                         "repair_attempts_for_incident": 0,
+                        "empty_since": None,
                         "consecutive_fetch_errors": next_fetch_errors,
                         "last_run_at": finished_at,
                         "last_healthy_at": finished_at,
@@ -3017,6 +3019,8 @@ class SourceRunOrchestrator:
 
                 events_to_persist: list[ChangeEvent]
                 run_status: RunStatus
+                next_empty_since = current_source.empty_since
+                confirmed_empty = False
                 if (
                     decision.kind == "low_record_suspect"
                     and health_canary_result is not None
@@ -3024,6 +3028,15 @@ class SourceRunOrchestrator:
                 ):
                     effective_apply_diff = True
                     outcome: M1RunOutcome = health_canary_result.outcome
+                    if outcome == "empty_ok":
+                        confirmed_empty = True
+                        # Only sources that ever had records can be suspiciously empty.
+                        if next_empty_since is None and previous_records:
+                            next_empty_since = finished_at
+                        if should_escalate_empty_streak(
+                            empty_since=next_empty_since, now=finished_at
+                        ):
+                            outcome = "empty_streak"
                     transition = compute_next_health(
                         current_source.health_state,
                         current_source.consecutive_suspect_runs,
@@ -3033,6 +3046,29 @@ class SourceRunOrchestrator:
                     run_status = "ok"
                     events_to_persist = list(diff.change_events)
                     effective_error_message = None
+                    if outcome == "empty_streak" and next_empty_since is not None:
+                        run_status = "needs_attention"
+                        empty_hours = int((finished_at - next_empty_since).total_seconds() // 3600)
+                        effective_error_message = f"empty_streak: no records for {empty_hours} h"
+                        if transition.emit_escalation_event:
+                            events_to_persist.append(
+                                ChangeEvent(
+                                    event_id=self._new_id(finished_at),
+                                    source_id=current_source.source_id,
+                                    run_id=run_id,
+                                    record_key=None,
+                                    kind="incident",
+                                    changed_fields=[],
+                                    before=None,
+                                    after={
+                                        "reason": "empty_streak",
+                                        "empty_since": next_empty_since.isoformat(),
+                                        "hours": empty_hours,
+                                    },
+                                    quarantined=True,
+                                    created_at=finished_at,
+                                )
+                            )
                 elif (
                     decision.kind == "low_record_suspect"
                     and health_canary_result is not None
@@ -3243,10 +3279,17 @@ class SourceRunOrchestrator:
                     current_source.created_at,
                     current_source.updated_at,
                 )
+                if transition.next_state == "healthy" and not confirmed_empty:
+                    next_empty_since = None
+                # An empty page is no reference: keep the last page that still had records.
+                keeps_healthy_bundle = transition.next_state != "healthy" or (
+                    confirmed_empty and current_source.last_healthy_bundle_id is not None
+                )
                 updated_source = current_source.model_copy(
                     update={
                         "graduation_state": next_graduation_state,
                         "probation_verified_runs": next_probation_verified_runs,
+                        "empty_since": next_empty_since,
                         "health_state": transition.next_state,
                         "baseline_established": (
                             True if effective_apply_diff else current_source.baseline_established
@@ -3264,9 +3307,9 @@ class SourceRunOrchestrator:
                             else current_source.last_healthy_at
                         ),
                         "last_healthy_bundle_id": (
-                            bundle.bundle_id
-                            if transition.next_state == "healthy"
-                            else current_source.last_healthy_bundle_id
+                            current_source.last_healthy_bundle_id
+                            if keeps_healthy_bundle
+                            else bundle.bundle_id
                         ),
                         "consecutive_fetch_errors": next_fetch_errors,
                         "next_run_at": next_run_at,

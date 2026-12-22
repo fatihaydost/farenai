@@ -1676,4 +1676,34 @@ describe("StateBanner", () => {
     );
     expect(container.textContent).not.toContain("shadow_low_key_overlap");
   });
+
+  it("shows the empty-streak banner instead of the uncertain-checks text", () => {
+    const at = "2026-12-10T10:00:00.000000Z";
+    const detail = makeSourceDetail({
+      health_state: "needs_attention",
+      is_stale: true,
+      last_run_at: at,
+      last_healthy_at: "2026-12-10T09:00:00.000000Z",
+      last_run_status: "needs_attention",
+    });
+    const incident = makeChangeEvent({
+      event_id: "evt_empty",
+      run_id: "run_empty",
+      record_key: null,
+      kind: "incident",
+      changed_fields: [],
+      before: null,
+      after: { reason: "empty_streak", hours: 73 },
+      quarantined: true,
+      created_at: at,
+    });
+    const { container } = render(
+      <StateBanner
+        detail={detail}
+        operationalState={deriveState(detail, [incident])}
+      />,
+    );
+    const banner = container.querySelector('[data-banner="empty-streak"]');
+    expect(banner).toHaveTextContent("Bu sayfa günlerdir boş.");
+  });
 });

@@ -129,7 +129,7 @@ _SOURCE_SELECT_COLUMNS: str = (
     "probation_verified_runs, probation_required_runs, last_healthy_bundle_id, "
     "last_run_at, last_healthy_at, created_at, updated_at, "
     "radar_id, schedule_enabled, schedule_interval_s, next_run_at, "
-    "consecutive_fetch_errors, notify_on_gone, repair_attempts_for_incident"
+    "consecutive_fetch_errors, notify_on_gone, repair_attempts_for_incident, empty_since"
 )
 _REPAIR_ATTEMPT_SELECT_COLUMNS: str = (
     "attempt_id, source_id, run_id, from_spec_version, to_spec_version, trigger_reason, "
@@ -561,6 +561,7 @@ class SourceRow(BaseModel):
     consecutive_fetch_errors: int = Field(default=0, ge=0)
     notify_on_gone: bool = False
     repair_attempts_for_incident: int = Field(default=0, ge=0)
+    empty_since: UtcDatetime | None = None
     created_at: UtcDatetime
     updated_at: UtcDatetime
 
@@ -1104,6 +1105,7 @@ def _row_to_source(row: sqlite3.Row) -> SourceRow:
     last_bundle_raw = row["last_healthy_bundle_id"]
     radar_id_raw = row["radar_id"]
     next_run_raw = row["next_run_at"]
+    empty_since_raw = row["empty_since"]
     return SourceRow(
         source_id=str(row["source_id"]),
         name=str(row["name"]),
@@ -1128,6 +1130,7 @@ def _row_to_source(row: sqlite3.Row) -> SourceRow:
         consecutive_fetch_errors=int(row["consecutive_fetch_errors"]),
         notify_on_gone=bool(row["notify_on_gone"]),
         repair_attempts_for_incident=int(row["repair_attempts_for_incident"]),
+        empty_since=parse_sqlite_utc(str(empty_since_raw)) if empty_since_raw is not None else None,
         created_at=parse_sqlite_utc(str(row["created_at"])),
         updated_at=parse_sqlite_utc(str(row["updated_at"])),
     )
@@ -1413,9 +1416,10 @@ class SourceRepository:
                 consecutive_fetch_errors,
                 notify_on_gone,
                 repair_attempts_for_incident,
+                empty_since,
                 created_at,
                 updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 source.source_id,
@@ -1443,6 +1447,7 @@ class SourceRepository:
                 source.consecutive_fetch_errors,
                 int(source.notify_on_gone),
                 source.repair_attempts_for_incident,
+                format_sqlite_utc(source.empty_since) if source.empty_since is not None else None,
                 format_sqlite_utc(source.created_at),
                 format_sqlite_utc(source.updated_at),
             ),
@@ -1782,6 +1787,7 @@ class SourceRepository:
                 consecutive_fetch_errors = ?,
                 notify_on_gone = ?,
                 repair_attempts_for_incident = ?,
+                empty_since = ?,
                 updated_at = ?
             WHERE source_id = ?
             """,
@@ -1818,6 +1824,11 @@ class SourceRepository:
                 validated.consecutive_fetch_errors,
                 int(validated.notify_on_gone),
                 validated.repair_attempts_for_incident,
+                (
+                    format_sqlite_utc(validated.empty_since)
+                    if validated.empty_since is not None
+                    else None
+                ),
                 format_sqlite_utc(validated.updated_at),
                 validated.source_id,
             ),
