@@ -109,6 +109,9 @@ MAX_REPAIR_SHADOW_FETCHES_PER_ATTEMPT: int = 2
 DEFAULT_REPAIR_TURN_DEADLINE_S: float = 45.0
 MIN_SHADOW_FILL_RATE: float = 0.8
 DEFAULT_MIN_KEY_OVERLAP: float = 0.6
+MIN_SHADOW_FIELD_AGREEMENT: float = 0.9
+MIN_SHADOW_SINGLE_FIELD_AGREEMENT: float = 0.5
+MERGED_FIELD_MIN_SHARE: float = 0.5
 
 _MAX_DETAIL_CHARS: int = 300
 _MIN_REMAINING_RETRY_WINDOW_S: float = 2.0
@@ -203,6 +206,7 @@ class ShadowRunEvaluation:
     shadow_record_count: int | None = None
     shadow_fill_rate: float | None = None
     shadow_overlap_score: float | None = None
+    shadow_field_agreement: float | None = None
     feedback: str = ""
     detail: str = ""
 
@@ -254,6 +258,86 @@ def compute_key_overlap(
     if not healthy_active_keys:
         return 1.0
     return len(candidate_keys & healthy_active_keys) / len(healthy_active_keys)
+
+
+def _comparable_field_value(value: Any, field_type: str) -> Any:
+    """Normalize a field value so formatting noise never counts as a disagreement."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        text = " ".join(value.split()).casefold()
+        return text.rstrip("/") if field_type == "url" else text
+    return value
+
+
+def compute_field_agreement(
+    candidate: Mapping[str, Mapping[str, Any]],
+    healthy: Mapping[str, Mapping[str, Any]],
+    schema: RecordSchema,
+) -> tuple[float | None, tuple[str, ...]]:
+    """Share of equal field values over shared keys, plus fields below the agreement floor.
+
+    Returns ``(None, ())`` with fewer than two shared keys: one record proves nothing.
+    """
+    shared = candidate.keys() & healthy.keys()
+    if len(shared) < 2 or not schema.fields:
+        return None, ()
+    rates: dict[str, float] = {}
+    for field in schema.fields:
+        equal = sum(
+            _comparable_field_value(candidate[key].get(field.name), field.type)
+            == _comparable_field_value(healthy[key].get(field.name), field.type)
+            for key in shared
+        )
+        rates[field.name] = equal / len(shared)
+    low = tuple(name for name, rate in rates.items() if rate < MIN_SHADOW_FIELD_AGREEMENT)
+    return sum(rates.values()) / len(rates), low
+
+
+def _field_agreement_too_low(
+    agreement: float,
+    candidate: Mapping[str, Mapping[str, Any]],
+    healthy: Mapping[str, Mapping[str, Any]],
+    schema: RecordSchema,
+) -> bool:
+    """Overall gate plus a per-field floor, so one wrong field cannot hide in a wide schema."""
+    if agreement < MIN_SHADOW_FIELD_AGREEMENT:
+        return True
+    return any(
+        (rate := compute_field_agreement(candidate, healthy, RecordSchema(fields=[field]))[0])
+        is not None
+        and rate < MIN_SHADOW_SINGLE_FIELD_AGREEMENT
+        for field in schema.fields
+    )
+
+
+def find_merged_text_fields(
+    candidate: Mapping[str, Mapping[str, Any]],
+    healthy: Mapping[str, Mapping[str, Any]],
+    schema: RecordSchema,
+) -> tuple[str, ...]:
+    """Text fields whose new values systematically wrap, or are cut out of, the stored values.
+
+    Used on the redesigned page itself, where values may have changed legitimately. A changed
+    value is not flagged; a stored title that reappears inside a longer one, in at least half of
+    the shared records, means the patch merged or split fields.
+    """
+    shared = candidate.keys() & healthy.keys()
+    if len(shared) < 2:
+        return ()
+    flagged: list[str] = []
+    for field in schema.fields:
+        if field.type != "str":
+            continue
+        contained = 0
+        for key in shared:
+            new = _comparable_field_value(candidate[key].get(field.name), field.type)
+            old = _comparable_field_value(healthy[key].get(field.name), field.type)
+            if isinstance(new, str) and isinstance(old, str) and new and old and new != old:
+                contained += old in new or new in old
+        if contained / len(shared) >= MERGED_FIELD_MIN_SHARE:
+            flagged.append(field.name)
+    return tuple(flagged)
 
 
 def _attempt_tokens(attempt: AttemptRecord) -> int:
@@ -488,6 +572,7 @@ class RepairerAgent:
         broken_extracted_count: int,
         last_healthy_bundle: SnapshotBundle | None,
         healthy_active_keys: frozenset[str],
+        healthy_active_records: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> ShadowRunEvaluation:
         if not isinstance(candidate_spec.extractor, ExtractorCode):
             raise RuntimeError(
@@ -627,6 +712,9 @@ class RepairerAgent:
         min_overlap = candidate_spec.expectations.min_key_overlap
         broken_keys = frozenset(key for key, _ in validated)
         overlap_score: float | None = None
+        field_agreement: float | None = None
+        healthy_records = healthy_active_records or {}
+        lh_records: dict[str, Mapping[str, Any]] | None = None
 
         if len(healthy_active_keys) >= 2:
             if trigger_reason == "key_drift":
@@ -675,6 +763,7 @@ class RepairerAgent:
                                 lh_keys = frozenset(key for key, _ in lh_validated)
                                 overlap_score = compute_key_overlap(lh_keys, healthy_active_keys)
                                 used_healthy_snapshot = True
+                                lh_records = dict(lh_validated)
 
                 if not used_healthy_snapshot:
                     overlap_score = compute_key_overlap(broken_keys, healthy_active_keys)
@@ -698,11 +787,56 @@ class RepairerAgent:
                     ),
                 )
 
+            # 4. Field values: a patch may keep every key and still merge two fields into one.
+            if lh_records is not None:
+                field_agreement, low_fields = compute_field_agreement(
+                    lh_records, healthy_records, candidate_spec.record_schema
+                )
+                if field_agreement is not None and _field_agreement_too_low(
+                    field_agreement, lh_records, healthy_records, candidate_spec.record_schema
+                ):
+                    names = ", ".join(low_fields)
+                    return ShadowRunEvaluation(
+                        passed=False,
+                        shadow_record_count=record_count,
+                        shadow_fill_rate=effective_fill,
+                        shadow_overlap_score=overlap_score,
+                        shadow_field_agreement=field_agreement,
+                        feedback=(
+                            "Field values on the last healthy snapshot disagree with stored "
+                            f"records for: {names} (agreement {field_agreement:.2f}, required "
+                            f"{MIN_SHADOW_FIELD_AGREEMENT:.2f}). Keep each field's meaning; do "
+                            "not merge or split fields."
+                        ),
+                        detail=(
+                            f"shadow_low_field_agreement ({field_agreement:.2f}, fields={names})"
+                        ),
+                    )
+            elif trigger_reason != "key_drift":
+                merged_fields = find_merged_text_fields(
+                    dict(validated), healthy_records, candidate_spec.record_schema
+                )
+                if merged_fields:
+                    names = ", ".join(merged_fields)
+                    return ShadowRunEvaluation(
+                        passed=False,
+                        shadow_record_count=record_count,
+                        shadow_fill_rate=effective_fill,
+                        shadow_overlap_score=overlap_score,
+                        feedback=(
+                            f"Values of these fields contain, or are cut out of, the stored "
+                            f"values: {names}. The page now shows several fields together; "
+                            "extract each field on its own, as before the redesign."
+                        ),
+                        detail=f"shadow_merged_field_values (fields={names})",
+                    )
+
         return ShadowRunEvaluation(
             passed=True,
             shadow_record_count=record_count,
             shadow_fill_rate=effective_fill,
             shadow_overlap_score=overlap_score,
+            shadow_field_agreement=field_agreement,
             detail="shadow_passed",
         )
 
@@ -719,6 +853,7 @@ class RepairerAgent:
         broken_error_detail: str = "",
         last_healthy_bundle: SnapshotBundle | None = None,
         healthy_active_keys: frozenset[str] = frozenset(),
+        healthy_active_records: Mapping[str, Mapping[str, Any]] | None = None,
         prior_attempt_feedback: str | None = None,
         attempt_deadline_s: float = MAX_REPAIR_ATTEMPT_DEADLINE_S,
     ) -> RepairAttemptOutcome:
@@ -1122,6 +1257,7 @@ class RepairerAgent:
                         broken_extracted_count=broken_extracted_count,
                         last_healthy_bundle=last_healthy_bundle,
                         healthy_active_keys=healthy_active_keys,
+                        healthy_active_records=healthy_active_records,
                     )
                     if shadow.shadow_overlap_score is not None:
                         last_overlap = shadow.shadow_overlap_score
@@ -1222,6 +1358,7 @@ class _ClaimedRepairContext:
     broken_bundle: SnapshotBundle
     last_healthy_bundle: SnapshotBundle | None
     healthy_active_keys: frozenset[str]
+    healthy_active_records: Mapping[str, Mapping[str, Any]]
     previous_health_state: Literal[
         "healthy", "suspect", "confirmed_drift", "repairing", "probation", "needs_attention"
     ]
@@ -1763,6 +1900,7 @@ class RepairerService:
                     broken_bundle=broken_snap.bundle,
                     last_healthy_bundle=last_healthy_bundle,
                     healthy_active_keys=healthy_keys,
+                    healthy_active_records={rec.record_key: rec.data for rec in active_records},
                     previous_health_state=previous_health,
                     used_today_after_claim=used_today + 1,
                 ),
@@ -2253,6 +2391,7 @@ class RepairerService:
                             broken_error_detail=broken_error_detail,
                             last_healthy_bundle=ctx.last_healthy_bundle,
                             healthy_active_keys=ctx.healthy_active_keys,
+                            healthy_active_records=ctx.healthy_active_records,
                             prior_attempt_feedback=prior_feedback,
                             attempt_deadline_s=attempt_budget_s,
                         )
