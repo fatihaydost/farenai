@@ -34,10 +34,16 @@ from faren.agent.dom_inspector import (
     UNTRUSTED_START,
     CleanedDomResult,
     collect_captured_xhr_grounding_text,
+    decode_snapshot_bytes,
     escape_untrusted_delimiters,
     is_pdf_document,
     load_and_clean_primary_document,
     wrap_untrusted_snapshot,
+)
+from faren.agent.layout_signature import (
+    LAYOUT_CHANGED_THRESHOLD,
+    compute_layout_signature,
+    known_layout_share,
 )
 from faren.agent.models import sanitize_single_line_summary
 from faren.agent.pdf_preview import (
@@ -399,6 +405,23 @@ def _build_user_message(
     )
 
 
+def _known_layout_share(reader: SnapshotReader, baseline: SnapshotReader) -> float | None:
+    """Compare raw page layouts; ``None`` (undecided) for non-HTML or unreadable snapshots."""
+    signatures: list[frozenset[str]] = []
+    for item in (reader, baseline):
+        doc = item.bundle.documents[0]
+        if "html" not in doc.content_type.lower():
+            return None
+        try:
+            raw = item.read_bytes(doc)
+        except (OSError, KeyError, ValueError):
+            return None
+        signatures.append(
+            compute_layout_signature(decode_snapshot_bytes(raw, content_type=doc.content_type))
+        )
+    return known_layout_share(signatures[0], signatures[1])
+
+
 class HealthCanary:
     """Grounded LLM triage of low/zero-record anomalies on healthy code extractors."""
 
@@ -462,8 +485,13 @@ class HealthCanary:
         extracted_count: int,
         budget_key: str | None = None,
         fetch_tier: FetchTier | None = None,
+        baseline_reader: SnapshotReader | None = None,
     ) -> HealthCanaryResult:
-        """Classify a low/zero-record anomaly as drift, genuine change, or inconclusive."""
+        """Classify a low/zero-record anomaly as drift, genuine change, or inconclusive.
+
+        With ``baseline_reader`` (the last healthy page), a page whose layout is mostly unknown is
+        ``confirmed_drift`` without an LLM call: models tend to call a redesigned page "empty".
+        """
         _require_non_blank(source_id, "source_id")
         validated_version = _require_int_at_least(spec_version, 1, "spec_version")
         extracted = _require_int_at_least(extracted_count, 0, "extracted_count")
@@ -515,6 +543,17 @@ class HealthCanary:
         else:
             snapshot = await asyncio.to_thread(_load_clean_and_fingerprint, reader)
         fingerprint = snapshot.dom_fingerprint
+
+        if baseline_reader is not None:
+            known = await asyncio.to_thread(_known_layout_share, reader, baseline_reader)
+            if known is not None and known < LAYOUT_CHANGED_THRESHOLD:
+                return HealthCanaryResult(
+                    outcome="confirmed_drift",
+                    dom_fingerprint=fingerprint,
+                    extracted_count=extracted,
+                    persist_check=True,
+                    detail=f"layout_changed known_share={known:.2f}",
+                )
 
         cached = await self._db.run(
             lambda conn: HealthCanaryCheckRepository.latest_cached_positive(

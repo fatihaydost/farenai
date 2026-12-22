@@ -469,19 +469,6 @@ def _raw(model: BaseModel, *, prompt_tokens: int, completion_tokens: int) -> Raw
     )
 
 
-def _items_present_verdict() -> RawLLMOutcome:
-    return _raw(
-        HealthCanaryVerdict(
-            items_present=True,
-            estimated_item_count=6,
-            sample_evidence=list(_V1_TITLES[:4]),
-            reason="The page still lists six scholarships in a grant table.",
-        ),
-        prompt_tokens=900,
-        completion_tokens=120,
-    )
-
-
 def _empty_verdict() -> RawLLMOutcome:
     return _raw(
         HealthCanaryVerdict(
@@ -988,7 +975,7 @@ async def _exercise_redesign_self_healing(
 ) -> None:
     db_path = servers.db_path
     router, fake_llm = _make_router(
-        canary_steps=[_items_present_verdict(), _probation_canary_v1_records()],
+        canary_steps=[_probation_canary_v1_records()],
         repairer_steps=[_propose(_redesign_patch())],
     )
 
@@ -1017,7 +1004,7 @@ async def _exercise_redesign_self_healing(
         first_seen = {rec.record_key: rec.first_seen for rec in baseline_active.records}
         assert sorted(first_seen) == _V1_KEYS
 
-        # 2. v3_redesign: v1 extractor yields 0 -> Health Canary (real cleaned DOM) confirms drift.
+        # 2. v3_redesign: v1 extractor yields 0 -> layout check confirms drift, 0 LLM.
         await _set_mode(client, fixture, "v3_redesign")
         sse_mark = len(sse.events)
         drift = await _run(client, faren, source_id)
@@ -1026,11 +1013,11 @@ async def _exercise_redesign_self_healing(
         assert drift.health_state == "confirmed_drift"
         assert drift.is_stale is True
         drift_status, drift_calls, drift_tokens = _run_cost(db_path, drift.run_id)
-        assert (drift_status, drift_calls, drift_tokens) == ("quarantined", 1, 1_020)
+        assert (drift_status, drift_calls, drift_tokens) == ("quarantined", 0, 0)
         checks = _canary_checks(db_path, source_id)
         assert [
             (row["outcome"], row["extracted_count"], row["estimated_count"]) for row in checks
-        ] == [("confirmed_drift", 0, 6)]
+        ] == [("confirmed_drift", 0, None)]
 
         # 3. Background Repairer: Attempt 1 patch_extractor_blocks -> shadow pass -> v2 probation.
         await sse.wait_for(
@@ -1123,7 +1110,7 @@ async def _exercise_redesign_self_healing(
         assert healed.repair_attempts_for_incident == 0
         healed_active = await _records(client, faren, source_id, "active")
         assert {rec.record_key: rec.first_seen for rec in healed_active.records} == first_seen
-        assert fake_llm.call_count == 3
+        assert fake_llm.call_count == 2
 
     # 5. Steady state on unchanged v3_redesign under ForbiddenLLM: $0.00.
     async with (
@@ -1140,7 +1127,7 @@ async def _exercise_redesign_self_healing(
         steady_detail = await _detail(client, faren, source_id)
         assert steady_detail.active_spec_version == 2
         assert steady_detail.repair_attempts_for_incident == 0
-    assert fake_llm.call_count == 3
+    assert fake_llm.call_count == 2
     assert len(_repair_attempts(db_path, source_id)) == 1
 
 

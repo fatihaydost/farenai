@@ -30,7 +30,9 @@ def _cards(titles: list[str]) -> str:
 
 
 def _known(baseline: str, current: str) -> float:
-    share = known_layout_share(compute_layout_signature(current), compute_layout_signature(baseline))
+    share = known_layout_share(
+        compute_layout_signature(current), compute_layout_signature(baseline)
+    )
     assert share is not None
     return share
 

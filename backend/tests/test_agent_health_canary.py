@@ -1074,3 +1074,103 @@ async def test_health_canary_truncated_dom_refuses_count_ok_and_empty_ok_but_all
     )
     res_drift = await _evaluate(_canary(llm_drift, db), html_text=large_html, extracted=0)
     assert res_drift.outcome == "confirmed_drift"
+
+
+# ---------------------------------------------------------------------------
+# Deterministic layout check against the last healthy page
+# ---------------------------------------------------------------------------
+
+_SITE_CHROME = (
+    '<header class="top"><nav class="menu"><ul class="links"><li class="item">'
+    '<a class="nav">Home</a></li></ul></nav></header>'
+)
+_CARDS_HTML = (
+    f'<html><body>{_SITE_CHROME}<main class="content"><h1 class="title">Grants</h1>'
+    '<ul class="cards"><li class="card"><a class="card-link">Graduate Robotics Fellowship</a>'
+    "</li></ul></main></body></html>"
+)
+_CARDS_EMPTY_HTML = (
+    f'<html><body>{_SITE_CHROME}<main class="content"><h1 class="title">Grants</h1>'
+    '<p class="none">There are currently no open calls. Please check back later.</p>'
+    "</main></body></html>"
+)
+_NEW_LAYOUT_HTML = (
+    '<html><body><div class="shell"><section class="grid"><table class="data"><tr class="row">'
+    '<td class="name"><a class="t">Graduate Robotics Fellowship</a></td></tr></table></section>'
+    "</div></body></html>"
+)
+
+
+def _empty_result() -> RouterResult[HealthCanaryVerdict]:
+    return _router_result(
+        _verdict(
+            items_present=False,
+            estimated=0,
+            evidence=["There are currently no open calls."],
+        )
+    )
+
+
+async def _evaluate_with_baseline(
+    canary: HealthCanary, *, html_text: str, baseline: SnapshotReader | None
+) -> HealthCanaryResult:
+    return await canary.evaluate(
+        source_id=_SOURCE_ID,
+        spec_version=_SPEC_VERSION,
+        reader=_make_reader(html_text),
+        schema=_schema(),
+        expectations=_expectations(),
+        extracted_count=0,
+        baseline_reader=baseline,
+    )
+
+
+async def test_layout_changed_short_circuits_llm(db: Database) -> None:
+    result = await _evaluate_with_baseline(
+        _canary(ForbiddenLLM(), db),
+        html_text=_NEW_LAYOUT_HTML,
+        baseline=_make_reader(_CARDS_HTML, bundle_id="bnd_base"),
+    )
+    assert result.outcome == "confirmed_drift"
+    assert result.detail.startswith("layout_changed")
+    assert (result.llm_calls, result.total_tokens, result.persist_check) == (0, 0, True)
+
+
+async def test_layout_change_overrides_a_cached_empty_verdict(db: Database) -> None:
+    fingerprint = _fingerprint_of(_NEW_LAYOUT_HTML)
+    await _seed_check(
+        db,
+        check_id="hc_old",
+        outcome="empty_ok",
+        extracted=0,
+        checked_at=_NOW - timedelta(hours=1),
+        fingerprint=fingerprint,
+    )
+    result = await _evaluate_with_baseline(
+        _canary(ForbiddenLLM(), db),
+        html_text=_NEW_LAYOUT_HTML,
+        baseline=_make_reader(_CARDS_HTML, bundle_id="bnd_base"),
+    )
+    assert result.outcome == "confirmed_drift"
+
+
+async def test_similar_layout_falls_through_to_llm(db: Database) -> None:
+    llm = _StubLLM([_empty_result()])
+    result = await _evaluate_with_baseline(
+        _canary(llm, db),
+        html_text=_CARDS_EMPTY_HTML,
+        baseline=_make_reader(_CARDS_HTML, bundle_id="bnd_base"),
+    )
+    assert len(llm.calls) == 1
+    assert result.outcome == "empty_ok"
+
+
+async def test_missing_or_unreadable_baseline_falls_through_to_llm(db: Database) -> None:
+    good = _make_reader(_CARDS_HTML, bundle_id="bnd_gone")
+    unreadable = SnapshotReader.from_mapping(good.bundle, {})
+    for baseline in (None, unreadable):
+        llm = _StubLLM([_empty_result()])
+        await _evaluate_with_baseline(
+            _canary(llm, db), html_text=_NEW_LAYOUT_HTML, baseline=baseline
+        )
+        assert len(llm.calls) == 1

@@ -335,6 +335,7 @@ class HealthCanaryProtocol(Protocol):
         extracted_count: int,
         budget_key: str | None = None,
         fetch_tier: FetchTier | None = None,
+        baseline_reader: SnapshotReader | None = None,
     ) -> HealthCanaryResult:
         """Triage a low/zero-record anomaly on a baseline-established code extractor."""
         ...
@@ -2065,17 +2066,27 @@ class SourceRunOrchestrator:
 
         def _load_preview(
             conn: sqlite3.Connection,
-        ) -> tuple[SourceRow | None, list[Record], list[int]]:
+        ) -> tuple[SourceRow | None, list[Record], list[int], SnapshotBundle | None]:
             cur = SourceRepository.get(conn, source.source_id)
             if cur is None:
-                return None, [], []
+                return None, [], [], None
             prev_recs = RecordRepository.list_all(conn, cur.source_id, status="all")
             recent = RunRepository.recent_healthy_record_counts(
                 conn, cur.source_id, limit=_ROLLING_MEDIAN_WINDOW
             )
-            return cur, prev_recs, recent
+            healthy_bundle: SnapshotBundle | None = None
+            if cur.last_healthy_bundle_id is not None:
+                snap = SnapshotRepository.get(conn, cur.last_healthy_bundle_id)
+                if snap is not None and snap.source_id == cur.source_id:
+                    healthy_bundle = snap.bundle
+            return cur, prev_recs, recent, healthy_bundle
 
-        current_source, previous_records, recent_counts = await self._db.run(_load_preview)
+        (
+            current_source,
+            previous_records,
+            recent_counts,
+            healthy_bundle,
+        ) = await self._db.run(_load_preview)
         if (
             current_source is None
             or not current_source.baseline_established
@@ -2115,6 +2126,12 @@ class SourceRunOrchestrator:
             return None
 
         reader: SnapshotReader = await asyncio.to_thread(open_reader_fn, bundle)
+        baseline_reader: SnapshotReader | None = None
+        if healthy_bundle is not None:
+            try:
+                baseline_reader = await asyncio.to_thread(open_reader_fn, healthy_bundle)
+            except (OSError, ValueError):
+                baseline_reader = None  # pruned from disk: decide without the layout check
         return await self._health_canary.evaluate(
             source_id=current_source.source_id,
             spec_version=spec.version,
@@ -2124,6 +2141,7 @@ class SourceRunOrchestrator:
             extracted_count=len(validated_records),
             budget_key=f"source:{current_source.source_id}",
             fetch_tier=spec.fetch_plan.tier,
+            baseline_reader=baseline_reader,
         )
 
     async def _evaluate_probation_outside_tx(
