@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import math
+import re
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
@@ -46,7 +47,13 @@ from faren.llm.rate_limit import (
     api_key_fingerprint,
 )
 from faren.llm.redaction import redact_secrets
+from faren.llm.strict_schema import (
+    NotStrictExpressibleError,
+    build_strict_schema,
+    unwrap_strict_payload,
+)
 
+_SCHEMA_NAME_RE: re.Pattern[str] = re.compile(r"[^A-Za-z0-9_-]")
 _PERMANENT_CLIENT_ERROR_CODES: frozenset[int] = frozenset({401, 402, 404})
 DEFAULT_TELEMETRY_MAXLEN: int = 1000
 
@@ -235,15 +242,27 @@ def _build_response_format(
     if target.uses_fenced_fallback:
         return None
     if target.response_format_mode == "json_schema":
+        try:
+            schema = build_strict_schema(response_model)
+        except NotStrictExpressibleError:
+            return {"type": "json_object"}
         return {
             "type": "json_schema",
             "json_schema": {
-                "name": response_model.__name__,
-                "schema": response_model.model_json_schema(),
+                "name": _SCHEMA_NAME_RE.sub("_", response_model.__name__)[:64],
+                "schema": schema,
                 "strict": True,
             },
         }
     return {"type": "json_object"}
+
+
+def _is_schema_rejection(exc: TransportError, response_format: Mapping[str, Any] | None) -> bool:
+    """True when a provider answered HTTP 400 because of the ``json_schema`` we sent."""
+    if response_format is None or response_format.get("type") != "json_schema":
+        return False
+    text = str(exc).lower()
+    return exc.status_code == 400 and ("response_format" in text or "json_schema" in text)
 
 
 def _prepare_messages_for_target(
@@ -575,6 +594,7 @@ class LLMRouter:
         )
         self._sleep: Callable[[float], Awaitable[None]] = sleep_fn or asyncio.sleep
         self._rpm_limiter: KeyedRpmLimiter | None = rpm_limiter
+        self._rejected_schemas: set[tuple[str, str, str]] = set()
         self._telemetry: deque[AttemptRecord] = deque(maxlen=DEFAULT_TELEMETRY_MAXLEN)
 
     @property
@@ -833,6 +853,14 @@ class LLMRouter:
                 effective_max_tokens = max_tokens if max_tokens is not None else target.max_tokens
                 use_fenced = target.uses_fenced_fallback
                 response_format = _build_response_format(target, response_model)
+                schema_key = (target.name, target.model, response_model.__name__)
+                format_fallback = (
+                    response_format is not None
+                    and response_format["type"] == "json_schema"
+                    and schema_key in self._rejected_schemas
+                )
+                if format_fallback:
+                    response_format = {"type": "json_object"}
 
                 while network_attempts < hard_cap:
                     # Re-check billing guard right before RPM/budget/transport (R7d).
@@ -865,6 +893,7 @@ class LLMRouter:
                                 attempt_number=len(attempts) + 1,
                                 status="rate_limited_local",
                                 used_fenced_fallback=use_fenced,
+                                response_format_fallback=format_fallback,
                                 error_type=type(rpm_exc).__name__,
                                 error_message=rpm_msg,
                             )
@@ -1022,12 +1051,24 @@ class LLMRouter:
                             latency_ms=latency_ms,
                             http_status=http_status,
                             used_fenced_fallback=use_fenced,
+                            response_format_fallback=format_fallback,
                             error_type=type(transport_exc).__name__,
                             error_message=str(scrubbed_transport_exc),
                         )
                         attempts.append(err_record)
                         self._telemetry.append(err_record)
                         last_error = scrubbed_transport_exc
+                        if _is_schema_rejection(transport_exc, response_format):
+                            # Our request shape was refused, the provider is fine: no breaker hit.
+                            self._rejected_schemas.add(schema_key)
+                            response_format = {"type": "json_object"}
+                            format_fallback = True
+                            _logger.warning(
+                                "LLM target %s rejected json_schema for %s; using json_object",
+                                target.name,
+                                response_model.__name__,
+                            )
+                            continue
                         if open_now:
                             self._circuit_breaker.open_immediately(target.name)
                             permanent_failed_targets.add(target.name)
@@ -1066,6 +1107,7 @@ class LLMRouter:
                             finish_reason=normalized_finish,
                             http_status=200,
                             used_fenced_fallback=use_fenced,
+                            response_format_fallback=format_fallback,
                             error_type=type(provider_exc).__name__,
                             error_message=err_msg,
                         )
@@ -1102,6 +1144,7 @@ class LLMRouter:
                             finish_reason=normalized_finish,
                             http_status=200,
                             used_fenced_fallback=use_fenced,
+                            response_format_fallback=format_fallback,
                             error_type="LLMTruncationError",
                             error_message=trunc_msg,
                         )
@@ -1120,6 +1163,8 @@ class LLMRouter:
                     # and ValidationError trigger feedback; infrastructure errors propagate.
                     try:
                         json_payload = extract_json_payload(outcome.text)
+                        if response_format is not None and response_format["type"] == "json_schema":
+                            json_payload = unwrap_strict_payload(json_payload)
                         parsed: T = response_model.model_validate_json(json_payload)
                         validator_result: Any = None
                         if validator is not None:
@@ -1161,6 +1206,7 @@ class LLMRouter:
                             finish_reason=normalized_finish,
                             http_status=200,
                             used_fenced_fallback=use_fenced,
+                            response_format_fallback=format_fallback,
                             error_type=type(exc).__name__,
                             error_message=val_msg,
                         )
@@ -1222,6 +1268,7 @@ class LLMRouter:
                         finish_reason=normalized_finish,
                         http_status=200,
                         used_fenced_fallback=use_fenced,
+                        response_format_fallback=format_fallback,
                     )
                     attempts.append(ok_record)
                     self._telemetry.append(ok_record)
