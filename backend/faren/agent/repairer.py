@@ -834,7 +834,8 @@ class RepairerAgent:
                             f"shadow_low_field_agreement ({field_agreement:.2f}, fields={names})"
                         ),
                     )
-            elif trigger_reason != "key_drift":
+            # The new page needs its own check: a patch can be right on the old layout only.
+            if trigger_reason != "key_drift":
                 merged_fields = find_merged_text_fields(
                     dict(validated), healthy_records, candidate_spec.record_schema
                 )
@@ -845,6 +846,7 @@ class RepairerAgent:
                         shadow_record_count=record_count,
                         shadow_fill_rate=effective_fill,
                         shadow_overlap_score=overlap_score,
+                        shadow_field_agreement=field_agreement,
                         feedback=(
                             f"Values of these fields contain, are cut out of, or come from "
                             f"another field than the stored values: {names}. The page now shows "

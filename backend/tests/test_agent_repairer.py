@@ -1695,3 +1695,19 @@ def test_field_filled_from_another_field_is_flagged() -> None:
     same = {k: {"acronym": k, "title": k} for k in healthy}
     assert find_merged_text_fields(swapped, healthy, schema) == ("title",)
     assert find_merged_text_fields(same, same, schema) == ()
+
+
+async def test_shadow_checks_the_new_page_even_when_the_old_page_replay_agrees(
+    tmp_path: Path,
+) -> None:
+    # Correct on the old layout, but the title is glued to the code on the redesigned page.
+    code = _COMPATIBLE_DUAL_CODE.replace(
+        _TITLE_LINE,
+        '"title": link.get_text(strip=True) if card.name == "article" '
+        'else str(code) + " " + link.get_text(strip=True),',
+    )
+    result, _ = await _shadow_eval(
+        tmp_path, code=code, broken_html=render_fixture_html("v3_redesign")
+    )
+    assert result.passed is False
+    assert result.detail.startswith("shadow_merged_field_values")
