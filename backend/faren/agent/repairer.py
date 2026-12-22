@@ -350,7 +350,13 @@ def find_merged_text_fields(
             new = _comparable_field_value(candidate[key].get(field.name), field.type)
             old = _comparable_field_value(healthy[key].get(field.name), field.type)
             if isinstance(new, str) and isinstance(old, str) and new and old and new != old:
-                contained += _is_text_part(old, new) or _is_text_part(new, old)
+                # A value copied from another field ("title" now holds the code) is as wrong.
+                copied = any(
+                    other.name != field.name
+                    and new == _comparable_field_value(healthy[key].get(other.name), other.type)
+                    for other in schema.fields
+                )
+                contained += copied or _is_text_part(old, new) or _is_text_part(new, old)
         if contained / len(shared) >= MERGED_FIELD_MIN_SHARE:
             flagged.append(field.name)
     return tuple(flagged)
@@ -840,9 +846,10 @@ class RepairerAgent:
                         shadow_fill_rate=effective_fill,
                         shadow_overlap_score=overlap_score,
                         feedback=(
-                            f"Values of these fields contain, or are cut out of, the stored "
-                            f"values: {names}. The page now shows several fields together; "
-                            "extract each field on its own, as before the redesign."
+                            f"Values of these fields contain, are cut out of, or come from "
+                            f"another field than the stored values: {names}. The page now shows "
+                            "several fields together; extract each field on its own, with the "
+                            "same meaning as before the redesign."
                         ),
                         detail=f"shadow_merged_field_values (fields={names})",
                     )

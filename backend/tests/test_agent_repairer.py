@@ -1681,3 +1681,17 @@ def test_short_labels_that_grow_are_not_merged_fields(old: str, new: str) -> Non
     healthy = {f"k{i}": {"title": old, "url": f"https://x/{i}"} for i in range(4)}
     candidate = {k: {**v, "title": new} for k, v in healthy.items()}
     assert find_merged_text_fields(candidate, healthy, _two_field_schema()) == ()
+
+
+def test_field_filled_from_another_field_is_flagged() -> None:
+    schema = RecordSchema(
+        fields=[
+            FieldDef(name="acronym", type="str", required=True),
+            FieldDef(name="title", type="str", required=True),
+        ]
+    )
+    healthy = {f"C{i}": {"acronym": f"C{i}", "title": f"Conference number {i}"} for i in range(4)}
+    swapped = {k: {**v, "title": v["acronym"]} for k, v in healthy.items()}
+    same = {k: {"acronym": k, "title": k} for k in healthy}
+    assert find_merged_text_fields(swapped, healthy, schema) == ("title",)
+    assert find_merged_text_fields(same, same, schema) == ()
