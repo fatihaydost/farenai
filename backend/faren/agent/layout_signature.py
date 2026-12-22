@@ -7,6 +7,7 @@ so two listings from one template are identical, while a redesign replaces most 
 from __future__ import annotations
 
 import re
+from collections import Counter
 
 from bs4 import BeautifulSoup, Tag
 
@@ -20,6 +21,9 @@ LAYOUT_CHANGED_THRESHOLD: float = 0.6
 """Below this share the page is a new layout. On the calibration pages every legitimately empty
 page scored at least 0.80 and most redesigns below 0.51; anything in between goes to the LLM."""
 MIN_LAYOUT_PATHS: int = 4
+MIN_REPEATED_ITEMS: int = 3
+_MIN_ITEM_TEXT_CHARS: int = 10
+_CHROME_TAGS: frozenset[str] = frozenset({"nav", "header", "footer", "aside", "form", "select"})
 
 
 def _is_generated_class(token: str) -> bool:
@@ -73,9 +77,48 @@ def known_layout_share(current: frozenset[str], baseline: frozenset[str]) -> flo
     return len(current & baseline) / len(current)
 
 
+def _repeated_groups(html_text: str) -> dict[tuple[str, str], int]:
+    """Largest run of same-shaped siblings per (parent, child) shape, outside page chrome."""
+    groups: dict[tuple[str, str], int] = {}
+    for parent in BeautifulSoup(html_text, "lxml").find_all(True):
+        if parent.name in _CHROME_TAGS or parent.find_parent(list(_CHROME_TAGS)) is not None:
+            continue
+        counts: Counter[str] = Counter()
+        for child in parent.find_all(True, recursive=False):
+            if child.name in _IGNORED_TAGS:
+                continue
+            if len(" ".join(child.get_text(" ").split())) >= _MIN_ITEM_TEXT_CHARS:
+                counts[_segment(child)] += 1
+        for segment, count in counts.items():
+            shape = (_segment(parent), segment)
+            groups[shape] = max(groups.get(shape, 0), count)
+    return groups
+
+
+def is_redesigned_listing(current_html: str, baseline_html: str, *, min_items: int = 1) -> bool:
+    """True when the page has a new layout *and* visibly lists items in it.
+
+    An unknown layout alone is not enough: a rich "no results" block or a renamed page wrapper
+    also looks new. The page must show a repeated structure the baseline did not have.
+    """
+    known = known_layout_share(
+        compute_layout_signature(current_html), compute_layout_signature(baseline_html)
+    )
+    if known is None or known >= LAYOUT_CHANGED_THRESHOLD:
+        return False
+    before = _repeated_groups(baseline_html)
+    needed = max(MIN_REPEATED_ITEMS, min_items)
+    return any(
+        count >= needed and shape not in before
+        for shape, count in _repeated_groups(current_html).items()
+    )
+
+
 __all__ = [
     "LAYOUT_CHANGED_THRESHOLD",
     "MIN_LAYOUT_PATHS",
+    "MIN_REPEATED_ITEMS",
     "compute_layout_signature",
+    "is_redesigned_listing",
     "known_layout_share",
 ]

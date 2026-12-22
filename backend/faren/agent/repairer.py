@@ -112,6 +112,7 @@ DEFAULT_MIN_KEY_OVERLAP: float = 0.6
 MIN_SHADOW_FIELD_AGREEMENT: float = 0.9
 MIN_SHADOW_SINGLE_FIELD_AGREEMENT: float = 0.5
 MERGED_FIELD_MIN_SHARE: float = 0.5
+MERGED_FIELD_MIN_CHARS: int = 12
 
 _MAX_DETAIL_CHARS: int = 300
 _MIN_REMAINING_RETRY_WINDOW_S: float = 2.0
@@ -284,12 +285,20 @@ def compute_field_agreement(
         return None, ()
     rates: dict[str, float] = {}
     for field in schema.fields:
-        equal = sum(
-            _comparable_field_value(candidate[key].get(field.name), field.type)
-            == _comparable_field_value(healthy[key].get(field.name), field.type)
+        cells = [
+            (
+                _comparable_field_value(candidate[key].get(field.name), field.type),
+                _comparable_field_value(healthy[key].get(field.name), field.type),
+            )
             for key in shared
-        )
-        rates[field.name] = equal / len(shared)
+        ]
+        if not field.required:
+            # A patch for the new layout need not find optional values on the old page.
+            cells = [(new, old) for new, old in cells if new != ""]
+        if cells:
+            rates[field.name] = sum(new == old for new, old in cells) / len(cells)
+    if not rates:
+        return None, ()
     low = tuple(name for name, rate in rates.items() if rate < MIN_SHADOW_FIELD_AGREEMENT)
     return sum(rates.values()) / len(rates), low
 
@@ -308,6 +317,13 @@ def _field_agreement_too_low(
         is not None
         and rate < MIN_SHADOW_SINGLE_FIELD_AGREEMENT
         for field in schema.fields
+    )
+
+
+def _is_text_part(part: str, whole: str) -> bool:
+    """True when a phrase (not a short label) reappears whole inside a longer text."""
+    return len(part) >= MERGED_FIELD_MIN_CHARS and (
+        re.search(rf"(?<!\w){re.escape(part)}(?!\w)", whole) is not None
     )
 
 
@@ -334,7 +350,7 @@ def find_merged_text_fields(
             new = _comparable_field_value(candidate[key].get(field.name), field.type)
             old = _comparable_field_value(healthy[key].get(field.name), field.type)
             if isinstance(new, str) and isinstance(old, str) and new and old and new != old:
-                contained += old in new or new in old
+                contained += _is_text_part(old, new) or _is_text_part(new, old)
         if contained / len(shared) >= MERGED_FIELD_MIN_SHARE:
             flagged.append(field.name)
     return tuple(flagged)

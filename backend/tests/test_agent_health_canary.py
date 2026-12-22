@@ -1095,9 +1095,9 @@ _CARDS_EMPTY_HTML = (
     "</main></body></html>"
 )
 _NEW_LAYOUT_HTML = (
-    '<html><body><div class="shell"><section class="grid"><table class="data"><tr class="row">'
-    '<td class="name"><a class="t">Graduate Robotics Fellowship</a></td></tr></table></section>'
-    "</div></body></html>"
+    '<html><body><div class="shell"><section class="grid"><table class="data">'
+    + '<tr class="row"><td class="name"><a class="t">Robotics Fellowship</a></td></tr>' * 4
+    + "</table></section></div></body></html>"
 )
 
 

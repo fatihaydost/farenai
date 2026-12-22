@@ -70,7 +70,11 @@ def _convert(node: Mapping[str, Any], *, keep_all: bool = False) -> dict[str, An
 
     out = {key: value for key, value in node.items() if key in _KEPT_KEYS}
     if node.get("type") == "array":
-        out["items"] = _convert(node.get("items") or {})
+        prefix = node.get("prefixItems")
+        if isinstance(prefix, list) and prefix and all(item == prefix[0] for item in prefix):
+            out["items"] = _convert(prefix[0])  # a fixed-length tuple of one type
+        else:
+            out["items"] = _convert(node.get("items") or {})
     if node.get("type") == "object":
         if node.get("additionalProperties", True) is not False:
             raise NotStrictExpressibleError("free-form object")

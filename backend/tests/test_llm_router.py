@@ -1558,13 +1558,11 @@ async def test_second_schema_rejection_is_not_retried_again() -> None:
     assert modes.count("json_schema") == 1
 
 
-async def test_other_400_is_not_retried_in_another_mode() -> None:
-    fake = FakeLLM(default_responses=[TransportStatusError(400, "max_tokens too large")] * 6)
+async def test_401_is_not_retried_in_another_mode() -> None:
+    fake = FakeLLM(default_responses=[TransportStatusError(401, "Invalid API key")] * 6)
     with pytest.raises(LLMChainExhaustedError):
         await _ask(_schema_router(fake), _SampleOutput)
-    assert {inv.response_format and inv.response_format["type"] for inv in fake.invocations} == {
-        "json_schema"
-    }
+    assert fake.call_count == 1
 
 
 async def test_union_root_reply_is_unwrapped_in_json_schema_mode() -> None:
@@ -1573,3 +1571,24 @@ async def test_union_root_reply_is_unwrapped_in_json_schema_mode() -> None:
     fake = FakeLLM(responses={"strict": [wrapped]})
     result = await _ask(_schema_router(fake), ExplorerActionEnvelope)
     assert result.parsed == ExplorerActionEnvelope.model_validate(action)
+
+
+async def test_generic_400_on_json_schema_also_falls_back() -> None:
+    fake = FakeLLM(
+        responses={"strict": [TransportStatusError(400, "Provider returned error"), _ok_outcome()]}
+    )
+    result = await _ask(_schema_router(fake), _SampleOutput)
+    assert result.parsed == _SampleOutput(summary="ok", count=1)
+
+
+async def test_schema_fallback_does_not_use_up_the_self_correction_attempt() -> None:
+    invalid = RawLLMOutcome(text='{"summary": 1}', finish_reason="stop")
+    fake = FakeLLM(responses={"strict": [_SCHEMA_REJECTION, invalid, _ok_outcome()]})
+    result = await _ask(_schema_router(fake), _SampleOutput)
+    assert result.parsed == _SampleOutput(summary="ok", count=1)
+
+
+def test_strict_schema_keeps_the_inspect_text_range() -> None:
+    target = _make_target("strict", response_format_mode="json_schema")
+    for model in (ExplorerActionEnvelope, RepairActionEnvelope):
+        assert "text_range" in json.dumps(_build_response_format(target, model))

@@ -257,12 +257,9 @@ def _build_response_format(
     return {"type": "json_object"}
 
 
-def _is_schema_rejection(exc: TransportError, response_format: Mapping[str, Any] | None) -> bool:
-    """True when a provider answered HTTP 400 because of the ``json_schema`` we sent."""
-    if response_format is None or response_format.get("type") != "json_schema":
-        return False
+def _names_schema(exc: TransportError) -> bool:
     text = str(exc).lower()
-    return exc.status_code == 400 and ("response_format" in text or "json_schema" in text)
+    return "response_format" in text or "json_schema" in text
 
 
 def _prepare_messages_for_target(
@@ -1058,13 +1055,20 @@ class LLMRouter:
                         attempts.append(err_record)
                         self._telemetry.append(err_record)
                         last_error = scrubbed_transport_exc
-                        if _is_schema_rejection(transport_exc, response_format):
-                            # Our request shape was refused, the provider is fine: no breaker hit.
-                            self._rejected_schemas.add(schema_key)
+                        if (
+                            transport_exc.status_code == 400
+                            and response_format is not None
+                            and response_format["type"] == "json_schema"
+                        ):
+                            # Providers often hide why they refused a schema, so any 400 gets one
+                            # try in json_object mode. It costs no attempt and no breaker hit.
+                            if _names_schema(transport_exc):
+                                self._rejected_schemas.add(schema_key)
                             response_format = {"type": "json_object"}
                             format_fallback = True
+                            network_attempts -= 1
                             _logger.warning(
-                                "LLM target %s rejected json_schema for %s; using json_object",
+                                "LLM target %s refused json_schema for %s; using json_object",
                                 target.name,
                                 response_model.__name__,
                             )

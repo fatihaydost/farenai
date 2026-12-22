@@ -51,6 +51,7 @@ from faren.sources.orchestrator import (
 from faren.storage.db import Database
 from faren.storage.repositories import (
     ChangeEventRepository,
+    HealthCanaryOutcome,
     RecordRepository,
     RunRepository,
     SnapshotRepository,
@@ -1718,11 +1719,14 @@ class _EmptyOkCanary:
 
     def __init__(self) -> None:
         self.baselines: list[str | None] = []
+        self.outcome: HealthCanaryOutcome = "empty_ok"
 
     async def evaluate(self, **kwargs: Any) -> HealthCanaryResult:
         baseline = kwargs.get("baseline_reader")
         self.baselines.append(baseline.bundle.bundle_id if baseline is not None else None)
-        return HealthCanaryResult(outcome="empty_ok", dom_fingerprint="fp", extracted_count=0)
+        return HealthCanaryResult(
+            outcome=self.outcome, dom_fingerprint="fp", extracted_count=0, detail="layout_changed"
+        )
 
 
 class _SwitchableRunner:
@@ -1754,7 +1758,12 @@ _ROWS: list[dict[str, Any]] = [
 
 
 async def _run_empty_scenario(
-    tmp_path: Path, steps: Sequence[tuple[float, bool]], *, delete_snapshots: bool = False
+    tmp_path: Path,
+    steps: Sequence[tuple[float, bool]],
+    *,
+    delete_snapshots: bool = False,
+    drift_from_hour: float | None = None,
+    repair_service: Any = None,
 ) -> tuple[list[SourceRow], list[str], _EmptyOkCanary]:
     """Run one source at the given hours (``True`` = page has records); return rows + incidents."""
     db = Database(tmp_path / "empty.db")
@@ -1775,11 +1784,14 @@ async def _run_empty_scenario(
             sandbox_runner=runner,
             event_publisher=EventBus(),
             health_canary=canary,
+            repair_service=repair_service,
             clock=clock,
         )
         for hour, populated in steps:
             clock.now = _T0 + timedelta(hours=hour)
             runner.records = list(_ROWS) if populated else []
+            if drift_from_hour is not None and hour >= drift_from_hour:
+                canary.outcome = "confirmed_drift"
             await orch.run_source("src-e")
             row = await db.run(lambda c: SourceRepository.get(c, "src-e"))
             assert row is not None
@@ -1822,9 +1834,9 @@ async def test_returning_records_clear_the_empty_streak(tmp_path: Path) -> None:
 
 async def test_recovery_after_empty_streak_incident(tmp_path: Path) -> None:
     rows, incidents, _ = await _run_empty_scenario(
-        tmp_path, [(0.0, True), (1.0, False), (80.0, False), (81.0, True)]
+        tmp_path, [(0.0, True), (1.0, False), (2.0, False), (80.0, False), (81.0, True)]
     )
-    assert [r.health_state for r in rows] == ["healthy", "healthy", "needs_attention", "healthy"]
+    assert [r.health_state for r in rows] == [*["healthy"] * 3, "needs_attention", "healthy"]
     assert rows[-1].empty_since is None
     assert incidents == ["empty_streak"]
 
@@ -1843,3 +1855,37 @@ async def test_pruned_last_healthy_snapshot_is_tolerated(tmp_path: Path) -> None
     )
     assert len(canary.baselines) == 1
     assert rows[-1].health_state == "healthy"
+
+
+class _RecordingRepairService:
+    def __init__(self) -> None:
+        self.enqueued: list[str] = []
+
+    def enqueue_repair(self, **kwargs: Any) -> bool:
+        self.enqueued.append(str(kwargs["trigger_reason"]))
+        return True
+
+    def is_source_queued_or_repairing(self, source_id: str) -> bool:
+        return False
+
+
+async def test_redesign_after_an_empty_streak_alert_is_repaired(tmp_path: Path) -> None:
+    service = _RecordingRepairService()
+    rows, incidents, _ = await _run_empty_scenario(
+        tmp_path,
+        [(0.0, True), (1.0, False), (2.0, False), (80.0, False), (90.0, False)],
+        drift_from_hour=90.0,
+        repair_service=service,
+    )
+    assert [r.health_state for r in rows[-2:]] == ["needs_attention", "confirmed_drift"]
+    assert rows[-1].empty_since is None
+    assert service.enqueued == ["empty_drift"]
+    assert incidents == ["empty_streak"]
+
+
+async def test_two_empty_checks_far_apart_are_not_a_streak(tmp_path: Path) -> None:
+    rows, incidents, _ = await _run_empty_scenario(
+        tmp_path, [(0.0, True), (1.0, False), (169.0, False)]
+    )
+    assert rows[-1].health_state == "healthy"
+    assert incidents == []

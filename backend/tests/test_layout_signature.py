@@ -5,6 +5,7 @@ from __future__ import annotations
 from faren.agent.layout_signature import (
     LAYOUT_CHANGED_THRESHOLD,
     compute_layout_signature,
+    is_redesigned_listing,
     known_layout_share,
 )
 
@@ -77,3 +78,31 @@ def test_pages_with_almost_no_structure_are_not_compared() -> None:
     full = compute_layout_signature(_cards(["A"]))
     assert known_layout_share(shell, full) is None
     assert known_layout_share(full, shell) is None
+
+
+_NO_RESULTS_BLOCK = (
+    '<div class="no-results"><svg class="icon"></svg><h2 class="nr-title">Nothing here</h2>'
+    '<p class="nr-text">There are no open calls right now.</p><a class="nr-link">Archive page</a>'
+    '<ul class="nr-tips"><li class="tip">Try another keyword</li><li class="tip">Clear filters'
+    "</li></ul></div>"
+)
+
+
+def test_rich_no_results_block_is_not_a_redesign() -> None:
+    assert not is_redesigned_listing(_page(_NO_RESULTS_BLOCK), _cards(["A", "B"]))
+
+
+def test_wrapper_class_change_on_an_empty_page_is_not_a_redesign() -> None:
+    base = _cards(["A", "B"]).replace("<html><body>", '<html><body><div class="page-listing">')
+    empty = _page(_NO_RESULTS_BLOCK).replace("<html><body>", '<html><body><div class="page-empty">')
+    assert not is_redesigned_listing(empty, base)
+
+
+def test_new_layout_with_items_is_a_redesign() -> None:
+    rows = "".join(
+        f'<tr class="row"><td class="name"><a class="t">Doctoral research grant {i}</a></td></tr>'
+        for i in range(5)
+    )
+    table = f'<html><body><div class="shell"><table class="data">{rows}</table></div></body></html>'
+    assert is_redesigned_listing(table, _cards(["A", "B"]), min_items=3)
+    assert not is_redesigned_listing(table, _cards(["A", "B"]), min_items=6)

@@ -1530,10 +1530,12 @@ def test_field_agreement_needs_two_shared_keys() -> None:
 
 
 def test_merged_text_fields_ignores_ordinary_value_changes() -> None:
-    healthy = {f"k{i}": {"title": f"Conf {i}", "url": f"https://x/{i}"} for i in range(4)}
+    healthy = {
+        f"k{i}": {"title": f"Systems Conference {i}", "url": f"https://x/{i}"} for i in range(4)
+    }
     changed = {k: {**v, "title": f"Renamed event {k}"} for k, v in healthy.items()}
     merged = {k: {**v, "title": f"ACR{k} {v['title']}"} for k, v in healthy.items()}
-    one_longer = {**healthy, "k0": {**healthy["k0"], "title": "Conf 0 (extended)"}}
+    one_longer = {**healthy, "k0": {**healthy["k0"], "title": "Systems Conference 0 (extended)"}}
     schema = _two_field_schema()
     assert find_merged_text_fields(changed, healthy, schema) == ()
     assert find_merged_text_fields(one_longer, healthy, schema) == ()
@@ -1655,3 +1657,27 @@ async def test_shadow_skips_field_gate_without_last_healthy_bundle(tmp_path: Pat
     )
     assert result.passed is True
     assert result.shadow_field_agreement is None
+
+
+def test_field_agreement_ignores_optional_values_the_old_page_no_longer_yields() -> None:
+    schema = RecordSchema(
+        fields=[
+            FieldDef(name="title", type="str", required=True),
+            FieldDef(name="date", type="date", required=False),
+        ]
+    )
+    healthy = {f"k{i}": {"title": f"T{i}", "date": "2026-01-01"} for i in range(4)}
+    no_dates = {k: {**v, "date": None} for k, v in healthy.items()}
+    wrong_dates = {k: {**v, "date": "2020-01-01"} for k, v in healthy.items()}
+    assert compute_field_agreement(no_dates, healthy, schema) == (1.0, ())
+    assert compute_field_agreement(wrong_dates, healthy, schema) == (0.5, ("date",))
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [("AI", "Main"), ("AI", "AI & Data"), ("Ankara", "Ankara, Turkey"), ("Open calls", "Open")],
+)
+def test_short_labels_that_grow_are_not_merged_fields(old: str, new: str) -> None:
+    healthy = {f"k{i}": {"title": old, "url": f"https://x/{i}"} for i in range(4)}
+    candidate = {k: {**v, "title": new} for k, v in healthy.items()}
+    assert find_merged_text_fields(candidate, healthy, _two_field_schema()) == ()

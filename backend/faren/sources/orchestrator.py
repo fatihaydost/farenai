@@ -12,10 +12,10 @@ import statistics
 from collections.abc import Callable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Literal, Protocol, runtime_checkable
 from uuid import uuid4
 
 from faren.agent.analyst import AnalystService
@@ -62,7 +62,7 @@ from faren.records.diff import DiffOutcome, compute_record_diff
 from faren.records.models import Expectations, Record, RecordSchema, validate_record_batch
 from faren.records.quarantine import AnomalyKind, evaluate_run_anomaly
 from faren.sandbox.base import SandboxRequest, SandboxRunner, SandboxStatus, SnapshotReader
-from faren.sources.empty_streak import should_escalate_empty_streak
+from faren.sources.empty_streak import seen_empty_enough, should_escalate_empty_streak
 from faren.sources.health import (
     DEFAULT_SUSPECT_ESCALATION_THRESHOLD,
     HealthTransition,
@@ -461,6 +461,27 @@ def _map_sandbox_status_to_extract_event(status: SandboxStatus) -> ExtractEventS
     if status == "validation_error":
         return "validation_error"
     return "extractor_error"
+
+
+def _drift_health(
+    source: SourceRow,
+    *,
+    outcome: Literal["confirmed_drift", "repair_exhausted"],
+    suspect_escalation_threshold: int,
+) -> HealthTransition:
+    """Health step for drift; an "empty for days" alert must not block the repair of a redesign."""
+    only_empty_alert = source.health_state == "needs_attention" and source.empty_since is not None
+    transition = compute_next_health(
+        "healthy" if only_empty_alert else source.health_state,
+        source.consecutive_suspect_runs,
+        outcome=outcome,
+        suspect_escalation_threshold=suspect_escalation_threshold,
+    )
+    return replace(
+        transition,
+        previous_state=source.health_state,
+        state_changed=transition.next_state != source.health_state,
+    )
 
 
 def _map_anomaly_to_health_outcome(kind: AnomalyKind) -> M1RunOutcome:
@@ -2520,17 +2541,15 @@ class SourceRunOrchestrator:
                             < MAX_REPAIR_ATTEMPTS_PER_INCIDENT
                             and used_today < MAX_DAILY_REPAIR_ATTEMPTS
                         ):
-                            transition = compute_next_health(
-                                current_source.health_state,
-                                current_source.consecutive_suspect_runs,
+                            transition = _drift_health(
+                                current_source,
                                 outcome="confirmed_drift",
                                 suspect_escalation_threshold=self._suspect_escalation_threshold,
                             )
                             should_enqueue_repair = transition.next_state == "confirmed_drift"
                         else:
-                            transition = compute_next_health(
-                                current_source.health_state,
-                                current_source.consecutive_suspect_runs,
+                            transition = _drift_health(
+                                current_source,
                                 outcome="repair_exhausted",
                                 suspect_escalation_threshold=self._suspect_escalation_threshold,
                             )
@@ -2584,6 +2603,7 @@ class SourceRunOrchestrator:
                     updated_source = current_source.model_copy(
                         update={
                             "health_state": transition.next_state,
+                            "empty_since": None,
                             "consecutive_suspect_runs": transition.next_consecutive_suspect,
                             "last_run_at": finished_at,
                             "consecutive_fetch_errors": next_fetch_errors,
@@ -3035,7 +3055,7 @@ class SourceRunOrchestrator:
                             next_empty_since = finished_at
                         if should_escalate_empty_streak(
                             empty_since=next_empty_since, now=finished_at
-                        ):
+                        ) and seen_empty_enough(recent_counts):
                             outcome = "empty_streak"
                     transition = compute_next_health(
                         current_source.health_state,
@@ -3077,9 +3097,8 @@ class SourceRunOrchestrator:
                     effective_apply_diff = False
                     effective_error_message = health_canary_result.detail or decision.reason
                     if _can_enqueue_repair():
-                        transition = compute_next_health(
-                            current_source.health_state,
-                            current_source.consecutive_suspect_runs,
+                        transition = _drift_health(
+                            current_source,
                             outcome="confirmed_drift",
                             suspect_escalation_threshold=self._suspect_escalation_threshold,
                         )
@@ -3089,9 +3108,8 @@ class SourceRunOrchestrator:
                         repair_trigger_reason = "empty_drift"
                         repair_error_detail = effective_error_message
                     else:
-                        transition = compute_next_health(
-                            current_source.health_state,
-                            current_source.consecutive_suspect_runs,
+                        transition = _drift_health(
+                            current_source,
                             outcome="repair_exhausted",
                             suspect_escalation_threshold=self._suspect_escalation_threshold,
                         )
@@ -3124,9 +3142,8 @@ class SourceRunOrchestrator:
                 elif decision.kind == "key_drift" and self_healing_eligible:
                     effective_apply_diff = False
                     if _can_enqueue_repair():
-                        transition = compute_next_health(
-                            current_source.health_state,
-                            current_source.consecutive_suspect_runs,
+                        transition = _drift_health(
+                            current_source,
                             outcome="confirmed_drift",
                             suspect_escalation_threshold=self._suspect_escalation_threshold,
                         )
@@ -3279,7 +3296,11 @@ class SourceRunOrchestrator:
                     current_source.created_at,
                     current_source.updated_at,
                 )
-                if transition.next_state == "healthy" and not confirmed_empty:
+                drift_seen = decision.kind == "key_drift" or (
+                    health_canary_result is not None
+                    and health_canary_result.outcome == "confirmed_drift"
+                )
+                if drift_seen or (transition.next_state == "healthy" and not confirmed_empty):
                     next_empty_since = None
                 # An empty page is no reference: keep the last page that still had records.
                 keeps_healthy_bundle = transition.next_state != "healthy" or (

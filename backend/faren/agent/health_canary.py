@@ -40,11 +40,7 @@ from faren.agent.dom_inspector import (
     load_and_clean_primary_document,
     wrap_untrusted_snapshot,
 )
-from faren.agent.layout_signature import (
-    LAYOUT_CHANGED_THRESHOLD,
-    compute_layout_signature,
-    known_layout_share,
-)
+from faren.agent.layout_signature import is_redesigned_listing
 from faren.agent.models import sanitize_single_line_summary
 from faren.agent.pdf_preview import (
     DEFAULT_PDF_PREVIEW_TIMEOUT_S,
@@ -405,21 +401,19 @@ def _build_user_message(
     )
 
 
-def _known_layout_share(reader: SnapshotReader, baseline: SnapshotReader) -> float | None:
-    """Compare raw page layouts; ``None`` (undecided) for non-HTML or unreadable snapshots."""
-    signatures: list[frozenset[str]] = []
+def _is_redesigned(reader: SnapshotReader, baseline: SnapshotReader, min_items: int) -> bool:
+    """Compare raw page layouts; undecided cases (non-HTML, unreadable) are not a redesign."""
+    pages: list[str] = []
     for item in (reader, baseline):
         doc = item.bundle.documents[0]
         if "html" not in doc.content_type.lower():
-            return None
+            return False
         try:
             raw = item.read_bytes(doc)
         except (OSError, KeyError, ValueError):
-            return None
-        signatures.append(
-            compute_layout_signature(decode_snapshot_bytes(raw, content_type=doc.content_type))
-        )
-    return known_layout_share(signatures[0], signatures[1])
+            return False
+        pages.append(decode_snapshot_bytes(raw, content_type=doc.content_type))
+    return is_redesigned_listing(pages[0], pages[1], min_items=min_items)
 
 
 class HealthCanary:
@@ -489,8 +483,8 @@ class HealthCanary:
     ) -> HealthCanaryResult:
         """Classify a low/zero-record anomaly as drift, genuine change, or inconclusive.
 
-        With ``baseline_reader`` (the last healthy page), a page whose layout is mostly unknown is
-        ``confirmed_drift`` without an LLM call: models tend to call a redesigned page "empty".
+        With ``baseline_reader`` (the last healthy page), a page that lists items in an unknown
+        layout is ``confirmed_drift`` without an LLM call: models tend to call such pages "empty".
         """
         _require_non_blank(source_id, "source_id")
         validated_version = _require_int_at_least(spec_version, 1, "spec_version")
@@ -545,14 +539,16 @@ class HealthCanary:
         fingerprint = snapshot.dom_fingerprint
 
         if baseline_reader is not None:
-            known = await asyncio.to_thread(_known_layout_share, reader, baseline_reader)
-            if known is not None and known < LAYOUT_CHANGED_THRESHOLD:
+            redesigned = await asyncio.to_thread(
+                _is_redesigned, reader, baseline_reader, max(1, expectations.min_records)
+            )
+            if redesigned:
                 return HealthCanaryResult(
                     outcome="confirmed_drift",
                     dom_fingerprint=fingerprint,
                     extracted_count=extracted,
                     persist_check=True,
-                    detail=f"layout_changed known_share={known:.2f}",
+                    detail="layout_changed: the page lists items in a layout not seen before",
                 )
 
         cached = await self._db.run(
