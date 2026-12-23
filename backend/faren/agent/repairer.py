@@ -12,10 +12,12 @@ import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal, assert_never
+from urllib.parse import urljoin
 
+from bs4 import BeautifulSoup
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from faren.agent.dom_inspector import (
@@ -33,7 +35,7 @@ from faren.agent.dom_inspector import (
     load_and_clean_primary_document,
     wrap_untrusted_snapshot,
 )
-from faren.agent.explorer import StructuredLLMClient
+from faren.agent.explorer import ExplorerAgent, StructuredLLMClient
 from faren.agent.memorization import LiteralMemorizationError, check_literal_memorization
 from faren.agent.models import sanitize_agent_feedback
 from faren.agent.pdf_preview import (
@@ -84,6 +86,7 @@ from faren.storage.db import Database
 from faren.storage.repositories import (
     AppSettingsRepository,
     ChangeEventRepository,
+    ExploreSessionRepository,
     RecordRepository,
     RepairAttemptRepository,
     RepairAttemptRow,
@@ -104,7 +107,11 @@ MAX_DAILY_REPAIR_ATTEMPTS: int = 4
 MAX_REPAIR_TURNS: int = 6
 MAX_REPAIR_ATTEMPT_TOKENS: int = 60_000
 MAX_REPAIR_ATTEMPT_DEADLINE_S: float = 120.0
-MAX_REPAIR_JOB_DEADLINE_S: float = 240.0
+MAX_REPAIR_JOB_DEADLINE_S: float = 400.0
+MAX_REGENERATION_TURNS: int = 8
+MAX_REGENERATION_TOKENS: int = 60_000
+MAX_REGENERATION_DEADLINE_S: float = 150.0
+MIN_REGENERATION_STORED_RECORDS: int = 2
 MAX_REPAIR_SHADOW_FETCHES_PER_ATTEMPT: int = 2
 DEFAULT_REPAIR_TURN_DEADLINE_S: float = 45.0
 MIN_SHADOW_FILL_RATE: float = 0.8
@@ -229,6 +236,23 @@ class RepairAttemptOutcome:
     total_tokens: int = 0
     duration_ms: float = 0.0
     sandbox_unavailable: bool = False
+
+
+def combine_outcomes(
+    patch: RepairAttemptOutcome, regeneration: RepairAttemptOutcome
+) -> RepairAttemptOutcome:
+    """One attempt row covers the last patch attempt and the regeneration that followed it."""
+    detail = regeneration.detail
+    if regeneration.status != "succeeded":
+        detail = f"{regeneration.detail} | patch: {patch.detail}"[:_MAX_DETAIL_CHARS]
+    return replace(
+        regeneration,
+        detail=detail,
+        model=regeneration.model or patch.model,
+        llm_calls=patch.llm_calls + regeneration.llm_calls,
+        total_tokens=patch.total_tokens + regeneration.total_tokens,
+        duration_ms=patch.duration_ms + regeneration.duration_ms,
+    )
 
 
 def sanitize_repair_detail(
@@ -360,6 +384,58 @@ def find_merged_text_fields(
         if contained / len(shared) >= MERGED_FIELD_MIN_SHARE:
             flagged.append(field.name)
     return tuple(flagged)
+
+
+def find_misjoined_url_fields(
+    candidate: Mapping[str, Mapping[str, Any]],
+    healthy: Mapping[str, Mapping[str, Any]],
+    schema: RecordSchema,
+    *,
+    page_url: str,
+    page_links: AbstractSet[str] | None,
+) -> tuple[str, ...]:
+    """URL fields built by gluing a link onto the page URL instead of resolving it.
+
+    ``page_links`` holds the page's own resolved links: a section that really moved under the
+    page's path produces the same pattern, but the page then links to those addresses.
+    """
+    shared = candidate.keys() & healthy.keys()
+    if len(shared) < 2:
+        return ()
+    flagged: list[str] = []
+    for field in schema.fields:
+        if field.type != "url":
+            continue
+        glued = 0
+        for key in shared:
+            new, old = candidate[key].get(field.name), healthy[key].get(field.name)
+            if not isinstance(new, str) or not isinstance(old, str) or new == old:
+                continue
+            tail = new.removeprefix(page_url)
+            glued += (
+                tail != new
+                and len(tail) >= 2
+                and old.endswith(tail)
+                and (page_links is None or new not in page_links)
+            )
+        if glued / len(shared) >= MERGED_FIELD_MIN_SHARE:
+            flagged.append(field.name)
+    return tuple(flagged)
+
+
+def _resolved_page_links(reader: SnapshotReader) -> frozenset[str]:
+    """Absolute targets of every ``href`` in the primary document (empty for PDF and JSON)."""
+    doc = reader.bundle.documents[0]
+    if is_pdf_document(doc):
+        return frozenset()
+    soup = BeautifulSoup(reader.read_text(doc), "lxml")
+    links: set[str] = set()
+    for tag in soup.select("[href]"):
+        try:
+            links.add(urljoin(doc.url, str(tag["href"]).strip()))
+        except ValueError:
+            continue
+    return frozenset(links)
 
 
 def _attempt_tokens(attempt: AttemptRecord) -> int:
@@ -855,6 +931,23 @@ class RepairerAgent:
                         ),
                         detail=f"shadow_merged_field_values (fields={names})",
                     )
+                misjoined = await self._find_misjoined_urls(
+                    dict(validated), healthy_records, candidate_spec.record_schema, broken_bundle
+                )
+                if misjoined:
+                    names = ", ".join(misjoined)
+                    return ShadowRunEvaluation(
+                        passed=False,
+                        shadow_record_count=record_count,
+                        shadow_fill_rate=effective_fill,
+                        shadow_overlap_score=overlap_score,
+                        shadow_field_agreement=field_agreement,
+                        feedback=(
+                            f"Links were glued onto the page URL in: {names}. Resolve every link "
+                            "with `urljoin(reader.bundle.documents[0].url, href)`."
+                        ),
+                        detail=f"shadow_misjoined_urls (fields={names})",
+                    )
 
         return ShadowRunEvaluation(
             passed=True,
@@ -863,6 +956,129 @@ class RepairerAgent:
             shadow_overlap_score=overlap_score,
             shadow_field_agreement=field_agreement,
             detail="shadow_passed",
+        )
+
+    async def _find_misjoined_urls(
+        self,
+        candidate: Mapping[str, Mapping[str, Any]],
+        healthy: Mapping[str, Mapping[str, Any]],
+        schema: RecordSchema,
+        bundle: SnapshotBundle,
+    ) -> tuple[str, ...]:
+        page_url = bundle.documents[0].url
+        suspects = find_misjoined_url_fields(
+            candidate, healthy, schema, page_url=page_url, page_links=None
+        )
+        if not suspects or self._snapshot_store is None:
+            return suspects
+        reader = self._snapshot_store.open_reader(bundle)
+        links = await asyncio.to_thread(_resolved_page_links, reader)
+        return find_misjoined_url_fields(
+            candidate, healthy, schema, page_url=page_url, page_links=links
+        )
+
+    async def run_regeneration(
+        self,
+        *,
+        source_id: str,
+        spec: SourceSpec,
+        goal: str | None,
+        trigger_reason: RepairTriggerReason,
+        broken_bundle: SnapshotBundle,
+        broken_reader: SnapshotReader,
+        broken_extracted_count: int = 0,
+        last_healthy_bundle: SnapshotBundle | None = None,
+        healthy_active_keys: frozenset[str] = frozenset(),
+        healthy_active_records: Mapping[str, Mapping[str, Any]] | None = None,
+        deadline_s: float = MAX_REGENERATION_DEADLINE_S,
+    ) -> RepairAttemptOutcome:
+        """Write a new extractor for the broken page and pass it through the repair gates.
+
+        The result is a ``replace_extractor_code`` patch on the old spec, so schema, record key,
+        expectations and fetch plan never change here.
+        """
+        if len(healthy_active_keys) < MIN_REGENERATION_STORED_RECORDS:
+            # Key and field gates need stored records; without them nothing checks new code.
+            return RepairAttemptOutcome(
+                status="failed", detail="regeneration_skipped: too_few_stored_records"
+            )
+        start_time = self._clock()
+        explorer = ExplorerAgent(
+            llm=self._llm,
+            sandbox_runner=self._sandbox_runner,
+            clock=self._clock,
+            max_turns=MAX_REGENERATION_TURNS,
+            max_total_tokens=MAX_REGENERATION_TOKENS,
+            max_deadline_s=deadline_s,
+            turn_deadline_s=self._turn_deadline_s,
+            secrets=self._secrets,
+        )
+        explored = await explorer.explore(
+            source_id=source_id,
+            seed_url=spec.fetch_plan.seed_urls[0],
+            bundle=broken_bundle,
+            reader=broken_reader,
+            budget_key=f"source:{source_id}",
+            fetch_tier=spec.fetch_plan.tier,
+            goal=goal,
+            locked_schema=spec.record_schema,
+            locked_record_key=spec.record_key,
+            ui_locale=self._ui_locale,
+            allow_xhr_promotion=False,
+        )
+
+        def _outcome(
+            status: Literal["succeeded", "rejected_shadow", "failed"], detail: str, **extra: Any
+        ) -> RepairAttemptOutcome:
+            return RepairAttemptOutcome(
+                status=status,
+                detail=sanitize_repair_detail(detail, secrets=self._secrets),
+                model=explored.explorer_model,
+                # Turns refused before the network (no model, spent budget) are not calls.
+                llm_calls=sum(t.action != "error" or t.tokens > 0 for t in explored.traces),
+                total_tokens=explored.total_tokens,
+                duration_ms=max(0.0, (self._clock() - start_time) * 1000.0),
+                **extra,
+            )
+
+        regenerated = explored.candidate_spec
+        if regenerated is None or not isinstance(regenerated.extractor, ExtractorCode):
+            return _outcome("failed", f"regeneration_failed: {explored.failure_reason}")
+        patch = SourceSpecPatch(
+            summary="Extractor regenerated after failed repair attempts",
+            operations=[ReplaceExtractorCodeOp(code=regenerated.extractor.source)],
+        )
+        try:
+            candidate = apply_patch_operations(spec, patch, author="repair")
+        except PatchError as exc:
+            return _outcome("failed", f"regeneration_failed: {exc}")
+        shadow = await self._evaluate_candidate_shadow(
+            source_id=source_id,
+            attempt_prefix=f"reg-{uuid.uuid4().hex[:10]}",
+            turn_no=1,
+            candidate_spec=candidate,
+            trigger_reason=trigger_reason,
+            broken_bundle=broken_bundle,
+            broken_extracted_count=broken_extracted_count,
+            last_healthy_bundle=last_healthy_bundle,
+            healthy_active_keys=healthy_active_keys,
+            healthy_active_records=healthy_active_records,
+        )
+        scores: dict[str, Any] = {
+            "shadow_overlap_score": shadow.shadow_overlap_score,
+            "shadow_fill_rate": shadow.shadow_fill_rate,
+            "shadow_record_count": shadow.shadow_record_count,
+        }
+        if shadow.sandbox_unavailable:
+            return _outcome("failed", shadow.detail, sandbox_unavailable=True, **scores)
+        if not shadow.passed:
+            return _outcome("rejected_shadow", f"regenerated: {shadow.detail}", **scores)
+        return _outcome(
+            "succeeded",
+            f"regenerated_v{candidate.version}",
+            candidate_spec=candidate,
+            patch=patch,
+            **scores,
         )
 
     async def run_attempt(
@@ -1388,6 +1604,7 @@ class _ClaimedRepairContext:
         "healthy", "suspect", "confirmed_drift", "repairing", "probation", "needs_attention"
     ]
     used_today_after_claim: int
+    goal: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1928,6 +2145,7 @@ class RepairerService:
                     healthy_active_records={rec.record_key: rec.data for rec in active_records},
                     previous_health_state=previous_health,
                     used_today_after_claim=used_today + 1,
+                    goal=ExploreSessionRepository.latest_goal(conn, source_id),
                 ),
                 events=tuple(claim_events),
             )
@@ -2326,6 +2544,40 @@ class RepairerService:
 
             return await self._db.run(_tx)
 
+    async def _regenerate(
+        self,
+        agent: RepairerAgent,
+        ctx: _ClaimedRepairContext,
+        *,
+        trigger_reason: RepairTriggerReason,
+        broken_reader: SnapshotReader,
+        broken_extracted_count: int,
+        deadline_s: float,
+    ) -> RepairAttemptOutcome:
+        """Run the regeneration step; an unexpected error is a failed step, not a failed job."""
+        try:
+            return await agent.run_regeneration(
+                source_id=ctx.source.source_id,
+                spec=ctx.spec,
+                goal=ctx.goal,
+                trigger_reason=trigger_reason,
+                broken_bundle=ctx.broken_bundle,
+                broken_reader=broken_reader,
+                broken_extracted_count=broken_extracted_count,
+                last_healthy_bundle=ctx.last_healthy_bundle,
+                healthy_active_keys=ctx.healthy_active_keys,
+                healthy_active_records=ctx.healthy_active_records,
+                deadline_s=deadline_s,
+            )
+        except AssertionError:
+            raise
+        except Exception as exc:
+            detail = sanitize_repair_detail(
+                f"regeneration_failed: {type(exc).__name__}: {exc}", secrets=self._active_secrets()
+            )
+            logger.error("Regeneration for source %s failed: %s", ctx.source.source_id, detail)
+            return RepairAttemptOutcome(status="failed", detail=detail)
+
     async def _run_repair_job(
         self,
         *,
@@ -2420,6 +2672,28 @@ class RepairerService:
                             prior_attempt_feedback=prior_feedback,
                             attempt_deadline_s=attempt_budget_s,
                         )
+                        regeneration_s = min(
+                            MAX_REGENERATION_DEADLINE_S, job_deadline - self._clock()
+                        )
+                        if (
+                            outcome.status != "succeeded"
+                            and not outcome.sandbox_unavailable
+                            and ctx.attempt.attempt_number >= MAX_REPAIR_ATTEMPTS_PER_INCIDENT
+                            and trigger_reason != "key_drift"
+                            and regeneration_s >= _MIN_REMAINING_RETRY_WINDOW_S
+                            and not self._closed
+                        ):
+                            outcome = combine_outcomes(
+                                outcome,
+                                await self._regenerate(
+                                    agent,
+                                    ctx,
+                                    trigger_reason=trigger_reason,
+                                    broken_reader=broken_reader,
+                                    broken_extracted_count=broken_extracted_count,
+                                    deadline_s=regeneration_s,
+                                ),
+                            )
                     except AssertionError:
                         raise
                     except asyncio.CancelledError:
@@ -2615,6 +2889,9 @@ __all__ = [
     "DEFAULT_MIN_KEY_OVERLAP",
     "DEFAULT_REPAIR_TURN_DEADLINE_S",
     "MAX_DAILY_REPAIR_ATTEMPTS",
+    "MAX_REGENERATION_DEADLINE_S",
+    "MAX_REGENERATION_TOKENS",
+    "MAX_REGENERATION_TURNS",
     "MAX_REPAIR_ATTEMPTS_PER_INCIDENT",
     "MAX_REPAIR_ATTEMPT_DEADLINE_S",
     "MAX_REPAIR_ATTEMPT_TOKENS",
@@ -2631,6 +2908,7 @@ __all__ = [
     "RepairerAgent",
     "RepairerService",
     "ShadowRunEvaluation",
+    "combine_outcomes",
     "compute_key_overlap",
     "sanitize_repair_detail",
 ]

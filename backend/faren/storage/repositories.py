@@ -2891,6 +2891,21 @@ class ExploreSessionRepository:
         return _row_to_explore_session(row) if row is not None else None
 
     @staticmethod
+    def latest_goal(conn: sqlite3.Connection, source_id: str) -> str | None:
+        """Return the goal of the newest session of ``source_id`` that has one."""
+        row = conn.execute(
+            """
+            SELECT goal
+            FROM explore_sessions
+            WHERE source_id = ? AND goal IS NOT NULL
+            ORDER BY created_at DESC, session_id DESC
+            LIMIT 1
+            """,
+            (source_id,),
+        ).fetchone()
+        return str(row["goal"]) if row is not None else None
+
+    @staticmethod
     def latest_for_source(
         conn: sqlite3.Connection,
         source_id: str,

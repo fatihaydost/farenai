@@ -1488,21 +1488,7 @@ class ExploreService:
                     )
 
                 now = self._now()
-                latest_any = ExploreSessionRepository.latest_for_source(conn, source_id)
-                inherited_goal = latest_any.goal if latest_any is not None else None
-                if inherited_goal is None:
-                    goal_row = conn.execute(
-                        """
-                        SELECT goal
-                        FROM explore_sessions
-                        WHERE source_id = ? AND goal IS NOT NULL
-                        ORDER BY created_at DESC, session_id DESC
-                        LIMIT 1
-                        """,
-                        (source_id,),
-                    ).fetchone()
-                    if goal_row is not None and goal_row["goal"] is not None:
-                        inherited_goal = str(goal_row["goal"])
+                inherited_goal = ExploreSessionRepository.latest_goal(conn, source_id)
 
                 locked_schema: RecordSchema | None = None
                 locked_key: list[str] | None = None

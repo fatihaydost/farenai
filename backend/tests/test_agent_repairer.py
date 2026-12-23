@@ -29,7 +29,7 @@ from faren.agent.repairer import (
 from faren.events import SSEEvent
 from faren.fetch.http_fetcher import FetchedDocument
 from faren.fetch.snapshot_store import SnapshotStore
-from faren.llm.models import AttemptRecord, RoleName, RouterResult
+from faren.llm.models import AttemptRecord, LLMRouterError, RoleName, RouterResult
 from faren.records.models import Expectations, FieldDef, Record, RecordSchema
 from faren.sandbox.base import SandboxRequest, SandboxRunResult
 from faren.sources.locks import SourceLockRegistry
@@ -259,6 +259,8 @@ class _ScriptedRepairLLM:
         max_total_attempts: int | None = None,
         call_deadline_s: float | None = None,
     ) -> RouterResult[T]:
+        if role == "explorer":  # the regeneration step has its own tests
+            raise LLMRouterError("no explorer model configured")
         assert role == "repairer"
         self.call_count += 1
         self.recorded_messages.append([dict(m) for m in messages])

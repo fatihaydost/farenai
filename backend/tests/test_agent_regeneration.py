@@ -1,0 +1,578 @@
+"""Gated regeneration: the step after both patch attempts of a repair job have failed."""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any
+
+import pytest
+from pydantic import BaseModel
+
+from faren.agent.models import (
+    ExplorerActionEnvelope,
+    FinishAction,
+    GiveUpAction,
+    ProposeSpecAction,
+)
+from faren.agent.repairer import (
+    RepairActionEnvelope,
+    RepairAttemptOutcome,
+    RepairerAgent,
+    RepairerService,
+    RepairGiveUpAction,
+    combine_outcomes,
+    find_misjoined_url_fields,
+)
+from faren.fetch.snapshot_store import SnapshotStore
+from faren.llm.models import AttemptRecord, RoleName, RouterResult
+from faren.records.models import Expectations, FieldDef, RecordSchema
+from faren.sandbox.base import SandboxRequest, SandboxRunResult
+from faren.sources.locks import SourceLockRegistry
+from faren.sources.models import SnapshotBundle, SourceSpec
+from faren.sources.patch import ReplaceExtractorCodeOp
+from faren.storage.db import Database
+from faren.storage.repositories import (
+    ExploreSessionRepository,
+    ExploreSessionRow,
+    RepairAttemptRepository,
+    RepairAttemptRow,
+    SourceRepository,
+    SourceRow,
+)
+from faren.testing.fixture_app import render_fixture_html
+from faren.testing.forbidden_llm import ForbiddenLLM
+from tests.test_agent_repairer import (
+    _SEED_URL,
+    _TS0,
+    _TS1,
+    _V3_REDESIGN_CODE,
+    _CodeExecSandboxRunner,
+    _make_patch_v1_to_redesign,
+    _make_schema,
+    _make_spec,
+    _save_html_snapshot,
+    _setup_source,
+)
+
+_GOAL = "Track scholarship calls with deadline and stipend"
+_MERGED_TITLE_CODE = _V3_REDESIGN_CODE.replace(
+    '"title": link.get_text(strip=True),',
+    '"title": str(code) + " " + link.get_text(strip=True),',
+)
+_OTHER_LIST_CODE = """from bs4 import BeautifulSoup
+from urllib.parse import urljoin
+
+def extract(reader, log):
+    doc = reader.bundle.documents[0]
+    soup = BeautifulSoup(reader.read_text(doc), "lxml")
+    return [
+        {
+            "id": "row-" + str(pos),
+            "title": row.get_text(" ", strip=True),
+            "deadline": row.select_one("td.grant-deadline").get_text(strip=True),
+            "stipend": pos,
+            "url": urljoin(doc.url, "#" + str(pos)),
+        }
+        for pos, row in enumerate(soup.select("tr.grant-row"))
+    ]
+"""
+
+
+class _TwoRoleLLM:
+    """Scripted client: patch attempts always give up, the Explorer follows its own script."""
+
+    def __init__(
+        self,
+        explorer: Sequence[Any] = (),
+        *,
+        repairer: Sequence[RepairActionEnvelope] = (),
+        on_explorer_call: Callable[[], Any] | None = None,
+    ) -> None:
+        self._explorer = list(explorer)
+        self._repairer = list(repairer)
+        self._on_explorer_call = on_explorer_call
+        self.explorer_calls = 0
+        self.repairer_calls = 0
+        self.messages: list[str] = []
+
+    async def complete_structured[T: BaseModel](
+        self,
+        *,
+        role: RoleName,
+        messages: list[dict[str, str]],
+        response_model: type[T],
+        budget_key: str,
+        **_kwargs: Any,
+    ) -> RouterResult[T]:
+        if role == "explorer":
+            self.explorer_calls += 1
+            self.messages.extend(m["content"] for m in messages)
+            if self._on_explorer_call is not None:
+                await self._on_explorer_call()
+            item = self._explorer.pop(0)
+            if isinstance(item, Exception):
+                raise item
+        else:
+            self.repairer_calls += 1
+            item = (
+                self._repairer.pop(0)
+                if self._repairer
+                else RepairActionEnvelope(action=RepairGiveUpAction(reason="cannot patch"))
+            )
+        attempt = AttemptRecord(
+            role=role,
+            budget_key=budget_key,
+            target_name="t",
+            provider="fake",
+            model="fake/model",
+            attempt_number=1,
+            status="ok",
+            latency_ms=1.0,
+            prompt_tokens=60,
+            completion_tokens=40,
+            total_tokens=100,
+        )
+        return RouterResult(
+            role=role,
+            budget_key=budget_key,
+            parsed=response_model.model_validate(item.model_dump()),
+            target_name="t",
+            provider="fake",
+            model="fake/model",
+            attempts=[attempt],
+            total_tokens=100,
+            total_latency_ms=1.0,
+        )
+
+
+def _explorer_script(code: str, **propose: Any) -> list[ExplorerActionEnvelope]:
+    return [
+        ExplorerActionEnvelope(
+            ProposeSpecAction(
+                record_schema=_make_schema(),
+                record_key=["id"],
+                expectations=Expectations(min_records=1, min_key_overlap=0.1),
+                extractor_code=code,
+                **propose,
+            )
+        ),
+        ExplorerActionEnvelope(FinishAction(reason="looks right")),
+    ]
+
+
+async def _regenerate(
+    tmp_path: Path,
+    llm: Any,
+    *,
+    healthy_count: int | None = None,
+) -> tuple[RepairAttemptOutcome, SourceSpec, dict[str, dict[str, Any]]]:
+    db = Database(tmp_path / "regen.db")
+    await db.initialize()
+    store = SnapshotStore(tmp_path / "snapshots")
+    sandbox = _CodeExecSandboxRunner(store)
+    try:
+
+        def _save(conn: sqlite3.Connection) -> tuple[SnapshotBundle, SnapshotBundle]:
+            SourceRepository.insert(
+                conn,
+                SourceRow(
+                    source_id="src-1",
+                    name="S",
+                    seed_url=_SEED_URL,
+                    created_at=_TS0,
+                    updated_at=_TS0,
+                ),
+            )
+            healthy = _save_html_snapshot(
+                store,
+                conn,
+                source_id="src-1",
+                bundle_id="b-ok",
+                html=render_fixture_html("v1"),
+            )
+            broken = _save_html_snapshot(
+                store,
+                conn,
+                source_id="src-1",
+                bundle_id="b-new",
+                html=render_fixture_html("v3_redesign"),
+            )
+            return healthy, broken
+
+        healthy, broken = await db.run(_save)
+        spec = _make_spec()
+        stored = await sandbox.run(
+            SandboxRequest(run_id="ref", extractor=spec.extractor, snapshot=healthy)
+        )
+        records = {str(r["id"]): dict(r) for r in stored.records}
+        # A record the page no longer shows: its values must never reach a prompt.
+        records["GONE-77"] = {
+            "id": "GONE-77",
+            "title": "Archived polar research call",
+            "deadline": "2026-01-05",
+            "stipend": 98765,
+            "url": f"{_SEED_URL}/GONE-77",
+        }
+        if healthy_count is not None:
+            records = dict(list(records.items())[:healthy_count])
+        agent = RepairerAgent(llm=llm, sandbox_runner=sandbox, snapshot_store=store)
+        outcome = await agent.run_regeneration(
+            source_id="src-1",
+            spec=spec,
+            goal=_GOAL,
+            trigger_reason="empty_drift",
+            broken_bundle=broken,
+            broken_reader=store.open_reader(broken),
+            last_healthy_bundle=healthy,
+            healthy_active_keys=frozenset(records),
+            healthy_active_records=records,
+        )
+        return outcome, spec, records
+    finally:
+        await db.close()
+
+
+async def test_regeneration_passes_gates_and_keeps_old_spec_contract(tmp_path: Path) -> None:
+    llm = _TwoRoleLLM(_explorer_script(_V3_REDESIGN_CODE))
+    outcome, spec, _ = await _regenerate(tmp_path, llm)
+    assert outcome.status == "succeeded", outcome.detail
+    cand = outcome.candidate_spec
+    assert cand is not None and outcome.patch is not None
+    assert cand.version == spec.version + 1
+    assert cand.record_schema == spec.record_schema
+    assert cand.record_key == spec.record_key
+    assert cand.expectations == spec.expectations
+    assert cand.fetch_plan == spec.fetch_plan
+    assert [type(op) for op in outcome.patch.operations] == [ReplaceExtractorCodeOp]
+    assert outcome.detail == "regenerated_v2"
+    assert outcome.llm_calls == 2
+    assert outcome.total_tokens == 200
+
+
+async def test_regeneration_rejected_when_title_is_merged(tmp_path: Path) -> None:
+    outcome, _, _ = await _regenerate(tmp_path, _TwoRoleLLM(_explorer_script(_MERGED_TITLE_CODE)))
+    assert outcome.status == "rejected_shadow"
+    assert outcome.detail.startswith("regenerated: shadow_merged_field_values")
+    assert outcome.candidate_spec is None
+
+
+async def test_regeneration_rejected_when_it_reads_another_list(tmp_path: Path) -> None:
+    outcome, _, _ = await _regenerate(tmp_path, _TwoRoleLLM(_explorer_script(_OTHER_LIST_CODE)))
+    assert outcome.status == "rejected_shadow"
+    assert "shadow_low_key_overlap" in outcome.detail
+
+
+async def test_regeneration_skipped_with_fewer_than_two_stored_records(tmp_path: Path) -> None:
+    outcome, _, _ = await _regenerate(tmp_path, ForbiddenLLM(), healthy_count=1)
+    assert outcome.status == "failed"
+    assert outcome.detail == "regeneration_skipped: too_few_stored_records"
+    assert outcome.llm_calls == 0
+
+
+async def test_regeneration_reports_explorer_failure(tmp_path: Path) -> None:
+    llm = _TwoRoleLLM([ExplorerActionEnvelope(GiveUpAction(reason="no list here"))])
+    outcome, _, _ = await _regenerate(tmp_path, llm)
+    assert outcome.status == "failed"
+    assert outcome.detail.startswith("regeneration_failed: ")
+    assert outcome.total_tokens == 100
+
+
+async def test_regeneration_prompt_has_goal_but_no_stored_values(tmp_path: Path) -> None:
+    llm = _TwoRoleLLM(_explorer_script(_V3_REDESIGN_CODE))
+    _, _, records = await _regenerate(tmp_path, llm)
+    prompt = "\n".join(llm.messages)
+    assert _GOAL in prompt
+    assert "GONE-77" in records
+    for value in ("GONE-77", "Archived polar research call", "98765"):
+        assert value not in prompt
+
+
+async def test_regeneration_does_not_offer_or_accept_xhr_promotion(tmp_path: Path) -> None:
+    script = [
+        *_explorer_script(_V3_REDESIGN_CODE, promoted_xhr_url="http://127.0.0.1:8765/api/x")[:1],
+        *_explorer_script(_V3_REDESIGN_CODE),
+    ]
+    llm = _TwoRoleLLM(script)
+    outcome, spec, _ = await _regenerate(tmp_path, llm)
+    assert outcome.status == "succeeded"
+    assert outcome.candidate_spec is not None
+    assert outcome.candidate_spec.fetch_plan == spec.fetch_plan
+    assert any("must keep its current fetch plan" in m for m in llm.messages)
+
+
+# --- URL joins --------------------------------------------------------------------------------
+
+_URL_SCHEMA = RecordSchema(
+    fields=[
+        FieldDef(name="id", type="str", required=True, track_changes=False),
+        FieldDef(name="url", type="url", required=True, track_changes=False),
+    ]
+)
+
+
+def _urls(*urls: str) -> dict[str, dict[str, Any]]:
+    return {str(i): {"id": str(i), "url": u} for i, u in enumerate(urls)}
+
+
+@pytest.mark.parametrize(
+    ("page", "old", "new", "flagged"),
+    [
+        ("https://a.org/list", "https://a.org/n/{i}", "https://a.org/list/n/{i}", True),
+        ("https://a.org/list", "https://a.org/n/{i}", "https://a.org/listn/{i}", True),
+        ("https://a.org/", "https://a.org/n/{i}", "https://a.org//n/{i}", True),
+        ("https://a.org/list", "https://a.org/n/{i}", "https://a.org/n/{i}", False),
+        ("https://a.org/list", "https://a.org/n/{i}", "https://a.org/news/item-{i}", False),
+    ],
+)
+def test_misjoined_urls(page: str, old: str, new: str, flagged: bool) -> None:
+    healthy = _urls(*(old.format(i=i) for i in range(4)))
+    cand = _urls(*(new.format(i=i) for i in range(4)))
+    found = find_misjoined_url_fields(cand, healthy, _URL_SCHEMA, page_url=page, page_links=None)
+    assert found == (("url",) if flagged else ())
+
+
+def test_a_moved_section_that_the_page_really_links_to_is_not_misjoined() -> None:
+    healthy = _urls(*(f"https://a.org/n/{i}" for i in range(4)))
+    moved = [f"https://a.org/en/n/{i}" for i in range(4)]
+    found = find_misjoined_url_fields(
+        _urls(*moved),
+        healthy,
+        _URL_SCHEMA,
+        page_url="https://a.org/en",
+        page_links=frozenset(moved),
+    )
+    assert found == ()
+
+
+async def test_regeneration_rejected_when_links_are_glued_to_the_page_url(tmp_path: Path) -> None:
+    code = _V3_REDESIGN_CODE.replace(
+        'urljoin(doc.url, str(link.get("href", "")))', 'doc.url + str(link.get("href", ""))'
+    )
+    outcome, _, _ = await _regenerate(tmp_path, _TwoRoleLLM(_explorer_script(code)))
+    assert outcome.status == "rejected_shadow"
+    assert "shadow_misjoined_urls (fields=url)" in outcome.detail
+
+
+# --- Repair job -------------------------------------------------------------------------------
+
+
+def test_combine_outcomes_sums_costs_and_keeps_the_regeneration_verdict() -> None:
+    patch = RepairAttemptOutcome(
+        status="rejected_shadow", detail="shadow_x", llm_calls=3, total_tokens=500, duration_ms=10.0
+    )
+    regen = RepairAttemptOutcome(
+        status="failed",
+        detail="regeneration_failed: y",
+        llm_calls=2,
+        total_tokens=70,
+        duration_ms=5.0,
+    )
+    both = combine_outcomes(patch, regen)
+    assert (both.status, both.llm_calls, both.total_tokens, both.duration_ms) == (
+        "failed",
+        5,
+        570,
+        15.0,
+    )
+    assert both.detail == "regeneration_failed: y | patch: shadow_x"
+
+
+class _Job:
+    def __init__(self, tmp_path: Path, llm: Any, sandbox: _CodeExecSandboxRunner | None = None):
+        self.db = Database(tmp_path / "job.db")
+        self.store = SnapshotStore(tmp_path / "snapshots")
+        self.sandbox = sandbox or _CodeExecSandboxRunner(self.store)
+        self.llm = llm
+        self.service = RepairerService(
+            db=self.db,
+            snapshot_store=self.store,
+            sandbox_runner=self.sandbox,
+            llm=llm,
+            lock_registry=SourceLockRegistry(),
+            now_fn=lambda: _TS1,
+        )
+
+    async def run(self) -> tuple[SourceRow, list[RepairAttemptRow]]:
+        await self.db.initialize()
+        broken_id, healthy_id, _ = await _setup_source(
+            self.db,
+            self.store,
+            broken_html=render_fixture_html("v3_redesign"),
+            healthy_html=render_fixture_html("v1"),
+        )
+
+        def _add_goal(conn: sqlite3.Connection) -> None:
+            ExploreSessionRepository.insert(
+                conn,
+                ExploreSessionRow(
+                    session_id="exp-1",
+                    source_id="src-1",
+                    state="approved",
+                    goal=_GOAL,
+                    seed_url=_SEED_URL,
+                    created_at=_TS0,
+                    updated_at=_TS0,
+                    finished_at=_TS0,
+                ),
+            )
+
+        await self.db.run(_add_goal)
+        self.service.enqueue_repair(
+            source_id="src-1",
+            from_spec_version=1,
+            broken_bundle_id=broken_id,
+            trigger_reason="extract_error",
+            last_healthy_bundle_id=healthy_id,
+        )
+        await self.service.wait_idle()
+        return await self.state()
+
+    async def state(self) -> tuple[SourceRow, list[RepairAttemptRow]]:
+        def _read(conn: sqlite3.Connection) -> tuple[SourceRow, list[RepairAttemptRow]]:
+            src = SourceRepository.get(conn, "src-1")
+            assert src is not None
+            rows = RepairAttemptRepository.list_for_source(conn, "src-1", limit=10)
+            return src, sorted(rows, key=lambda r: r.attempt_number)
+
+        return await self.db.run(_read)
+
+
+async def test_job_regenerates_after_second_failed_attempt(tmp_path: Path) -> None:
+    llm = _TwoRoleLLM(_explorer_script(_V3_REDESIGN_CODE))
+    job = _Job(tmp_path, llm)
+    try:
+        source, rows = await job.run()
+        assert source.health_state == "probation"
+        assert source.graduation_state == "probation"
+        assert source.active_spec_version == 2
+        assert [r.attempt_number for r in rows] == [1, 2]
+        assert rows[1].status == "succeeded"
+        assert rows[1].detail == "regenerated_v2"
+        assert rows[1].total_tokens == 300  # one patch call and two Explorer calls
+        assert _GOAL in "\n".join(llm.messages)
+    finally:
+        await job.db.close()
+
+
+async def test_job_does_not_regenerate_when_attempt_two_succeeds(tmp_path: Path) -> None:
+    give_up = RepairActionEnvelope(action=RepairGiveUpAction(reason="no"))
+    llm = _TwoRoleLLM(repairer=[give_up, _make_patch_v1_to_redesign()])
+    job = _Job(tmp_path, llm)
+    try:
+        source, rows = await job.run()
+        assert source.active_spec_version == 2
+        assert rows[1].status == "succeeded"
+        assert llm.explorer_calls == 0
+    finally:
+        await job.db.close()
+
+
+class _OutageSandbox(_CodeExecSandboxRunner):
+    async def run(self, request: SandboxRequest) -> SandboxRunResult:
+        self.unavailable = True
+        return await super().run(request)
+
+
+async def test_job_does_not_regenerate_after_sandbox_outage(tmp_path: Path) -> None:
+    give_up = RepairActionEnvelope(action=RepairGiveUpAction(reason="no"))
+    llm = _TwoRoleLLM(repairer=[give_up, _make_patch_v1_to_redesign()])
+    store = SnapshotStore(tmp_path / "snapshots")
+    job = _Job(tmp_path, llm, _OutageSandbox(store))
+    try:
+        source, rows = await job.run()
+        assert source.health_state == "needs_attention"
+        assert rows[1].status == "failed"
+        assert llm.explorer_calls == 0
+    finally:
+        await job.db.close()
+
+
+async def test_job_does_not_regenerate_when_closed(tmp_path: Path) -> None:
+    llm = _TwoRoleLLM(_explorer_script(_V3_REDESIGN_CODE))
+    job = _Job(tmp_path, llm)
+    original = job.service._llm.complete_structured  # type: ignore[union-attr]
+
+    async def _close_during_second_patch(**kwargs: Any) -> Any:
+        if llm.repairer_calls == 1:
+            job.service._closed = True
+        return await original(**kwargs)
+
+    llm.complete_structured = _close_during_second_patch  # type: ignore[method-assign]
+    try:
+        source, _ = await job.run()
+        assert llm.explorer_calls == 0
+        assert source.health_state == "needs_attention"
+    finally:
+        await job.db.close()
+
+
+async def test_explorer_exception_settles_needs_attention(tmp_path: Path) -> None:
+    llm = _TwoRoleLLM([RuntimeError("provider exploded")])
+    job = _Job(tmp_path, llm)
+    try:
+        source, rows = await job.run()
+        assert llm.explorer_calls == 1
+        assert source.health_state == "needs_attention"
+        assert source.active_spec_version == 1
+        assert rows[1].status != "running"
+        assert rows[1].total_tokens == 100  # the patch attempt's cost is not lost
+    finally:
+        await job.db.close()
+
+
+async def test_spec_change_during_regeneration_is_not_committed(tmp_path: Path) -> None:
+    job: _Job
+
+    async def _change_spec() -> None:
+        def _tx(conn: sqlite3.Connection) -> None:
+            src = SourceRepository.get(conn, "src-1")
+            assert src is not None
+            if src.active_spec_version == 1:
+                from faren.storage.repositories import SourceSpecRepository
+
+                SourceSpecRepository.insert(
+                    conn, "src-1", _make_spec(version=2, code=_V3_REDESIGN_CODE), created_at=_TS1
+                )
+                SourceRepository.update(conn, src.model_copy(update={"active_spec_version": 2}))
+
+        await job.db.run(_tx)
+
+    llm = _TwoRoleLLM(_explorer_script(_V3_REDESIGN_CODE), on_explorer_call=_change_spec)
+    job = _Job(tmp_path, llm)
+    try:
+        source, rows = await job.run()
+        assert source.active_spec_version == 2
+        assert rows[1].status == "failed"
+        assert rows[1].detail == "aborted_due_to_concurrent_state_change"
+    finally:
+        await job.db.close()
+
+
+async def test_latest_goal_skips_sessions_without_a_goal(tmp_path: Path) -> None:
+    job = _Job(tmp_path, _TwoRoleLLM(_explorer_script(_V3_REDESIGN_CODE)))
+    try:
+        await job.run()
+
+        def _tx(conn: sqlite3.Connection) -> tuple[str | None, str | None]:
+            ExploreSessionRepository.insert(
+                conn,
+                ExploreSessionRow(
+                    session_id="exp-2",
+                    source_id="src-1",
+                    state="failed",
+                    seed_url=_SEED_URL,
+                    created_at=_TS1,
+                    updated_at=_TS1,
+                    finished_at=_TS1,
+                ),
+            )
+            return (
+                ExploreSessionRepository.latest_goal(conn, "src-1"),
+                ExploreSessionRepository.latest_goal(conn, "nope"),
+            )
+
+        assert await job.db.run(_tx) == (_GOAL, None)
+    finally:
+        await job.db.close()

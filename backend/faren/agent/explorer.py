@@ -177,6 +177,7 @@ class _ExploreState:
     deadline: float
     messages: list[dict[str, str]]
     on_progress: Callable[[int, int], Awaitable[None]] | None
+    allow_xhr_promotion: bool = True
     latest_valid_spec: SourceSpec | None = None
     latest_preview_records: list[dict[str, Any]] = field(default_factory=list)
     latest_preview_count: int = 0
@@ -317,6 +318,7 @@ def _build_system_prompt(
     has_locked_schema: bool,
     max_turns: int,
     fetch_tier: FetchTier = "static_http",
+    allow_xhr_promotion: bool = True,
 ) -> str:
     lock_instruction = (
         "\n- SCHEMA LOCK IS ACTIVE: Your proposed record_schema MUST keep the exact locked "
@@ -336,16 +338,21 @@ def _build_system_prompt(
             "For `inspect`, use `text_range` (CSS selectors do not apply to PDFs)."
         )
     elif fetch_tier == "browser":
-        tier_guidance = (
-            "\n- BROWSER & XHR GUIDANCE: This snapshot was rendered by headless Chromium with "
-            "captured JSON/text XHR responses in `reader.bundle.documents[0].captured_xhr` "
-            "(read via `reader.read_bytes(xhr)` or `reader.read_text(xhr)`). You can inspect any "
-            "captured XHR via `inspect` with `xhr_index`. If a verbatim `GET` XHR URL from "
+        promotion_guidance = (
+            "If a verbatim `GET` XHR URL from "
             "`captured_xhr` directly returns the structured JSON feed, you may set "
             "`promoted_xhr_url` in `propose_spec` to that EXACT verbatim `GET` URL to promote the "
             "source to fast Tier-1 HTTP (`static_http`); when setting `promoted_xhr_url`, write "
             "`extract(reader, log)` to parse `reader.read_text(reader.bundle.documents[0])` as the "
-            "XHR JSON response directly. Arbitrary URLs and non-GET XHRs are forbidden. Any "
+            "XHR JSON response directly. Arbitrary URLs and non-GET XHRs are forbidden. "
+            if allow_xhr_promotion
+            else "Keep `promoted_xhr_url` null: this source must keep its current fetch plan. "
+        )
+        tier_guidance = (
+            "\n- BROWSER & XHR GUIDANCE: This snapshot was rendered by headless Chromium with "
+            "captured JSON/text XHR responses in `reader.bundle.documents[0].captured_xhr` "
+            "(read via `reader.read_bytes(xhr)` or `reader.read_text(xhr)`). You can inspect any "
+            f"captured XHR via `inspect` with `xhr_index`. {promotion_guidance}Any "
             "browser `click` actions must target non-destructive content-loading controls only "
             "(e.g. 'Load more', tabs), never form submit/delete/auth buttons."
         )
@@ -420,6 +427,7 @@ def _build_initial_user_message(
     locked_record_key: Sequence[str] | None,
     secrets: Sequence[str],
     ui_locale: str | None = None,
+    allow_xhr_promotion: bool = True,
 ) -> str:
     safe_seed_url = escape_untrusted_delimiters(seed_url)
     sections: list[str] = [
@@ -464,10 +472,13 @@ def _build_initial_user_message(
     )
     sections.append(framed_dom)
     if xhr_summary is not None:
+        promotion_hint = (
+            ", or set `promoted_xhr_url` to a verbatim GET URL if it directly returns the item list"
+            if allow_xhr_promotion
+            else ""
+        )
         sections.append(
-            "Captured XHR responses (inspect with `xhr_index`, or set `promoted_xhr_url` to a "
-            "verbatim GET URL if it directly returns the item list):\n"
-            f"{xhr_summary}"
+            f"Captured XHR responses (inspect with `xhr_index`{promotion_hint}):\n{xhr_summary}"
         )
     return "\n\n".join(sections)
 
@@ -839,6 +850,20 @@ class ExplorerAgent:
         domain_changed: bool = False
 
         raw_promoted = action.promoted_xhr_url.strip() if action.promoted_xhr_url else None
+        if raw_promoted and not state.allow_xhr_promotion:
+            await self._record_turn(
+                state,
+                ctx,
+                action="propose_spec",
+                succeeded=False,
+                detail="promoted_xhr_url rejected (fetch plan is fixed)",
+                feedback=(
+                    "Action `propose_spec` rejected `promoted_xhr_url`: this source must keep its "
+                    "current fetch plan. Leave `promoted_xhr_url` null and read the rendered DOM "
+                    "or `reader.bundle.documents[0].captured_xhr` instead."
+                ),
+            )
+            return None
         if raw_promoted:
             matched_xhr = self._find_verbatim_get_xhr(state.bundle, raw_promoted)
             if matched_xhr is None:
@@ -1354,6 +1379,7 @@ class ExplorerAgent:
         next_spec_version: int = 1,
         on_progress: Callable[[int, int], Awaitable[None]] | None = None,
         ui_locale: str | None = None,
+        allow_xhr_promotion: bool = True,
     ) -> ExplorerOutcome:
         """Run a bounded exploration session and return ``awaiting_approval`` or ``failed``."""
         _require_non_blank(source_id, "source_id")
@@ -1405,6 +1431,7 @@ class ExplorerAgent:
             deadline=deadline,
             messages=[],
             on_progress=on_progress,
+            allow_xhr_promotion=allow_xhr_promotion,
             pdf_cache=pdf_cache,
         )
 
@@ -1446,6 +1473,7 @@ class ExplorerAgent:
                         has_locked_schema=locked_schema is not None,
                         max_turns=self._max_turns,
                         fetch_tier=fetch_tier,
+                        allow_xhr_promotion=allow_xhr_promotion,
                     ),
                 },
                 {
@@ -1462,6 +1490,7 @@ class ExplorerAgent:
                         locked_record_key=locked_key_list,
                         secrets=self._secrets,
                         ui_locale=ui_locale,
+                        allow_xhr_promotion=allow_xhr_promotion,
                     ),
                 },
             ]
