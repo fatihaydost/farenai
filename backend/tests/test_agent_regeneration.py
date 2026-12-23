@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from pydantic import BaseModel
 
+from faren.agent.dom_inspector import UNTRUSTED_END, UNTRUSTED_START
 from faren.agent.models import (
     ExplorerActionEnvelope,
     FinishAction,
@@ -740,8 +741,8 @@ async def test_job_holds_code_it_cannot_prove(tmp_path: Path) -> None:
         assert rows[1].status == "rejected_shadow"
         assert (rows[1].detail or "").startswith("held_for_approval: ")
         assert "unverifiable: few_known_records_on_page (1)" in (rows[1].detail or "")
-        assert "tr.grant-row" in (rows[1].patch_ops_json or "")
-        assert rows[0].patch_ops_json is None
+        # On both rows, so that a job that is cut short does not lose the candidate.
+        assert all("tr.grant-row" in (row.patch_ops_json or "") for row in rows)
     finally:
         await job.db.close()
 
@@ -892,7 +893,7 @@ async def test_both_agents_are_told_where_the_known_records_stand(tmp_path: Path
     job = _Job(tmp_path, llm)
     try:
         await job.run()
-        assert "tr.grant-row" in "\n".join(llm.messages[:2])
+        assert f"{UNTRUSTED_START} tr.grant-row {UNTRUSTED_END}" in "\n".join(llm.messages[:2])
         assert "Records known from before" in seen[0] and " tr.grant-row " in seen[0]
         assert "Skip the closed calls" in "\n".join(llm.messages)
     finally:
@@ -992,7 +993,6 @@ async def test_a_patch_that_replays_the_old_page_needs_no_witnesses(tmp_path: Pa
         source, rows = await job.run()
         assert source.active_spec_version == 2
         assert rows[1].status == "succeeded"
-        assert rows[0].patch_ops_json is None
     finally:
         await job.db.close()
 

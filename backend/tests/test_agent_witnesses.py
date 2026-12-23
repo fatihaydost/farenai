@@ -287,10 +287,11 @@ async def test_the_header_of_an_entry_is_content(tmp_path: Path) -> None:
     assert evidence.selector == "article.post"  # `post-10` would name a single entry
 
 
-async def test_two_link_columns_are_one_slot_per_row(tmp_path: Path) -> None:
+@pytest.mark.parametrize("label", ["PDF", "report-{n}.pdf"])
+async def test_two_link_columns_are_one_slot_per_row(tmp_path: Path, label: str) -> None:
     rows = "".join(
         f'<tr><td><a href="https://a.org/n/{n}">Item {n}</a></td>'
-        f'<td><a href="https://a.org/pdf/{n}">PDF</a></td></tr>'
+        f'<td><a href="https://a.org/pdf/{n}">{label.format(n=n)}</a></td></tr>'
         for n in range(1, 8)
     )
     stored = _keys(1, 2, 3, 4, 5)
@@ -308,7 +309,7 @@ async def test_cards_in_rows_of_three_stay_separate(tmp_path: Path) -> None:
         )
         return f'<div class="row">{cells}</div>'
 
-    page = _wrap(_row(1, 20, 21) + _row(2, 22, 23) + _row(3, 24, 25) + _row(4, 26, 27))
+    page = _wrap(_row(1, 20, 21) + _row(22, 2, 23) + _row(3, 24, 25) + _row(26, 27, 4))
     evidence = await _evidence(tmp_path, _list(1, 2, 3, 4), page, _keys(1, 2, 3, 4))
     assert evidence.slots is not None and len(evidence.slots) == 12
 
@@ -347,6 +348,14 @@ async def test_the_hint_uses_plain_shared_classes_only(
     [
         (_wrap("<ol>" + _list(1, 2, 3) + "</ol>"), False),
         (_wrap(f'<ul></ul><div class="past">{_list(1, 2, 3)}</div>'), True),
+        # The section was empty before, but the old list is still there with new entries.
+        (
+            _wrap(
+                '<ul><li><a href="https://a.org/n/7">Item 7</a></li></ul>'
+                f'<div class="archive">{_list(1, 2, 3)}</div>'
+            ),
+            True,
+        ),
     ],
 )
 async def test_records_moved_to_an_existing_section_are_not_in_a_new_place(
@@ -360,3 +369,17 @@ async def test_records_moved_to_an_existing_section_are_not_in_a_new_place(
     )
     evidence = await _evidence(tmp_path, old, new, _keys(1, 2, 3))
     assert evidence.in_new_place is not moved_only
+
+
+async def test_text_keys_in_a_table_count_rows_not_cells(tmp_path: Path) -> None:
+    def _rows(*numbers: int) -> str:
+        cells = "".join(
+            f"<tr><td>KA-2026-{n:03d}</td><td>Tender about topic {n}</td></tr>" for n in numbers
+        )
+        return _wrap(f"<table>{cells}</table>")
+
+    stored = frozenset(f"KA-2026-{n:03d}" for n in range(1, 9))
+    old, new = _rows(*range(1, 9)), _rows(10, 11, *range(1, 7))
+    evidence = await _evidence(tmp_path, old, new, stored, "title")
+    assert evidence.slots is not None and len(evidence.slots) == 8
+    assert evidence.empty_slots(evidence.witnesses) == 2

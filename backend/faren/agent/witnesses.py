@@ -86,8 +86,8 @@ def _is_plain_class(token: str) -> bool:
 def _climb(tags: Sequence[Tag], values: Sequence[str], witnesses: AbstractSet[str]) -> list[Tag]:
     """Replace each tag by the largest element around it that still belongs to one record.
 
-    Two bounds: no element may hold two known records, and there must remain about one element per
-    distinct link text. A title and its "PDF" link are one entry; a row of three cards is not.
+    No element may hold two known records. Going up may put several values into one element only
+    if they look like one entry (title and "PDF" link) and not like neighbours (a row of cards).
     """
     texts = {text for tag in tags if (text := _normalize_text(tag.get_text(" ")))}
     distinct = len(set(values))
@@ -97,15 +97,28 @@ def _climb(tags: Sequence[Tag], values: Sequence[str], witnesses: AbstractSet[st
         parents = [tag.parent for tag in current]
         if any(parent is None or parent.name in ("main", "body", "html") for parent in parents):
             return current
-        held: dict[int, set[str]] = defaultdict(set)
+        inside: dict[int, list[str]] = defaultdict(list)
         for parent, value in zip(parents, values, strict=True):
-            if value in witnesses:
-                held[id(parent)].add(value)
-        if any(len(found) > 1 for found in held.values()):
+            if value not in inside[id(parent)]:
+                inside[id(parent)].append(value)
+        if any(len(witnesses.intersection(found)) > 1 for found in inside.values()):
             return current
-        if len({id(parent) for parent in parents}) < least:
+        if len(inside) < least and not _same_column(list(inside.values()), witnesses):
             return current
         current = [parent for parent in parents if parent is not None]
+
+
+def _same_column(groups: Sequence[Sequence[str]], witnesses: AbstractSet[str]) -> bool:
+    """True when all groups are equally long and hold their known record at the same position.
+
+    That is a column of a table; among cards laid out in rows, known records stand anywhere.
+    """
+    positions = [i for group in groups for i, value in enumerate(group) if value in witnesses]
+    return (
+        len({len(group) for group in groups}) == 1
+        and len(positions) >= MIN_WITNESSES
+        and len(set(positions)) == 1
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -260,7 +273,7 @@ class PageEvidence:
     keys_are_urls: bool = True
     selector: str = ""
     in_new_place: bool | None = None
-    """Whether the old page had nothing in the place where the witnesses now stand."""
+    """Whether the list moved: its old place is empty, and its new one did not exist before."""
 
     def hint(self) -> str:
         """Where the records are, for a prompt. Holds page structure only, never a stored value."""
@@ -350,7 +363,10 @@ def find_evidence(
         new_list.slots,
         is_url,
         new_list.selector,
-        in_new_place=new_list.path not in old_page.places(is_url=is_url),
+        in_new_place=(
+            new_list.path not in old_page.places(is_url=is_url)
+            and old_list.path not in new_page.places(is_url=is_url)
+        ),
     )
 
 

@@ -1347,7 +1347,7 @@ class RepairerAgent:
             budget_key=f"source:{source_id}",
             fetch_tier=spec.fetch_plan.tier,
             goal=goal,
-            feedback_note=" | ".join(filter(None, [hint, *notes]))[:MAX_USER_NOTE_CHARS] or None,
+            feedback_note=" | ".join(notes)[:MAX_USER_NOTE_CHARS] or None,
             locked_schema=spec.record_schema,
             locked_record_key=spec.record_key,
             ui_locale=self._ui_locale,
@@ -3197,7 +3197,6 @@ class RepairerService:
                         and not self._closed
                     )
                     if can_retry:
-                        outcome = replace(outcome, held_spec=None, held_patch=None)
                         fail_res = await self._commit_attempt_failure(
                             ctx=ctx,
                             outcome=outcome,

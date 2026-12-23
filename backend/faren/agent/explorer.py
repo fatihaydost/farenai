@@ -430,6 +430,7 @@ def _build_initial_user_message(
     secrets: Sequence[str],
     ui_locale: str | None = None,
     allow_xhr_promotion: bool = True,
+    records_hint: str = "",
 ) -> str:
     safe_seed_url = escape_untrusted_delimiters(seed_url)
     sections: list[str] = [
@@ -445,6 +446,8 @@ def _build_initial_user_message(
         )
     if goal is not None:
         sections.append(f"User monitoring goal: {goal}")
+    if records_hint:
+        sections.append(records_hint)
     if feedback_note is not None:
         sections.append(f"User feedback from prior exploration: {feedback_note}")
     if locked_schema is not None and locked_record_key is not None:
@@ -1498,6 +1501,7 @@ class ExplorerAgent:
                         xhr_summary=xhr_summary,
                         goal=sanitized_goal,
                         feedback_note=sanitized_feedback,
+                        records_hint=records_hint,
                         locked_schema=locked_schema,
                         locked_record_key=locked_key_list,
                         secrets=self._secrets,
