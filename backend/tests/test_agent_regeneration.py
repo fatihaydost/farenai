@@ -499,7 +499,7 @@ async def test_regeneration_skipped_with_fewer_than_two_stored_records(tmp_path:
 
 async def test_regeneration_reports_explorer_failure(tmp_path: Path) -> None:
     llm = _TwoRoleLLM([ExplorerActionEnvelope(GiveUpAction(reason="no list here"))])
-    outcome, _, _ = await _regenerate(tmp_path, llm)
+    outcome, _, _ = await _regenerate(tmp_path, llm, new_html=_page_with_known_rows(0))
     assert outcome.status == "failed"
     assert outcome.detail.startswith("regeneration_failed: ")
     assert outcome.total_tokens == 100
