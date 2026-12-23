@@ -283,7 +283,7 @@ export default {
       { k: "Shadow run", v: "fill ≥ 0.80 · overlap ≥ 0.60" },
       { k: "Probation", v: "back to healthy" },
     ],
-    note: "At most two repair attempts per incident and four a day; if both fail, one new extractor is written and has to pass the same checks. One click in X-Ray rolls back to any earlier version.",
+    note: "A new extractor is written first, then up to two patches of the old one, at most four attempts a day. A fix goes live only if it returns the records that the redesigned page still shows; if the page shows too few of them, FarenAI stops and tells you. One click in X-Ray rolls back to any earlier version.",
   },
   features: {
     title: "What comes with every watched page",

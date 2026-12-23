@@ -283,7 +283,7 @@ export default {
       { k: "Gölge çalıştırma", v: "doluluk ≥ 0,80 · örtüşme ≥ 0,60" },
       { k: "Deneme süresi", v: "yeniden sağlıklı" },
     ],
-    note: "Bir olay için en çok iki, günde en çok dört onarım denemesi yapılır; ikisi de tutmazsa sıfırdan yazılan tek bir çıkarıcı aynı denetimlerden geçmek zorundadır. X-Ray'de tek tıkla herhangi bir eski sürüme dönebilirsiniz.",
+    note: "Önce yeni bir çıkarıcı yazılır, tutmazsa eskisi en çok iki kez yamanır; günde en çok dört deneme yapılır. Onarım, yeni tasarımda hâlâ görünen eski kayıtları eksiksiz bulursa canlıya geçer. Sayfada bunlardan çok azı kalmışsa FarenAI durur ve size haber verir. X-Ray'de tek tıkla herhangi bir eski sürüme dönebilirsiniz.",
   },
   features: {
     title: "İzlenen her sayfayla gelenler",

@@ -28,7 +28,7 @@ FarenAI turns web pages into live tables and tells you when something on them ac
 2. **An agent reads it.** The Explorer agent looks at the page, writes a Python extractor, tests it in a sandbox with no network and shows you sample records.
 3. **You approve once.** Approving locks the fields and the record key. Two independent checks then verify the extractor against the live page, after which routine checks make no AI calls.
 4. **Changes become briefings.** When records change, the Analyst writes a short summary with links. Unchanged checks stay silent. Group related pages into a **Radar** to get one briefing for all of them.
-5. **Breakage heals itself.** If the page layout changes, a Health Canary tells a real redesign apart from an empty or legitimately shorter page, and a Repairer patches the extractor. The last good records stay visible while the fix is verified.
+5. **Breakage heals itself.** If the page layout changes, a Health Canary tells a real redesign apart from an empty or legitimately shorter page, and the agent rewrites or patches the extractor. The fix goes live only if it returns the known records that the new page still shows. The last good records stay visible while the fix is verified.
 
 ## Features
 
