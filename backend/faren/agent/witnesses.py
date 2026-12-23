@@ -101,7 +101,7 @@ def _climb(tags: Sequence[Tag], values: Sequence[str], witnesses: AbstractSet[st
         for parent, value in zip(parents, values, strict=True):
             if value not in inside[id(parent)]:
                 inside[id(parent)].append(value)
-        if any(len(witnesses.intersection(found)) > 1 for found in inside.values()):
+        if any(len(witnesses & set(found)) > 1 for found in inside.values()):
             return current
         if len(inside) < least and not _same_column(list(inside.values()), witnesses):
             return current
