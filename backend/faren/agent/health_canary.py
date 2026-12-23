@@ -52,8 +52,7 @@ from faren.agent.pdf_preview import (
 from faren.agent.witnesses import (
     MIN_TRIAGE_WITNESSES,
     TRIAGE_SHARE,
-    TRIAGE_SHARE_NEW_LAYOUT,
-    find_witnesses,
+    find_evidence,
     says_list_is_empty,
 )
 from faren.llm.guards import estimate_messages_tokens
@@ -432,15 +431,17 @@ def _count_missed_records(
     schema: RecordSchema,
     record_key: Sequence[str],
 ) -> int:
-    """Stored records the page still shows but the extractor missed; 0 when they prove nothing."""
-    witnesses = find_witnesses(reader, baseline, stored_keys, schema, record_key)
-    if not witnesses:
+    """Stored records the page still shows but the extractor missed; 0 when they prove nothing.
+
+    Records that only moved to a place the old page already had ("past events") are no redesign.
+    """
+    evidence = find_evidence(reader, baseline, stored_keys, schema, record_key)
+    if evidence is None:
         return 0
-    missed = len(witnesses - extracted_keys)
-    share = missed / len(stored_keys)
-    if missed < MIN_TRIAGE_WITNESSES or share < TRIAGE_SHARE_NEW_LAYOUT:
+    missed = len(evidence.witnesses - extracted_keys)
+    if missed < MIN_TRIAGE_WITNESSES or missed < TRIAGE_SHARE * len(stored_keys):
         return 0
-    if share < TRIAGE_SHARE and not has_new_layout(reader, baseline):
+    if not evidence.stands_in_new_place(lambda: has_new_layout(reader, baseline)):
         return 0
     doc = reader.bundle.documents[0]
     html = decode_snapshot_bytes(reader.read_bytes(doc), content_type=doc.content_type)

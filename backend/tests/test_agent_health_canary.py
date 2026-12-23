@@ -1181,13 +1181,12 @@ async def test_missing_or_unreadable_baseline_falls_through_to_llm(db: Database)
 # ---------------------------------------------------------------------------
 
 _CODES = [f"CALL-{i:03d}" for i in range(10)]
+_OLD_PAST = "<section><h2>Past</h2><p>CALL-900</p><p>CALL-901</p></section>"
 
 
-def _lines_page(codes: Sequence[str], *, wrapper: str = "p", note: str = "") -> str:
-    lines = "<br>".join(f"{code} Grant" for code in codes)
-    return (
-        f"<html><body><main><h1>Calls</h1>{note}<{wrapper}>{lines}</{wrapper}></main></body></html>"
-    )
+def _calls_page(codes: Sequence[str], *, tag: str, note: str = "", past: str = "") -> str:
+    items = "".join(f"<{tag}>{code}</{tag}>" for code in codes)
+    return f"<html><body><main><h1>Calls</h1>{note}<div>{items}</div>{past}</main></body></html>"
 
 
 async def _evaluate_with_stored(
@@ -1200,7 +1199,9 @@ async def _evaluate_with_stored(
         schema=_schema(),
         expectations=_expectations(),
         extracted_count=len(extracted),
-        baseline_reader=_make_reader(_lines_page(_CODES), bundle_id="bnd_base"),
+        baseline_reader=_make_reader(
+            _calls_page(_CODES, tag="b", past=_OLD_PAST), bundle_id="bnd_base"
+        ),
         stored_keys=frozenset(_CODES),
         extracted_keys=frozenset(extracted),
         record_key=["code"],
@@ -1208,18 +1209,27 @@ async def _evaluate_with_stored(
 
 
 async def test_a_page_that_still_shows_the_stored_records_is_not_empty(db: Database) -> None:
-    result = await _evaluate_with_stored(_canary(ForbiddenLLM(), db), _lines_page(_CODES[:5]))
+    page = _calls_page(_CODES[:2], tag="i", past=_OLD_PAST)
+    result = await _evaluate_with_stored(_canary(ForbiddenLLM(), db), page)
     assert result.outcome == "confirmed_drift"
-    assert result.detail == "stored_records_visible: the page still shows 5 of 10 stored records"
+    assert result.detail == "stored_records_visible: the page still shows 2 of 10 stored records"
     assert (result.llm_calls, result.persist_check) == (0, True)
 
 
 @pytest.mark.parametrize(
     "html_text",
     [
-        _lines_page(_CODES[:4]),  # too few without a new layout
-        _lines_page(_CODES[:5], note="<p>There are no open calls.</p>"),  # closed calls below
+        _calls_page(_CODES[:1], tag="i"),  # one known record proves nothing
+        _calls_page(_CODES[:5], tag="i", note="<p>There are no open calls.</p>"),
         f"<html><body><main><h1>Calls</h1></main><aside>{' '.join(_CODES)}</aside></body></html>",
+        # Eight calls closed and moved to the section for past calls: the source is healthy.
+        _calls_page(
+            _CODES[:2],
+            tag="b",
+            past="<section><h2>Past</h2>"
+            + "".join(f"<p>{code}</p>" for code in _CODES[2:])
+            + "</section>",
+        ),
     ],
 )
 async def test_weak_evidence_still_asks_the_llm(db: Database, html_text: str) -> None:
@@ -1230,14 +1240,6 @@ async def test_weak_evidence_still_asks_the_llm(db: Database, html_text: str) ->
 
 async def test_records_the_extractor_already_returned_are_no_sign_of_drift(db: Database) -> None:
     llm = _StubLLM([_empty_result()])
-    await _evaluate_with_stored(_canary(llm, db), _lines_page(_CODES[:5]), extracted=_CODES[:4])
+    page = _calls_page(_CODES[:5], tag="i")
+    await _evaluate_with_stored(_canary(llm, db), page, extracted=_CODES[:4])
     assert len(llm.calls) == 1
-
-
-async def test_a_new_layout_needs_fewer_visible_records(db: Database) -> None:
-    lines = "".join(f"<dt>{code} Grant</dt>" for code in _CODES[:2])
-    dl = f"<section><article><dl>{lines}</dl></article></section>"
-    html = f"<html><body><div>{dl}</div></body></html>"
-    result = await _evaluate_with_stored(_canary(ForbiddenLLM(), db), html)
-    assert result.outcome == "confirmed_drift"
-    assert "2 of 10" in result.detail

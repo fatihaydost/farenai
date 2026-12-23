@@ -14,14 +14,14 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup, Tag
 
-from faren.agent.dom_inspector import decode_snapshot_bytes
+from faren.agent.dom_inspector import UNTRUSTED_END, UNTRUSTED_START, decode_snapshot_bytes
 from faren.agent.layout_signature import tag_segment
 from faren.records.models import KEY_SEPARATOR, RecordSchema, normalize_key_value
 from faren.sandbox.base import SnapshotReader
@@ -37,13 +37,15 @@ MIN_SLOT_USE: float = 0.9
 """Share of the old page's slots the stored records must fill; a filtered source fills fewer."""
 MAX_SLOT_TEXT_CHARS: int = 400
 MAX_SELECTOR_STEPS: int = 5
-_CLASS_RE: re.Pattern[str] = re.compile(r"[A-Za-z_][A-Za-z0-9_-]{0,40}")
-TRIAGE_SHARE: float = 0.5
+_CLASS_RE: re.Pattern[str] = re.compile(r"[A-Za-z_][A-Za-z0-9_-]{0,31}")
+MAX_CLASS_WORDS: int = 4
+MAX_TEXTS_PER_ENTRY: float = 1.5
+TRIAGE_SHARE: float = 0.2
 MIN_TEXT_KEY_CHARS: int = 4
 """Shorter values ("5", "A1") turn up on any page by chance."""
-TRIAGE_SHARE_NEW_LAYOUT: float = 0.2
 
 _PAGE_CHROME: tuple[str, ...] = ("nav", "header", "footer", "aside")
+_ENTRY_TAGS: tuple[str, ...] = ("article", "li", "tr", "main")
 _INVISIBLE: tuple[str, ...] = ("script", "style", "noscript", "template")
 _EMPTY_NOUNS = (
     r"announcements?|items?|records?|results?|entries|grants?|listings?|calls?|vacanc(?:y|ies)|"
@@ -54,7 +56,8 @@ _EMPTY_LIST_RE: re.Pattern[str] = re.compile(
     rf"\bno\s+(?:\w+\s+){{0,3}}(?:{_EMPTY_NOUNS})\b"
     rf"|\b0\s+(?:{_EMPTY_NOUNS})\b"
     r"|\bcurrently\s+empty\b|\bnothing\s+(?:found|to\s+show)\b|\bliste\s+boş\b"
-    rf"|\b(?:{_EMPTY_NOUNS_TR})\w*\s+(?:yok|bulunma\w*|bulunamadı|bulunmuyor)\b",
+    rf"|\b(?:{_EMPTY_NOUNS_TR})\w*\s+(?:yok\w*|bulunma\w*)\b"
+    r"|\b(?:bulunamadı|bulunamamıştır|bulunmuyor|bulunmamaktadır|eklenmemiş\w*)\b",
     re.IGNORECASE,
 )
 
@@ -66,8 +69,50 @@ def _normalize_text(text: str) -> str:
 def _visible_soup(html: str) -> BeautifulSoup:
     soup = BeautifulSoup(html, "lxml")
     for tag in soup.find_all([*_INVISIBLE, *_PAGE_CHROME]):
-        tag.decompose()
+        # An entry may have a header of its own; only the page's header is no content.
+        if tag.name in ("header", "footer") and tag.find_parent(_ENTRY_TAGS) is not None:
+            continue
+        if not tag.decomposed:
+            tag.decompose()
     return soup
+
+
+def _is_plain_class(token: str) -> bool:
+    """Class names come from the page and end up in prompts, so sentences are not accepted."""
+    words = [word for word in re.split(r"[-_]+", token) if word]
+    return _CLASS_RE.fullmatch(token) is not None and len(words) <= MAX_CLASS_WORDS
+
+
+def _climb(tags: Sequence[Tag], values: Sequence[str], witnesses: AbstractSet[str]) -> list[Tag]:
+    """Replace each tag by the largest element around it that still belongs to one record.
+
+    Two bounds: no element may hold two known records, and there must remain about one element per
+    distinct link text. A title and its "PDF" link are one entry; a row of three cards is not.
+    """
+    texts = {text for tag in tags if (text := _normalize_text(tag.get_text(" ")))}
+    distinct = len(set(values))
+    least = (len(texts) if len(texts) * 2 >= distinct else distinct) / MAX_TEXTS_PER_ENTRY
+    current = list(tags)
+    while True:
+        parents = [tag.parent for tag in current]
+        if any(parent is None or parent.name in ("main", "body", "html") for parent in parents):
+            return current
+        held: dict[int, set[str]] = defaultdict(set)
+        for parent, value in zip(parents, values, strict=True):
+            if value in witnesses:
+                held[id(parent)].add(value)
+        if any(len(found) > 1 for found in held.values()):
+            return current
+        if len({id(parent) for parent in parents}) < least:
+            return current
+        current = [parent for parent in parents if parent is not None]
+
+
+@dataclass(frozen=True, slots=True)
+class _RecordList:
+    path: str
+    slots: tuple[frozenset[str], ...]
+    selector: str
 
 
 class _Page:
@@ -105,13 +150,8 @@ class _Page:
             and re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", self._text) is not None
         )
 
-    def slots(
-        self, witnesses: AbstractSet[str], *, is_url: bool
-    ) -> tuple[tuple[frozenset[str], ...], str]:
-        """Values in places built like those of the witnesses, one set per record.
-
-        Also returns a CSS selector for the entries that hold them.
-        """
+    def places(self, *, is_url: bool) -> dict[str, list[tuple[Tag, str]]]:
+        """Every link target (or text and attribute value) by the tag path it stands in."""
         places: dict[str, list[tuple[Tag, str]]] = defaultdict(list)
         stack: list[tuple[Tag, str]] = [(self._soup, "")]
         while stack:
@@ -134,52 +174,50 @@ class _Page:
                     value = _normalize_text(raw) if isinstance(raw, str) else ""
                     if MIN_TEXT_KEY_CHARS <= len(value) <= MAX_SLOT_TEXT_CHARS:
                         places[place].append((child, value))
+        return places
 
-        def _rank(items: list[tuple[Tag, str]]) -> tuple[int, bool, int]:
+    def find_list(self, witnesses: AbstractSet[str], *, is_url: bool) -> _RecordList | None:
+        """The list the witnesses stand in: all places built like theirs, grouped by entry."""
+        places = self.places(is_url=is_url)
+
+        def _rank(path: str) -> tuple[int, bool, int]:
+            items = places[path]
             values = {value for _, value in items}
             # Image links repeat the title links; the entry around a title says more.
             worded = sum(bool(tag.get_text(strip=True)) for tag, _ in items) * 2 > len(items)
             return len(values & witnesses), worded, -len(values)
 
-        best = max(places.values(), key=_rank, default=[])
-        seen = {value for _, value in best} & witnesses
-        if not seen:
-            return (), ""
-        groups: dict[int, tuple[Tag, set[str]]] = {}
-        for tag, value in best:
-            groups.setdefault(id(tag.parent), (tag, set()))[1].add(value)
-        if sum(not values.isdisjoint(seen) for _, values in groups.values()) < len(seen):
-            # All records share one parent, so every value is a record of its own.
-            groups = {}
-            first_with = {value: tag for tag, value in reversed(best)}
-            for value, tag in first_with.items():
-                groups[id(tag)] = (tag, {value})
-        slots = tuple({frozenset(values) for _, values in groups.values()})
-        return slots, self._entry_selector([tag for tag, _ in groups.values()])
+        path = max(places, key=_rank, default="")
+        items = places.get(path, [])
+        values = [value for _, value in items]
+        if witnesses.isdisjoint(values):
+            return None
+        entries = _climb([tag for tag, _ in items], values, witnesses)
+        by_entry: dict[int, set[str]] = defaultdict(set)
+        for entry, value in zip(entries, values, strict=True):
+            by_entry[id(entry)].add(value)
+        slots = tuple({frozenset(found) for found in by_entry.values()})
+        unique = list({id(entry): entry for entry in entries}.values())
+        return _RecordList(path, slots, self._selector(unique) if len(slots) > 1 else "")
 
-    def _entry_selector(self, tags: Sequence[Tag]) -> str:
-        """Selector of the largest element around each tag that still belongs to one record."""
-        entries = list(tags)
-        while True:
-            parents = [tag.parent for tag in entries]
-            if len({id(parent) for parent in parents}) < len(entries) or len(entries) < 2:
-                break
-            entries = [parent for parent in parents if parent is not None]
+    def _selector(self, entries: Sequence[Tag]) -> str:
+        """Shortest selector that matches these elements only, built from what they share."""
         wanted = {id(tag) for tag in entries}
         selector = ""
-        node: Tag | None = entries[0]
+        level: list[Tag] = list(entries)
         for _ in range(MAX_SELECTOR_STEPS):
-            if node is None or node.name in ("html", "[document]"):
+            if level[0].name in ("html", "[document]"):
                 break
-            step = node.name
-            for token in node.get("class") or ():
-                if _CLASS_RE.fullmatch(token):
-                    step = f"{node.name}.{token}"
-                    break
+            shared = set.intersection(*(set(node.get("class") or ()) for node in level))
+            tokens = [t for t in level[0].get("class") or () if t in shared and _is_plain_class(t)]
+            step = f"{level[0].name}.{tokens[0]}" if tokens else level[0].name
             selector = f"{step} > {selector}" if selector else step
             if {id(tag) for tag in self._soup.select(selector)} <= wanted:
                 break
-            node = node.parent
+            parents = {id(node.parent): node.parent for node in level if node.parent is not None}
+            level = list(parents.values())
+            if not level or len({node.name for node in level}) > 1:
+                break
         return selector
 
 
@@ -221,15 +259,21 @@ class PageEvidence:
     """``None`` when the shape of the page says nothing about which entries are records."""
     keys_are_urls: bool = True
     selector: str = ""
+    in_new_place: bool | None = None
+    """Whether the old page had nothing in the place where the witnesses now stand."""
 
     def hint(self) -> str:
         """Where the records are, for a prompt. Holds page structure only, never a stored value."""
         if not self.slots or not self.selector:
             return ""
         return (
-            "Records known from before are still on this page, in the elements that match the CSS "
-            f"selector `{self.selector}`. Inspect it first and read every record of that list."
+            "Records known from before are still on this page. Inspect the elements that match the "
+            "CSS selector between the markers first and read every record of that list: "
+            f"{UNTRUSTED_START} {self.selector} {UNTRUSTED_END}"
         )
+
+    def stands_in_new_place(self, layout_is_new: Callable[[], bool]) -> bool:
+        return layout_is_new() if self.in_new_place is None else self.in_new_place
 
     def _comparable(self, keys: AbstractSet[str]) -> dict[str, str]:
         return {key if self.keys_are_urls else _normalize_text(key): key for key in keys}
@@ -290,12 +334,24 @@ def find_evidence(
     def _values(keys: AbstractSet[str]) -> frozenset[str]:
         return frozenset(keys if is_url else (_normalize_text(key) for key in keys))
 
-    old_slots, _ = old_page.slots(_values(seen_before), is_url=is_url)
-    used = sum(not slot.isdisjoint(_values(stored_keys)) for slot in old_slots)
-    if not old_slots or used < MIN_SLOT_USE * len(old_slots):
+    old_list = old_page.find_list(_values(seen_before), is_url=is_url)
+    if old_list is None:
         return PageEvidence(witnesses, keys_are_urls=is_url)
-    slots, selector = new_page.slots(_values(witnesses), is_url=is_url)
-    return PageEvidence(witnesses, slots or None, is_url, selector)
+    used = sum(not slot.isdisjoint(_values(stored_keys)) for slot in old_list.slots)
+    if used < MIN_SLOT_USE * len(old_list.slots):
+        return PageEvidence(witnesses, keys_are_urls=is_url)
+    new_list = new_page.find_list(_values(witnesses), is_url=is_url)
+    if new_list is None:
+        return PageEvidence(witnesses, keys_are_urls=is_url)
+    # A stored record that is only linked elsewhere ("most read") left the list.
+    in_list = frozenset().union(*new_list.slots)
+    return PageEvidence(
+        frozenset(key for key in witnesses if (key if is_url else _normalize_text(key)) in in_list),
+        new_list.slots,
+        is_url,
+        new_list.selector,
+        in_new_place=new_list.path not in old_page.places(is_url=is_url),
+    )
 
 
 def find_witnesses(
@@ -326,7 +382,6 @@ __all__ = [
     "MIN_TRIAGE_WITNESSES",
     "MIN_WITNESSES",
     "TRIAGE_SHARE",
-    "TRIAGE_SHARE_NEW_LAYOUT",
     "PageEvidence",
     "allowed_missing_witnesses",
     "find_evidence",

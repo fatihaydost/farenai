@@ -24,8 +24,10 @@ from faren.agent.repairer import (
     RepairerAgent,
     RepairerService,
     RepairGiveUpAction,
+    RepairProposePatchAction,
     combine_outcomes,
     find_misjoined_url_fields,
+    find_shifted_fields,
 )
 from faren.fetch.snapshot_store import SnapshotStore
 from faren.llm.models import AttemptRecord, RoleName, RouterResult
@@ -33,7 +35,7 @@ from faren.records.models import Expectations, FieldDef, RecordSchema
 from faren.sandbox.base import SandboxRequest, SandboxRunResult
 from faren.sources.locks import SourceLockRegistry
 from faren.sources.models import SnapshotBundle, SourceSpec
-from faren.sources.patch import ReplaceExtractorCodeOp
+from faren.sources.patch import ReplaceExtractorCodeOp, SourceSpecPatch
 from faren.storage.db import Database
 from faren.storage.repositories import (
     ExploreSessionRepository,
@@ -734,10 +736,12 @@ async def test_job_holds_code_it_cannot_prove(tmp_path: Path) -> None:
         source, rows = await job.run()
         assert source.health_state == "needs_attention"
         assert source.active_spec_version == 1
-        assert [(r.attempt_number, r.status) for r in rows] == [(1, "rejected_shadow")]
-        assert (rows[0].detail or "").startswith("held_for_approval: ")
-        assert "tr.grant-row" in (rows[0].patch_ops_json or "")
-        assert (llm.explorer_calls, llm.repairer_calls) == (2, 2)
+        assert [r.attempt_number for r in rows] == [1, 2]
+        assert rows[1].status == "rejected_shadow"
+        assert (rows[1].detail or "").startswith("held_for_approval: ")
+        assert "unverifiable: few_known_records_on_page (1)" in (rows[1].detail or "")
+        assert "tr.grant-row" in (rows[1].patch_ops_json or "")
+        assert rows[0].patch_ops_json is None
     finally:
         await job.db.close()
 
@@ -888,8 +892,8 @@ async def test_both_agents_are_told_where_the_known_records_stand(tmp_path: Path
     job = _Job(tmp_path, llm)
     try:
         await job.run()
-        assert "CSS selector `tr.grant-row`" in "\n".join(llm.messages)
-        assert "CSS selector `tr.grant-row`" in seen[0]
+        assert "tr.grant-row" in "\n".join(llm.messages[:2])
+        assert "Records known from before" in seen[0] and " tr.grant-row " in seen[0]
         assert "Skip the closed calls" in "\n".join(llm.messages)
     finally:
         await job.db.close()
@@ -946,3 +950,60 @@ def test_a_locked_schema_is_filled_in_by_the_host() -> None:
     assert action.record_key == ["id"]
     inspect = model.model_validate({"action": "inspect", "selector": "main"}).root
     assert isinstance(inspect, InspectAction)
+
+
+async def test_a_patch_must_cover_the_visible_records_too(tmp_path: Path) -> None:
+    """It replays the old page correctly, but reads only part of the new list."""
+    code = _COMPATIBLE_DUAL_CODE.replace(
+        "    return rows\n", "    return rows if soup.select('article') else rows[:4]\n"
+    )
+    patch = RepairActionEnvelope(
+        action=RepairProposePatchAction(
+            patch=SourceSpecPatch(summary="p", operations=[ReplaceExtractorCodeOp(code=code)])
+        )
+    )
+    give_up = RepairActionEnvelope(action=RepairGiveUpAction(reason="no"))
+    llm = _TwoRoleLLM(
+        _explorer_script(_MERGED_TITLE_CODE), repairer=[give_up, give_up, patch, give_up, give_up]
+    )
+    job = _Job(tmp_path, llm)
+    try:
+        source, rows = await job.run()
+        assert source.active_spec_version == 1
+        assert "shadow_missed_visible_records (2 of 6)" in (rows[1].detail or "") or (
+            rows[1].shadow_overlap_score == pytest.approx(4 / 6)
+        )
+    finally:
+        await job.db.close()
+
+
+async def test_a_patch_that_replays_the_old_page_needs_no_witnesses(tmp_path: Path) -> None:
+    patch = RepairActionEnvelope(
+        action=RepairProposePatchAction(
+            patch=SourceSpecPatch(
+                summary="p", operations=[ReplaceExtractorCodeOp(code=_COMPATIBLE_DUAL_CODE)]
+            )
+        )
+    )
+    give_up = RepairActionEnvelope(action=RepairGiveUpAction(reason="no"))
+    llm = _TwoRoleLLM(_explorer_script(_V3_REDESIGN_CODE), repairer=[give_up, give_up, patch])
+    job = _Job(tmp_path, llm, broken_html=_page_with_known_rows(1))
+    try:
+        source, rows = await job.run()
+        assert source.active_spec_version == 2
+        assert rows[1].status == "succeeded"
+        assert rows[0].patch_ops_json is None
+    finally:
+        await job.db.close()
+
+
+def test_row_numbers_may_move_between_records() -> None:
+    schema = RecordSchema(
+        fields=[
+            FieldDef(name="id", type="str", required=True, track_changes=False),
+            FieldDef(name="no", type="str", required=True),
+        ]
+    )
+    old = {str(i): {"id": str(i), "no": str(i)} for i in range(8)}
+    new = {str(i): {"id": str(i), "no": str(i + 2)} for i in range(6)}
+    assert find_shifted_fields(new, old, schema) == ()

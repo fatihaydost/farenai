@@ -474,7 +474,14 @@ def find_shifted_fields(
         for key in shared:
             new = _comparable_field_value(candidate[key].get(field.name), field.type)
             owner = owners.get(new, set())
-            foreign += bool(new) and len(owner) == 1 and key not in owner
+            # Row numbers, ranks and short labels wander from record to record by themselves.
+            telling = isinstance(new, str) and len(new) >= MERGED_FIELD_MIN_CHARS
+            foreign += (
+                telling
+                and _WORD_RE.search(new) is not None
+                and len(owner) == 1
+                and key not in owner
+            )
         if foreign >= max(SHIFTED_FIELD_MIN_RECORDS, SHIFTED_FIELD_MIN_SHARE * len(shared)):
             flagged.append(field.name)
     return tuple(flagged)
@@ -993,7 +1000,7 @@ class RepairerAgent:
                 if evidence is not None:
                     witnesses = evidence.witnesses
                     missed = len(witnesses - broken_keys)
-                    coverage = compute_key_overlap(broken_keys, witnesses)
+                    coverage = compute_key_overlap(broken_keys, witnesses) if witnesses else 0.0
                     slot_count = len(evidence.slots or ())
                     empty_slots = evidence.empty_slots(broken_keys)
                     problem = feedback = ""
@@ -1262,10 +1269,11 @@ class RepairerAgent:
             # A shortened list is believed only together with a redesign.
             if self._snapshot_store is None or last_healthy_bundle is None:
                 return "short_list"
+            readers = [
+                self._snapshot_store.open_reader(b) for b in (broken_bundle, last_healthy_bundle)
+            ]
             if not await asyncio.to_thread(
-                has_new_layout,
-                self._snapshot_store.open_reader(broken_bundle),
-                self._snapshot_store.open_reader(last_healthy_bundle),
+                evidence.stands_in_new_place, lambda: has_new_layout(readers[0], readers[1])
             ):
                 return f"short_list ({len(found)} of {len(healthy_active_keys)}, same layout)"
         return ""
@@ -2974,6 +2982,7 @@ class RepairerService:
         if self._llm is None:
             raise RuntimeError("RepairerService._run_repair_job called without configured LLM")
         prior_feedback: str | None = None
+        held: RepairAttemptOutcome | None = None
         ui_locale: str | None
         try:
             ui_locale = await self._db.run(AppSettingsRepository.get_ui_locale)
@@ -3176,17 +3185,19 @@ class RepairerService:
                             )
                         return
 
+                    if held is None and outcome.held_spec is not None:
+                        held = outcome
                     # Decide whether to escalate to Attempt 2 or terminate into needs_attention.
                     remaining_after = job_deadline - self._clock()
                     can_retry = (
                         not outcome.sandbox_unavailable
-                        and outcome.held_spec is None
                         and ctx.attempt.attempt_number < MAX_REPAIR_ATTEMPTS_PER_INCIDENT
                         and ctx.used_today_after_claim < MAX_DAILY_REPAIR_ATTEMPTS
                         and remaining_after >= _MIN_REMAINING_RETRY_WINDOW_S
                         and not self._closed
                     )
                     if can_retry:
+                        outcome = replace(outcome, held_spec=None, held_patch=None)
                         fail_res = await self._commit_attempt_failure(
                             ctx=ctx,
                             outcome=outcome,
@@ -3202,9 +3213,15 @@ class RepairerService:
                         continue
 
                     terminal_status: RepairAttemptStatus
-                    if outcome.held_spec is not None:
+                    if held is not None:
+                        # No patch could be proven either: leave the unproven code to the user.
                         terminal_status = "rejected_shadow"
-                        outcome = replace(outcome, detail=f"held_for_approval: {outcome.detail}")
+                        outcome = replace(
+                            outcome,
+                            held_spec=held.held_spec,
+                            held_patch=held.held_patch,
+                            detail=f"held_for_approval: {held.detail}",
+                        )
                     elif outcome.sandbox_unavailable:
                         terminal_status = "failed"
                     elif (
