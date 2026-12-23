@@ -283,7 +283,7 @@ export default {
       { k: "Shadow run", v: "fill ≥ 0.80 · overlap ≥ 0.60" },
       { k: "Probation", v: "back to healthy" },
     ],
-    note: "At most two repair attempts per incident and four a day. One click in X-Ray rolls back to any earlier version.",
+    note: "At most two repair attempts per incident and four a day; if both fail, one new extractor is written and has to pass the same checks. One click in X-Ray rolls back to any earlier version.",
   },
   features: {
     title: "What comes with every watched page",

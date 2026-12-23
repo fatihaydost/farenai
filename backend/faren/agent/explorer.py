@@ -541,6 +541,7 @@ class ExplorerAgent:
         return ExplorerOutcome(
             state="failed",
             candidate_spec=None,
+            unfinished_spec=state.latest_valid_spec,
             preview_records=[],
             preview_record_count=0,
             explorer_model=state.latest_model,

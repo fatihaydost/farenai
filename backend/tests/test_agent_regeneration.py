@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,7 @@ from faren.agent.models import (
     ExplorerActionEnvelope,
     FinishAction,
     GiveUpAction,
+    InspectAction,
     ProposeSpecAction,
 )
 from faren.agent.repairer import (
@@ -44,6 +46,7 @@ from faren.storage.repositories import (
 from faren.testing.fixture_app import render_fixture_html
 from faren.testing.forbidden_llm import ForbiddenLLM
 from tests.test_agent_repairer import (
+    _COMPATIBLE_DUAL_CODE,
     _SEED_URL,
     _TS0,
     _TS1,
@@ -167,11 +170,14 @@ async def _regenerate(
     llm: Any,
     *,
     healthy_count: int | None = None,
+    new_html: str | None = None,
+    sandbox_type: type[_CodeExecSandboxRunner] = _CodeExecSandboxRunner,
+    **kwargs: Any,
 ) -> tuple[RepairAttemptOutcome, SourceSpec, dict[str, dict[str, Any]]]:
     db = Database(tmp_path / "regen.db")
     await db.initialize()
     store = SnapshotStore(tmp_path / "snapshots")
-    sandbox = _CodeExecSandboxRunner(store)
+    sandbox = sandbox_type(store)
     try:
 
         def _save(conn: sqlite3.Connection) -> tuple[SnapshotBundle, SnapshotBundle]:
@@ -197,7 +203,7 @@ async def _regenerate(
                 conn,
                 source_id="src-1",
                 bundle_id="b-new",
-                html=render_fixture_html("v3_redesign"),
+                html=new_html or render_fixture_html("v3_redesign"),
             )
             return healthy, broken
 
@@ -228,6 +234,7 @@ async def _regenerate(
             last_healthy_bundle=healthy,
             healthy_active_keys=frozenset(records),
             healthy_active_records=records,
+            **kwargs,
         )
         return outcome, spec, records
     finally:
@@ -262,6 +269,76 @@ async def test_regeneration_rejected_when_it_reads_another_list(tmp_path: Path) 
     outcome, _, _ = await _regenerate(tmp_path, _TwoRoleLLM(_explorer_script(_OTHER_LIST_CODE)))
     assert outcome.status == "rejected_shadow"
     assert "shadow_low_key_overlap" in outcome.detail
+
+
+_PROMO_ROWS = "".join(
+    f'<tr class="promo" data-c="PROMO-{i}"><td class="t"><a href="/ads/{i}">Sponsored offer {i}'
+    f'</a></td><td class="d">2027-02-0{i}</td><td class="s">{i}</td></tr>'
+    for i in range(1, 8)
+)
+_PAGE_WITH_PROMOS = render_fixture_html("v3_redesign").replace(
+    "</main>", f"<aside><table>{_PROMO_ROWS}</table></aside></main>"
+)
+_PROMO_SELECTORS = (
+    ('card.get("data-grant-code")', 'card.get("data-c")'),
+    ("td.grant-title a", "td.t a"),
+    ("td.grant-deadline", "td.d"),
+    ("td.grant-stipend", "td.s"),
+)
+
+
+async def test_regeneration_rejected_when_only_the_old_page_yields_the_right_list(
+    tmp_path: Path,
+) -> None:
+    code = _COMPATIBLE_DUAL_CODE.replace("tr.grant-row", "tr.promo")
+    for grant, promo in _PROMO_SELECTORS:
+        code = code.replace(grant, promo)
+    outcome, _, _ = await _regenerate(
+        tmp_path, _TwoRoleLLM(_explorer_script(code)), new_html=_PAGE_WITH_PROMOS
+    )
+    assert outcome.status == "rejected_shadow"
+    assert "shadow_low_new_page_overlap" in outcome.detail
+
+
+async def test_regeneration_rejected_when_most_records_are_unknown(tmp_path: Path) -> None:
+    code = _V3_REDESIGN_CODE.replace('"tr.grant-row"', '"tr.grant-row, tr.promo"').replace(
+        'card.get("data-grant-code")', '(card.get("data-grant-code") or card.get("data-c"))'
+    )
+    for grant, promo in _PROMO_SELECTORS[1:]:
+        code = code.replace(grant, f"{grant}, {promo}")
+    outcome, _, _ = await _regenerate(
+        tmp_path, _TwoRoleLLM(_explorer_script(code)), new_html=_PAGE_WITH_PROMOS
+    )
+    assert outcome.status == "rejected_shadow"
+    assert "shadow_too_many_unknown_records" in outcome.detail
+
+
+async def test_regeneration_passes_user_feedback_and_learnings_on(tmp_path: Path) -> None:
+    llm = _TwoRoleLLM(_explorer_script(_V3_REDESIGN_CODE))
+    outcome, _, _ = await _regenerate(tmp_path, llm, notes=("Only PhD calls", "x" * 900))
+    assert outcome.status == "succeeded"
+    assert "Only PhD calls" in "\n".join(llm.messages)
+
+
+async def test_regeneration_uses_a_passing_proposal_without_finish(tmp_path: Path) -> None:
+    propose = _explorer_script(_V3_REDESIGN_CODE)[0]
+    look = ExplorerActionEnvelope(InspectAction(selector="main"))
+    outcome, _, _ = await _regenerate(tmp_path, _TwoRoleLLM([look] * 7 + [propose]))
+    assert outcome.status == "succeeded", outcome.detail
+
+
+class _ExplorerOutage(_CodeExecSandboxRunner):
+    async def run(self, request: SandboxRequest) -> SandboxRunResult:
+        self.unavailable = request.run_id.startswith("exp-")
+        return await super().run(request)
+
+
+async def test_regeneration_reports_an_outage_during_the_explorer_step(tmp_path: Path) -> None:
+    outcome, _, _ = await _regenerate(
+        tmp_path, _TwoRoleLLM(_explorer_script(_V3_REDESIGN_CODE)), sandbox_type=_ExplorerOutage
+    )
+    assert outcome.status == "failed"
+    assert outcome.sandbox_unavailable is True
 
 
 async def test_regeneration_skipped_with_fewer_than_two_stored_records(tmp_path: Path) -> None:
@@ -324,6 +401,8 @@ def _urls(*urls: str) -> dict[str, dict[str, Any]]:
         ("https://a.org/", "https://a.org/n/{i}", "https://a.org//n/{i}", True),
         ("https://a.org/list", "https://a.org/n/{i}", "https://a.org/n/{i}", False),
         ("https://a.org/list", "https://a.org/n/{i}", "https://a.org/news/item-{i}", False),
+        # The new address sits below the page and only shares its last part with the old one.
+        ("https://a.org/news", "https://a.org/article/{i}0", "https://a.org/news/{i}0", False),
     ],
 )
 def test_misjoined_urls(page: str, old: str, new: str, flagged: bool) -> None:
@@ -369,7 +448,9 @@ def test_combine_outcomes_sums_costs_and_keeps_the_regeneration_verdict() -> Non
         total_tokens=70,
         duration_ms=5.0,
     )
+    patch = replace(patch, shadow_overlap_score=0.4, shadow_record_count=6)
     both = combine_outcomes(patch, regen)
+    assert (both.shadow_overlap_score, both.shadow_record_count) == (0.4, 6)
     assert (both.status, both.llm_calls, both.total_tokens, both.duration_ms) == (
         "failed",
         5,
@@ -411,6 +492,7 @@ class _Job:
                     source_id="src-1",
                     state="approved",
                     goal=_GOAL,
+                    feedback_note="Skip the closed calls",
                     seed_url=_SEED_URL,
                     created_at=_TS0,
                     updated_at=_TS0,
@@ -452,6 +534,7 @@ async def test_job_regenerates_after_second_failed_attempt(tmp_path: Path) -> No
         assert rows[1].detail == "regenerated_v2"
         assert rows[1].total_tokens == 300  # one patch call and two Explorer calls
         assert _GOAL in "\n".join(llm.messages)
+        assert "Skip the closed calls" in "\n".join(llm.messages)
     finally:
         await job.db.close()
 
@@ -504,6 +587,40 @@ async def test_job_does_not_regenerate_when_closed(tmp_path: Path) -> None:
         source, _ = await job.run()
         assert llm.explorer_calls == 0
         assert source.health_state == "needs_attention"
+    finally:
+        await job.db.close()
+
+
+@pytest.mark.parametrize("change", ["deleted", "needs_attention"])
+async def test_job_does_not_regenerate_when_the_source_changed_meanwhile(
+    tmp_path: Path, change: str
+) -> None:
+    llm = _TwoRoleLLM(_explorer_script(_V3_REDESIGN_CODE))
+    job = _Job(tmp_path, llm)
+    original = llm.complete_structured
+
+    def _tx(conn: sqlite3.Connection) -> None:
+        if change == "deleted":
+            SourceRepository.delete(conn, "src-1")
+        else:
+            src = SourceRepository.get(conn, "src-1")
+            assert src is not None
+            SourceRepository.update(conn, src.model_copy(update={"health_state": change}))
+
+    async def _change_during_second_patch(**kwargs: Any) -> Any:
+        if llm.repairer_calls == 1:
+            await job.db.run(_tx)
+        return await original(**kwargs)
+
+    llm.complete_structured = _change_during_second_patch  # type: ignore[method-assign]
+    try:
+        if change == "deleted":
+            with pytest.raises(AssertionError):  # the helper finds no source to report on
+                await job.run()
+        else:
+            await job.run()
+        assert llm.repairer_calls == 2
+        assert llm.explorer_calls == 0
     finally:
         await job.db.close()
 

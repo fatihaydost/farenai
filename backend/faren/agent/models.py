@@ -273,6 +273,8 @@ class ExplorerOutcome(BaseModel):
     total_tokens: int = Field(default=0, ge=0)
     duration_s: float = Field(default=0.0, ge=0.0, allow_inf_nan=False)
     failure_reason: str | None = None
+    # A proposal that passed every check in a session that then ran out of turns or budget.
+    unfinished_spec: SourceSpec | None = None
     traces: list[ExplorerTurnTrace] = Field(default_factory=list)
 
     @field_validator(

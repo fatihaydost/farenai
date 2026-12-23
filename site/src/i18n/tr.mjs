@@ -283,7 +283,7 @@ export default {
       { k: "Gölge çalıştırma", v: "doluluk ≥ 0,80 · örtüşme ≥ 0,60" },
       { k: "Deneme süresi", v: "yeniden sağlıklı" },
     ],
-    note: "Bir olay için en çok iki, günde en çok dört onarım denemesi yapılır. X-Ray'de tek tıkla herhangi bir eski sürüme dönebilirsiniz.",
+    note: "Bir olay için en çok iki, günde en çok dört onarım denemesi yapılır; ikisi de tutmazsa sıfırdan yazılan tek bir çıkarıcı aynı denetimlerden geçmek zorundadır. X-Ray'de tek tıkla herhangi bir eski sürüme dönebilirsiniz.",
   },
   features: {
     title: "İzlenen her sayfayla gelenler",

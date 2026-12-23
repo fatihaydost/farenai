@@ -37,7 +37,7 @@ from faren.agent.dom_inspector import (
 )
 from faren.agent.explorer import ExplorerAgent, StructuredLLMClient
 from faren.agent.memorization import LiteralMemorizationError, check_literal_memorization
-from faren.agent.models import sanitize_agent_feedback
+from faren.agent.models import MAX_USER_NOTE_CHARS, sanitize_agent_feedback
 from faren.agent.pdf_preview import (
     DEFAULT_PDF_PREVIEW_TIMEOUT_S,
     PdfPreviewCache,
@@ -112,6 +112,7 @@ MAX_REGENERATION_TURNS: int = 8
 MAX_REGENERATION_TOKENS: int = 60_000
 MAX_REGENERATION_DEADLINE_S: float = 150.0
 MIN_REGENERATION_STORED_RECORDS: int = 2
+MIN_REGENERATION_KNOWN_SHARE: float = 0.5
 MAX_REPAIR_SHADOW_FETCHES_PER_ATTEMPT: int = 2
 DEFAULT_REPAIR_TURN_DEADLINE_S: float = 45.0
 MIN_SHADOW_FILL_RATE: float = 0.8
@@ -238,6 +239,10 @@ class RepairAttemptOutcome:
     sandbox_unavailable: bool = False
 
 
+def _first_known[T](*values: T | None) -> T | None:
+    return next((value for value in values if value is not None), None)
+
+
 def combine_outcomes(
     patch: RepairAttemptOutcome, regeneration: RepairAttemptOutcome
 ) -> RepairAttemptOutcome:
@@ -249,6 +254,13 @@ def combine_outcomes(
         regeneration,
         detail=detail,
         model=regeneration.model or patch.model,
+        shadow_overlap_score=_first_known(
+            regeneration.shadow_overlap_score, patch.shadow_overlap_score
+        ),
+        shadow_fill_rate=_first_known(regeneration.shadow_fill_rate, patch.shadow_fill_rate),
+        shadow_record_count=_first_known(
+            regeneration.shadow_record_count, patch.shadow_record_count
+        ),
         llm_calls=patch.llm_calls + regeneration.llm_calls,
         total_tokens=patch.total_tokens + regeneration.total_tokens,
         duration_ms=patch.duration_ms + regeneration.duration_ms,
@@ -413,9 +425,8 @@ def find_misjoined_url_fields(
                 continue
             tail = new.removeprefix(page_url)
             glued += (
-                tail != new
-                and len(tail) >= 2
-                and old.endswith(tail)
+                tail not in (new, "")
+                and urljoin(page_url, tail) == old
                 and (page_links is None or new not in page_links)
             )
         if glued / len(shared) >= MERGED_FIELD_MIN_SHARE:
@@ -424,17 +435,19 @@ def find_misjoined_url_fields(
 
 
 def _resolved_page_links(reader: SnapshotReader) -> frozenset[str]:
-    """Absolute targets of every ``href`` in the primary document (empty for PDF and JSON)."""
-    doc = reader.bundle.documents[0]
-    if is_pdf_document(doc):
-        return frozenset()
-    soup = BeautifulSoup(reader.read_text(doc), "lxml")
+    """Absolute targets of every ``href`` in the snapshot (PDF documents have none)."""
     links: set[str] = set()
-    for tag in soup.select("[href]"):
-        try:
-            links.add(urljoin(doc.url, str(tag["href"]).strip()))
-        except ValueError:
+    for doc in reader.bundle.documents:
+        if is_pdf_document(doc):
             continue
+        soup = BeautifulSoup(reader.read_text(doc), "lxml")
+        base_tag = soup.select_one("base[href]")
+        base = urljoin(doc.url, str(base_tag["href"])) if base_tag is not None else doc.url
+        for tag in soup.select("[href]"):
+            try:
+                links.add(urljoin(base, str(tag["href"]).strip()))
+            except ValueError:
+                continue
     return frozenset(links)
 
 
@@ -671,6 +684,7 @@ class RepairerAgent:
         last_healthy_bundle: SnapshotBundle | None,
         healthy_active_keys: frozenset[str],
         healthy_active_records: Mapping[str, Mapping[str, Any]] | None = None,
+        require_known_records: bool = False,
     ) -> ShadowRunEvaluation:
         if not isinstance(candidate_spec.extractor, ExtractorCode):
             raise RuntimeError(
@@ -885,6 +899,30 @@ class RepairerAgent:
                     ),
                 )
 
+            # Code written from scratch carries nothing over from the old extractor, so a good
+            # replay of the old page says little about which list it reads on the new one.
+            if require_known_records:
+                known = len(broken_keys & healthy_active_keys)
+                new_overlap = compute_key_overlap(broken_keys, healthy_active_keys)
+                known_share = known / len(broken_keys)
+                problem = ""
+                if new_overlap < min_overlap:
+                    problem = f"shadow_low_new_page_overlap ({new_overlap:.2f} < {min_overlap:.2f})"
+                elif known_share < MIN_REGENERATION_KNOWN_SHARE:
+                    problem = (
+                        f"shadow_too_many_unknown_records ({known_share:.2f} < "
+                        f"{MIN_REGENERATION_KNOWN_SHARE:.2f})"
+                    )
+                if problem:
+                    return ShadowRunEvaluation(
+                        passed=False,
+                        shadow_record_count=record_count,
+                        shadow_fill_rate=effective_fill,
+                        shadow_overlap_score=min(overlap_score, new_overlap),
+                        feedback="The new page yields too few of the records known before.",
+                        detail=problem,
+                    )
+
             # 4. Field values: a patch may keep every key and still merge two fields into one.
             if lh_records is not None:
                 field_agreement, low_fields = compute_field_agreement(
@@ -944,7 +982,7 @@ class RepairerAgent:
                         shadow_field_agreement=field_agreement,
                         feedback=(
                             f"Links were glued onto the page URL in: {names}. Resolve every link "
-                            "with `urljoin(reader.bundle.documents[0].url, href)`."
+                            "with `urljoin` instead of string concatenation."
                         ),
                         detail=f"shadow_misjoined_urls (fields={names})",
                     )
@@ -990,6 +1028,7 @@ class RepairerAgent:
         last_healthy_bundle: SnapshotBundle | None = None,
         healthy_active_keys: frozenset[str] = frozenset(),
         healthy_active_records: Mapping[str, Mapping[str, Any]] | None = None,
+        notes: Sequence[str] = (),
         deadline_s: float = MAX_REGENERATION_DEADLINE_S,
     ) -> RepairAttemptOutcome:
         """Write a new extractor for the broken page and pass it through the repair gates.
@@ -1021,6 +1060,7 @@ class RepairerAgent:
             budget_key=f"source:{source_id}",
             fetch_tier=spec.fetch_plan.tier,
             goal=goal,
+            feedback_note=" | ".join(notes)[:MAX_USER_NOTE_CHARS] or None,
             locked_schema=spec.record_schema,
             locked_record_key=spec.record_key,
             ui_locale=self._ui_locale,
@@ -1041,9 +1081,15 @@ class RepairerAgent:
                 **extra,
             )
 
-        regenerated = explored.candidate_spec
+        # The gates below judge the code; a session that ran out of turns may still have good code.
+        regenerated = explored.candidate_spec or explored.unfinished_spec
         if regenerated is None or not isinstance(regenerated.extractor, ExtractorCode):
-            return _outcome("failed", f"regeneration_failed: {explored.failure_reason}")
+            reason = explored.failure_reason or ""
+            return _outcome(
+                "failed",
+                f"regeneration_failed: {reason}",
+                sandbox_unavailable=reason.startswith("Sandbox unavailable"),
+            )
         patch = SourceSpecPatch(
             summary="Extractor regenerated after failed repair attempts",
             operations=[ReplaceExtractorCodeOp(code=regenerated.extractor.source)],
@@ -1063,6 +1109,7 @@ class RepairerAgent:
             last_healthy_bundle=last_healthy_bundle,
             healthy_active_keys=healthy_active_keys,
             healthy_active_records=healthy_active_records,
+            require_known_records=True,
         )
         scores: dict[str, Any] = {
             "shadow_overlap_score": shadow.shadow_overlap_score,
@@ -1605,6 +1652,7 @@ class _ClaimedRepairContext:
     ]
     used_today_after_claim: int
     goal: str | None = None
+    feedback_note: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -2090,6 +2138,7 @@ class RepairerService:
             active_records = RecordRepository.list_all(conn, source_id, status="active")
             healthy_keys = frozenset(rec.record_key for rec in active_records)
 
+            approved = ExploreSessionRepository.latest_for_source(conn, source_id, state="approved")
             next_attempt_num = source.repair_attempts_for_incident + 1
             previous_health = source.health_state
             updated_source = source.model_copy(
@@ -2146,6 +2195,7 @@ class RepairerService:
                     previous_health_state=previous_health,
                     used_today_after_claim=used_today + 1,
                     goal=ExploreSessionRepository.latest_goal(conn, source_id),
+                    feedback_note=approved.feedback_note if approved is not None else None,
                 ),
                 events=tuple(claim_events),
             )
@@ -2544,6 +2594,22 @@ class RepairerService:
 
             return await self._db.run(_tx)
 
+    async def _attempt_still_open(self, ctx: _ClaimedRepairContext) -> bool:
+        """False once the source was deleted or changed, so no more tokens are spent on it."""
+
+        def _read(conn: sqlite3.Connection) -> bool:
+            source = SourceRepository.get(conn, ctx.source.source_id)
+            running = RepairAttemptRepository.get(conn, ctx.attempt.attempt_id)
+            return (
+                source is not None
+                and running is not None
+                and running.status == "running"
+                and source.health_state == "repairing"
+                and source.active_spec_version == ctx.attempt.from_spec_version
+            )
+
+        return await self._db.run(_read)
+
     async def _regenerate(
         self,
         agent: RepairerAgent,
@@ -2567,6 +2633,10 @@ class RepairerService:
                 last_healthy_bundle=ctx.last_healthy_bundle,
                 healthy_active_keys=ctx.healthy_active_keys,
                 healthy_active_records=ctx.healthy_active_records,
+                notes=[
+                    *([ctx.feedback_note] if ctx.feedback_note else []),
+                    *(item.note for item in ctx.spec.learnings if item.active),
+                ],
                 deadline_s=deadline_s,
             )
         except AssertionError:
@@ -2682,6 +2752,7 @@ class RepairerService:
                             and trigger_reason != "key_drift"
                             and regeneration_s >= _MIN_REMAINING_RETRY_WINDOW_S
                             and not self._closed
+                            and await self._attempt_still_open(ctx)
                         ):
                             outcome = combine_outcomes(
                                 outcome,
