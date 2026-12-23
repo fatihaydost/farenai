@@ -323,9 +323,10 @@ def _page_with_rows(count: int) -> str:
     return head + "".join(f'<tr class="grant-row"{row}' for row in rows[:count]) + tail
 
 
-def _page_with_two_known_rows() -> str:
+def _page_with_known_rows(count: int) -> str:
+    """The redesigned page after most of its records were replaced by new ones."""
     html = render_fixture_html("v3_redesign")
-    for number in ("03", "04", "05", "06"):
+    for number in ("01", "02", "03", "04", "05", "06")[count:]:
         html = html.replace(f"SCH-2026-{number}", f"NEW-2027-{number}")
     return html
 
@@ -349,14 +350,37 @@ async def test_reading_part_of_the_list_is_rejected(tmp_path: Path, read: int, s
         assert "shadow_missed_visible_records (2 of 6)" in outcome.detail
 
 
-async def test_two_known_records_are_too_few_to_prove_new_code(tmp_path: Path) -> None:
+async def test_two_known_records_prove_code_that_reads_the_whole_list(tmp_path: Path) -> None:
     outcome, _, _ = await _regenerate(
         tmp_path,
         _TwoRoleLLM(_explorer_script(_V3_REDESIGN_CODE)),
-        new_html=_page_with_two_known_rows(),
+        new_html=_page_with_known_rows(2),
+    )
+    assert outcome.status == "succeeded", outcome.detail
+
+
+@pytest.mark.parametrize(
+    ("known", "code", "reason"),
+    [
+        (1, _V3_REDESIGN_CODE, "few_known_records_on_page (1)"),
+        # Two records are little evidence, so every stored value must come back unchanged.
+        (
+            2,
+            _V3_REDESIGN_CODE.replace("int(stipend.get_text(strip=True))", "7"),
+            "few_known_records_on_page (2, fields differ)",
+        ),
+    ],
+)
+async def test_too_few_known_records_hold_the_code(
+    tmp_path: Path, known: int, code: str, reason: str
+) -> None:
+    outcome, _, _ = await _regenerate(
+        tmp_path,
+        _TwoRoleLLM(_explorer_script(code)),
+        new_html=_page_with_known_rows(known),
     )
     assert outcome.status == "rejected_shadow"
-    assert "unverifiable: few_known_records_on_page (2 < 3)" in outcome.detail
+    assert f"unverifiable: {reason}" in outcome.detail
     assert outcome.held_spec is not None
 
 
@@ -366,10 +390,50 @@ async def test_wrong_fields_are_rejected_even_if_the_code_could_not_be_proven(
     outcome, _, _ = await _regenerate(
         tmp_path,
         _TwoRoleLLM(_explorer_script(_MERGED_TITLE_CODE)),
-        new_html=_page_with_two_known_rows(),
+        new_html=_page_with_known_rows(2),
     )
     assert "shadow_merged_field_values" in outcome.detail
     assert outcome.held_spec is None
+
+
+async def test_missing_the_newest_records_is_rejected(tmp_path: Path) -> None:
+    """The first two rows are new, so no stored record is missing, but their places are empty."""
+    html = render_fixture_html("v3_redesign")
+    for number in ("01", "02"):
+        html = html.replace(f"SCH-2026-{number}", f"NEW-2027-{number}")
+    code = _V3_REDESIGN_CODE.replace('select("tr.grant-row")', 'select("tr.grant-row")[2:]')
+    outcome, _, _ = await _regenerate(tmp_path, _TwoRoleLLM(_explorer_script(code)), new_html=html)
+    assert outcome.status == "rejected_shadow"
+    assert "shadow_incomplete_list (2 of 6)" in outcome.detail
+
+
+@pytest.mark.parametrize("field", ["title", "url"])
+async def test_fields_taken_from_the_neighbouring_record_are_rejected(
+    tmp_path: Path, field: str
+) -> None:
+    code = _V3_REDESIGN_CODE.replace(
+        "    return rows\n",
+        f"    vals = [r['{field}'] for r in rows]\n"
+        f"    return [dict(r, {field}=v) for r, v in zip(rows, vals[1:] + vals[:1])]\n",
+    )
+    outcome, _, _ = await _regenerate(tmp_path, _TwoRoleLLM(_explorer_script(code)))
+    assert outcome.status == "rejected_shadow"
+    assert f"shadow_shifted_field_values (fields={field})" in outcome.detail
+
+
+async def test_new_code_need_not_understand_the_old_page(tmp_path: Path) -> None:
+    """It reads other titles there; only the new page counts for code written from scratch."""
+    code = _COMPATIBLE_DUAL_CODE.replace(
+        'link = card.select_one("a.announcement-link")', 'link = card.select_one("h3.none")'
+    ).replace(
+        "        if not (code and link",
+        "        link = link or card.select_one('a')\n"
+        "        if card.name == 'article':\n"
+        "            link.string = 'Something else entirely'\n"
+        "        if not (code and link",
+    )
+    outcome, _, _ = await _regenerate(tmp_path, _TwoRoleLLM(_explorer_script(code)))
+    assert outcome.status == "succeeded", outcome.detail
 
 
 async def test_a_short_list_in_the_old_layout_is_not_trusted(tmp_path: Path) -> None:
@@ -389,7 +453,7 @@ async def test_a_short_list_in_the_old_layout_is_not_trusted(tmp_path: Path) -> 
 async def test_old_overlap_rule_applies_where_witnesses_cannot_be_seen(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("faren.agent.repairer.find_witnesses", lambda *_a: None)
+    monkeypatch.setattr("faren.agent.repairer.find_evidence", lambda *_a: None)
     outcome, _, _ = await _regenerate(
         tmp_path, _TwoRoleLLM(_explorer_script(_V3_REDESIGN_CODE)), new_html=_page_with_rows(3)
     )
@@ -664,7 +728,7 @@ async def test_job_regenerates_once_and_ends_after_two_patch_attempts(tmp_path: 
 
 async def test_job_holds_code_it_cannot_prove(tmp_path: Path) -> None:
     llm = _TwoRoleLLM(_explorer_script(_V3_REDESIGN_CODE))
-    job = _Job(tmp_path, llm, broken_html=_page_with_two_known_rows())
+    job = _Job(tmp_path, llm, broken_html=_page_with_known_rows(1))
     try:
         source, rows = await job.run()
         assert source.health_state == "needs_attention"

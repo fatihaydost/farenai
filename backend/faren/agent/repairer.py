@@ -47,7 +47,13 @@ from faren.agent.pdf_preview import (
     inspect_pdf_text_range,
     inspect_pdf_via_sandbox,
 )
-from faren.agent.witnesses import MIN_WITNESSES, allowed_missing_witnesses, find_witnesses
+from faren.agent.witnesses import (
+    MIN_EXACT_WITNESSES,
+    MIN_WITNESSES,
+    PageEvidence,
+    allowed_missing_witnesses,
+    find_evidence,
+)
 from faren.errors import ModelCorrectableError
 from faren.events import (
     EventPublisher,
@@ -125,6 +131,8 @@ MIN_SHADOW_SINGLE_FIELD_AGREEMENT: float = 0.5
 MERGED_FIELD_MIN_SHARE: float = 0.5
 MERGED_FIELD_MIN_CHARS: int = 12
 REPLACED_FIELD_MIN_RECORDS: int = 3
+SHIFTED_FIELD_MIN_RECORDS: int = 2
+SHIFTED_FIELD_MIN_SHARE: float = 0.25
 
 _MAX_DETAIL_CHARS: int = 300
 _WORD_RE: re.Pattern[str] = re.compile(r"[^\W\d_]{3,}")
@@ -441,6 +449,49 @@ def find_replaced_fields(
         if len(kept) >= REPLACED_FIELD_MIN_RECORDS and not any(kept):
             flagged.append(field.name)
     return tuple(flagged)
+
+
+def find_shifted_fields(
+    candidate: Mapping[str, Mapping[str, Any]],
+    healthy: Mapping[str, Mapping[str, Any]],
+    schema: RecordSchema,
+) -> tuple[str, ...]:
+    """Text and URL fields that hold the stored value of a *different* record.
+
+    A title may be reworded, but it does not become the title of the neighbouring entry. Values
+    that several stored records share say nothing and are left out.
+    """
+    shared = candidate.keys() & healthy.keys()
+    flagged: list[str] = []
+    for field in schema.fields:
+        if field.type not in ("str", "url"):
+            continue
+        owners: dict[Any, set[str]] = {}
+        for key, record in healthy.items():
+            value = _comparable_field_value(record.get(field.name), field.type)
+            owners.setdefault(value, set()).add(key)
+        foreign = 0
+        for key in shared:
+            new = _comparable_field_value(candidate[key].get(field.name), field.type)
+            owner = owners.get(new, set())
+            foreign += bool(new) and len(owner) == 1 and key not in owner
+        if foreign >= max(SHIFTED_FIELD_MIN_RECORDS, SHIFTED_FIELD_MIN_SHARE * len(shared)):
+            flagged.append(field.name)
+    return tuple(flagged)
+
+
+def _reproduces_stored_fields(
+    candidate: Mapping[str, Mapping[str, Any]],
+    healthy: Mapping[str, Mapping[str, Any]],
+    keys: AbstractSet[str],
+    schema: RecordSchema,
+) -> bool:
+    return all(
+        _comparable_field_value(candidate[key].get(field.name), field.type)
+        == _comparable_field_value(healthy[key].get(field.name), field.type)
+        for key in keys & candidate.keys() & healthy.keys()
+        for field in schema.fields
+    )
 
 
 def find_misjoined_url_fields(
@@ -876,13 +927,19 @@ class RepairerAgent:
 
         if len(healthy_active_keys) >= 2:
             replayed_old_page = False
-            witnesses: frozenset[str] | None = None
+            evidence: PageEvidence | None = None
             if trigger_reason == "key_drift":
                 overlap_score = compute_key_overlap(broken_keys, healthy_active_keys)
             else:
                 # extract_error/empty_drift/manual (p3): check last_healthy_bundle compatibility.
                 used_healthy_snapshot = False
-                if last_healthy_bundle is not None:
+                evidence = await self._find_evidence(
+                    candidate_spec, broken_bundle, last_healthy_bundle, healthy_active_keys
+                )
+                # Code written for the new page alone owes nothing to the old one, unless the new
+                # page cannot be used as evidence.
+                replay_old_page = not require_known_records or evidence is None
+                if last_healthy_bundle is not None and replay_old_page:
                     try:
                         lh_result = await self._sandbox_runner.run(
                             SandboxRequest(
@@ -926,38 +983,47 @@ class RepairerAgent:
                                 lh_records = dict(lh_validated)
 
                 replayed_old_page = used_healthy_snapshot
-                witnesses = await self._find_witnesses(
-                    candidate_spec, broken_bundle, last_healthy_bundle, healthy_active_keys
-                )
-                if not used_healthy_snapshot and witnesses is None:
+                if not used_healthy_snapshot and evidence is None:
                     overlap_score = compute_key_overlap(broken_keys, healthy_active_keys)
 
                 # Records the new page still shows must be in the output, whoever wrote the code.
-                if witnesses is not None:
+                if evidence is not None:
+                    witnesses = evidence.witnesses
                     missed = len(witnesses - broken_keys)
                     coverage = compute_key_overlap(broken_keys, witnesses)
+                    slot_count = len(evidence.slots or ())
+                    empty_slots = evidence.empty_slots(broken_keys)
+                    problem = feedback = ""
                     if missed > allowed_missing_witnesses(len(witnesses)):
+                        problem = f"shadow_missed_visible_records ({missed} of {len(witnesses)})"
+                        feedback = (
+                            f"The new page still shows {len(witnesses)} records known from before, "
+                            f"but {missed} of them are missing from the output or have another "
+                            "record_key. Read the complete list and keep the existing record_key "
+                            "semantics."
+                        )
+                    elif empty_slots > allowed_missing_witnesses(slot_count):
+                        problem = f"shadow_incomplete_list ({empty_slots} of {slot_count})"
+                        feedback = (
+                            f"The list on the new page has {slot_count} entries of the same "
+                            f"shape, but {empty_slots} of them are missing from the output. Read "
+                            "the complete list."
+                        )
+                    if problem:
                         return ShadowRunEvaluation(
                             passed=False,
                             shadow_record_count=record_count,
                             shadow_fill_rate=effective_fill,
                             shadow_overlap_score=coverage,
-                            feedback=(
-                                f"The new page still shows {len(witnesses)} records known from "
-                                f"before, but {missed} of them are missing from the output or "
-                                "have another record_key. Read the complete list and keep the "
-                                "existing record_key semantics."
-                            ),
-                            detail=(
-                                f"shadow_missed_visible_records ({missed} of {len(witnesses)})"
-                            ),
+                            feedback=feedback,
+                            detail=problem,
                         )
                     if overlap_score is None:
                         overlap_score = coverage
 
             if overlap_score is None:
                 raise RuntimeError("overlap_score must be computed when healthy_active_keys >= 2")
-            judged_by_witnesses = witnesses is not None and not replayed_old_page
+            judged_by_witnesses = evidence is not None and not replayed_old_page
             if overlap_score < min_overlap and not judged_by_witnesses:
                 return ShadowRunEvaluation(
                     passed=False,
@@ -977,11 +1043,13 @@ class RepairerAgent:
 
             # Code written from scratch carries nothing over from the old extractor, so a good
             # replay of the old page says little about which list it reads on the new one.
-            if witnesses is not None and (require_known_records or not replayed_old_page):
+            if evidence is not None and (require_known_records or not replayed_old_page):
                 unproven = await self._missing_proof(
-                    broken_keys,
+                    dict(validated),
+                    healthy_records,
+                    evidence,
+                    candidate_spec.record_schema,
                     healthy_active_keys,
-                    witnesses,
                     broken_bundle=broken_bundle,
                     last_healthy_bundle=last_healthy_bundle,
                 )
@@ -1070,6 +1138,23 @@ class RepairerAgent:
                         ),
                         detail=f"shadow_misjoined_urls (fields={names})",
                     )
+                shifted = find_shifted_fields(
+                    dict(validated), healthy_records, candidate_spec.record_schema
+                )
+                if shifted:
+                    names = ", ".join(shifted)
+                    return ShadowRunEvaluation(
+                        passed=False,
+                        shadow_record_count=record_count,
+                        shadow_fill_rate=effective_fill,
+                        shadow_overlap_score=overlap_score,
+                        shadow_field_agreement=field_agreement,
+                        feedback=(
+                            f"These fields hold values that belong to another record: {names}. "
+                            "Read every field from inside the entry of its own record."
+                        ),
+                        detail=f"shadow_shifted_field_values (fields={names})",
+                    )
                 replaced = find_replaced_fields(
                     dict(validated), healthy_records, candidate_spec.record_schema
                 )
@@ -1109,18 +1194,18 @@ class RepairerAgent:
             detail="shadow_passed",
         )
 
-    async def _find_witnesses(
+    async def _find_evidence(
         self,
         spec: SourceSpec,
         broken_bundle: SnapshotBundle,
         last_healthy_bundle: SnapshotBundle | None,
         healthy_active_keys: frozenset[str],
-    ) -> frozenset[str] | None:
+    ) -> PageEvidence | None:
         if self._snapshot_store is None or last_healthy_bundle is None:
             return None
         try:
             return await asyncio.to_thread(
-                find_witnesses,
+                find_evidence,
                 self._snapshot_store.open_reader(broken_bundle),
                 self._snapshot_store.open_reader(last_healthy_bundle),
                 healthy_active_keys,
@@ -1132,22 +1217,32 @@ class RepairerAgent:
 
     async def _missing_proof(
         self,
-        found_keys: frozenset[str],
+        found: Mapping[str, Mapping[str, Any]],
+        stored: Mapping[str, Mapping[str, Any]],
+        evidence: PageEvidence,
+        schema: RecordSchema,
         healthy_active_keys: frozenset[str],
-        witnesses: frozenset[str],
         *,
         broken_bundle: SnapshotBundle,
         last_healthy_bundle: SnapshotBundle | None,
     ) -> str:
-        """Why code that returns every witness still cannot be trusted; empty when it can."""
-        if len(witnesses) < MIN_WITNESSES:
-            return f"few_known_records_on_page ({len(witnesses)} < {MIN_WITNESSES})"
-        known_share = len(found_keys & healthy_active_keys) / len(found_keys)
+        """Why code that returns every visible record cannot be trusted yet; empty when it can."""
+        witnesses = evidence.witnesses
+        if len(witnesses) < MIN_EXACT_WITNESSES or (
+            len(witnesses) < MIN_WITNESSES and evidence.slots is None
+        ):
+            return f"few_known_records_on_page ({len(witnesses)})"
+        if len(witnesses) < MIN_WITNESSES and not _reproduces_stored_fields(
+            found, stored, witnesses, schema
+        ):
+            return f"few_known_records_on_page ({len(witnesses)}, fields differ)"
+        known = evidence.recognised(found.keys()) | (found.keys() & healthy_active_keys)
+        known_share = len(known) / len(found)
         if known_share < MIN_REGENERATION_KNOWN_SHARE:
             return (
                 f"too_many_unknown_records ({known_share:.2f} < {MIN_REGENERATION_KNOWN_SHARE:.2f})"
             )
-        if len(found_keys) < MIN_REGENERATION_LIST_SHARE * len(healthy_active_keys):
+        if len(found) < MIN_REGENERATION_LIST_SHARE * len(healthy_active_keys):
             # An emptied list next to a "latest items" block looks just like a shortened list.
             # A shortened list is believed only together with a redesign.
             if self._snapshot_store is None or last_healthy_bundle is None:
@@ -1157,7 +1252,7 @@ class RepairerAgent:
                 self._snapshot_store.open_reader(broken_bundle),
                 self._snapshot_store.open_reader(last_healthy_bundle),
             ):
-                return f"short_list ({len(found_keys)} of {len(healthy_active_keys)}, same layout)"
+                return f"short_list ({len(found)} of {len(healthy_active_keys)}, same layout)"
         return ""
 
     async def _find_misjoined_urls(

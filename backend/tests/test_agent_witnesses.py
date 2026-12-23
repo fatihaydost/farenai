@@ -8,7 +8,9 @@ from pathlib import Path
 import pytest
 
 from faren.agent.witnesses import (
+    PageEvidence,
     allowed_missing_witnesses,
+    find_evidence,
     find_witnesses,
     says_list_is_empty,
     visible_keys,
@@ -86,7 +88,7 @@ def test_composite_keys_need_every_part() -> None:
     assert found == {keys[0]}
 
 
-@pytest.mark.parametrize(("count", "allowed"), [(0, 0), (4, 0), (5, 1), (19, 1), (20, 2), (31, 3)])
+@pytest.mark.parametrize(("count", "allowed"), [(0, 0), (4, 0), (5, 1), (40, 1)])
 def test_allowed_missing_witnesses(count: int, allowed: int) -> None:
     assert allowed_missing_witnesses(count) == allowed
 
@@ -149,3 +151,65 @@ async def test_no_answer_when_the_old_page_does_not_show_its_own_records(tmp_pat
     keys = frozenset(f"https://a.org/n/{n}#row" for n in (1, 2, 3, 4))
     assert find_witnesses(new, old, keys, _URL_SCHEMA, ["url"]) is None
     assert find_witnesses(new, None, keys, _URL_SCHEMA, ["url"]) is None
+
+
+# --- Record slots: places on the new page built like the places of the witnesses ----------------
+
+
+def _cards(*numbers: int, extra: str = "") -> str:
+    cards = "".join(
+        f'<article class="card"><a href="https://a.org/n/{n}">Item number {n}</a>'
+        f'<a href="https://a.org/topic/{n % 2}">Topic</a></article>'
+        for n in numbers
+    )
+    return f'<html><body><main><div class="grid">{cards}</div>{extra}</main></body></html>'
+
+
+def _keys(*numbers: int) -> frozenset[str]:
+    return frozenset(f"https://a.org/n/{n}" for n in numbers)
+
+
+async def _evidence(
+    tmp_path: Path, old: str, new: str, stored: frozenset[str], key: str = "url"
+) -> PageEvidence:
+    old_reader, new_reader = await _readers(tmp_path, old, new)
+    found = find_evidence(new_reader, old_reader, stored, _URL_SCHEMA, [key])
+    assert found is not None
+    return found
+
+
+async def test_slots_cover_new_records_that_nobody_stored(tmp_path: Path) -> None:
+    more = '<p><a href="https://a.org/about">About</a></p>'
+    evidence = await _evidence(
+        tmp_path, _list(1, 2, 3, 4), _cards(5, 6, 1, 2, extra=more), _keys(1, 2, 3, 4)
+    )
+    assert evidence.witnesses == _keys(1, 2)
+    assert evidence.slots is not None and len(evidence.slots) == 4
+    assert evidence.empty_slots(_keys(1, 2, 5, 6)) == 0  # the topic link of a card is no record
+    assert evidence.empty_slots(_keys(1, 2)) == 2
+    assert evidence.recognised(_keys(1, 5, 9)) == _keys(1, 5)
+
+
+async def test_flat_lists_count_every_link(tmp_path: Path) -> None:
+    flat = "".join(f'<a href="https://a.org/n/{n}">Item {n}</a><br>' for n in (1, 2, 3, 7))
+    new = f"<html><body><main><p>{flat}</p></main></body></html>"
+    evidence = await _evidence(tmp_path, _list(1, 2, 3), new, _keys(1, 2, 3))
+    assert evidence.empty_slots(_keys(1, 2, 3)) == 1
+
+
+async def test_slots_for_text_keys(tmp_path: Path) -> None:
+    stored = frozenset(f"Item number {n}" for n in (1, 2, 3))
+    evidence = await _evidence(tmp_path, _cards(1, 2, 3), _cards(3, 1, 2, 8), stored, "title")
+    assert evidence.empty_slots(stored) == 1
+    assert evidence.recognised(frozenset(["Item number 8", "Else"])) == {"Item number 8"}
+
+
+async def test_no_slots_when_the_source_keeps_only_part_of_its_list(tmp_path: Path) -> None:
+    """The user asked for some of the items, so leaving others out is not an error."""
+    evidence = await _evidence(
+        tmp_path, _list(1, 2, 3, 4, 5, 6), _cards(1, 2, 3, 4), _keys(1, 2, 3)
+    )
+    assert evidence.witnesses == _keys(1, 2, 3)
+    assert evidence.slots is None
+    assert evidence.empty_slots(_keys(1)) == 0
+    assert evidence.recognised(_keys(1, 4)) == _keys(1)

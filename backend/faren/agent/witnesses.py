@@ -4,27 +4,38 @@ After a redesign nobody knows what the right output is, but the page itself stil
 records found before. Those records are evidence: a page that shows them is not empty, and code
 that reads the page correctly must return them. The probe is deterministic, uses no LLM and never
 puts a stored value into a prompt.
+
+Witnesses only speak for old records. The rest of the list is found by shape: every place on the
+page built like the place of a witness (same tag path) is a **slot** that should hold a record.
 """
 
 from __future__ import annotations
 
 import re
 import unicodedata
+from collections import defaultdict
 from collections.abc import Sequence
 from collections.abc import Set as AbstractSet
+from dataclasses import dataclass
 from urllib.parse import urljoin
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Tag
 
 from faren.agent.dom_inspector import decode_snapshot_bytes
+from faren.agent.layout_signature import tag_segment
 from faren.records.models import KEY_SEPARATOR, RecordSchema, normalize_key_value
 from faren.sandbox.base import SnapshotReader
 
 MIN_WITNESSES: int = 3
 """With fewer shared records the field checks cannot tell a swapped field from a changed one."""
+MIN_EXACT_WITNESSES: int = 2
+"""Enough when every stored field of every witness is reproduced and the slots are known."""
 MIN_PROBE_RECALL: float = 0.8
 """The probe must see this share of the stored records on the page they came from."""
 MIN_TRIAGE_WITNESSES: int = 2
+MIN_SLOT_USE: float = 0.9
+"""Share of the old page's slots the stored records must fill; a filtered source fills fewer."""
+MAX_SLOT_TEXT_CHARS: int = 400
 TRIAGE_SHARE: float = 0.5
 MIN_TEXT_KEY_CHARS: int = 4
 """Shorter values ("5", "A1") turn up on any page by chance."""
@@ -57,6 +68,97 @@ def _visible_soup(html: str) -> BeautifulSoup:
     return soup
 
 
+class _Page:
+    """The main part of a page: link targets, text and attribute values."""
+
+    def __init__(self, html: str, page_url: str) -> None:
+        base_tag = BeautifulSoup(html, "lxml").select_one("base[href]")
+        self._base = urljoin(page_url, str(base_tag["href"])) if base_tag is not None else page_url
+        self._soup = _visible_soup(html)
+        self._links = {
+            link for tag in self._soup.select("[href]") if (link := self._target(tag)) is not None
+        }
+        self._text = _normalize_text(self._soup.get_text(" "))
+        self._attributes = {
+            _normalize_text(value)
+            for tag in self._soup.find_all(True)
+            for value in tag.attrs.values()
+            if isinstance(value, str)
+        }
+
+    def _target(self, tag: Tag) -> str | None:
+        try:
+            return normalize_key_value(urljoin(self._base, str(tag["href"]).strip()))
+        except ValueError:
+            return None
+
+    def shows(self, part: str, field_type: str | None) -> bool:
+        if field_type == "url":
+            return part in self._links
+        phrase = _normalize_text(part)
+        if len(phrase) < MIN_TEXT_KEY_CHARS:
+            return False
+        return phrase in self._attributes or (
+            phrase in self._text
+            and re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", self._text) is not None
+        )
+
+    def slots(self, witnesses: AbstractSet[str], *, is_url: bool) -> tuple[frozenset[str], ...]:
+        """Values standing in places built like those of the witnesses, one set per record."""
+        places: dict[str, list[tuple[int, str]]] = defaultdict(list)
+        stack: list[tuple[Tag, str]] = [(self._soup, "")]
+        while stack:
+            parent, prefix = stack.pop()
+            for child in parent.children:
+                if not isinstance(child, Tag):
+                    continue
+                path = f"{prefix}/{tag_segment(child)}"
+                stack.append((child, path))
+                if is_url:
+                    link = (
+                        self._target(child) if child.name == "a" and "href" in child.attrs else ""
+                    )
+                    if link:
+                        places[path].append((id(parent), link))
+                    continue
+                values = {f"{path}@{name}": value for name, value in child.attrs.items()}
+                values[path] = child.get_text(" ")
+                for place, raw in values.items():
+                    value = _normalize_text(raw) if isinstance(raw, str) else ""
+                    if MIN_TEXT_KEY_CHARS <= len(value) <= MAX_SLOT_TEXT_CHARS:
+                        places[place].append((id(parent), value))
+
+        def _rank(items: list[tuple[int, str]]) -> tuple[int, int]:
+            values = {value for _, value in items}
+            return len(values & witnesses), -len(values)
+
+        best = max(places.values(), key=_rank, default=[])
+        seen = {value for _, value in best} & witnesses
+        if not seen:
+            return ()
+        by_parent: dict[int, set[str]] = defaultdict(set)
+        for parent_id, value in best:
+            by_parent[parent_id].add(value)
+        if sum(not values.isdisjoint(seen) for values in by_parent.values()) >= len(seen):
+            return tuple(frozenset(values) for values in by_parent.values())
+        # All records share one parent, so every value is a record of its own.
+        return tuple(frozenset([value]) for value in {value for _, value in best})
+
+
+def _shown_keys(
+    page: _Page, keys: AbstractSet[str], schema: RecordSchema, record_key: Sequence[str]
+) -> frozenset[str]:
+    types = {field.name: field.type for field in schema.fields}
+    found: set[str] = set()
+    for key in keys:
+        parts = key.split(KEY_SEPARATOR)
+        if len(parts) == len(record_key) and all(
+            page.shows(part, types.get(name)) for part, name in zip(parts, record_key, strict=True)
+        ):
+            found.add(key)
+    return frozenset(found)
+
+
 def visible_keys(
     html: str,
     page_url: str,
@@ -69,42 +171,34 @@ def visible_keys(
     A URL must be the target of a link; its title is not enough, because announcement pages reuse
     titles. Any other value must appear as a whole phrase in the text or as an attribute value.
     """
-    base_tag = BeautifulSoup(html, "lxml").select_one("base[href]")
-    base = urljoin(page_url, str(base_tag["href"])) if base_tag is not None else page_url
-    soup = _visible_soup(html)
-    links: set[str] = set()
-    for tag in soup.select("[href]"):
-        try:
-            links.add(normalize_key_value(urljoin(base, str(tag["href"]).strip())))
-        except ValueError:
-            continue
-    text = _normalize_text(soup.get_text(" "))
-    attributes = {
-        _normalize_text(value)
-        for tag in soup.find_all(True)
-        for value in tag.attrs.values()
-        if isinstance(value, str)
-    }
-    types = {field.name: field.type for field in schema.fields}
+    return _shown_keys(_Page(html, page_url), keys, schema, record_key)
 
-    def _seen(part: str, field_type: str | None) -> bool:
-        if field_type == "url":
-            return part in links
-        phrase = _normalize_text(part)
-        if len(phrase) < MIN_TEXT_KEY_CHARS:
-            return False
-        return phrase in attributes or (
-            phrase in text and re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", text) is not None
+
+@dataclass(frozen=True, slots=True)
+class PageEvidence:
+    """What a new page says about the right output without any model."""
+
+    witnesses: frozenset[str]
+    slots: tuple[frozenset[str], ...] | None = None
+    """``None`` when the shape of the page says nothing about which entries are records."""
+    keys_are_urls: bool = True
+
+    def _comparable(self, keys: AbstractSet[str]) -> dict[str, str]:
+        return {key if self.keys_are_urls else _normalize_text(key): key for key in keys}
+
+    def empty_slots(self, found: AbstractSet[str]) -> int:
+        """Slots from which the extractor returned nothing."""
+        values = self._comparable(found).keys()
+        return sum(slot.isdisjoint(values) for slot in self.slots or ())
+
+    def recognised(self, found: AbstractSet[str]) -> frozenset[str]:
+        """Extracted keys that are witnesses or stand in a slot."""
+        in_slots = frozenset().union(*(self.slots or ()))
+        return frozenset(
+            key
+            for value, key in self._comparable(found).items()
+            if key in self.witnesses or value in in_slots
         )
-
-    found: set[str] = set()
-    for key in keys:
-        parts = key.split(KEY_SEPARATOR)
-        if len(parts) == len(record_key) and all(
-            _seen(part, types.get(name)) for part, name in zip(parts, record_key, strict=True)
-        ):
-            found.add(key)
-    return frozenset(found)
 
 
 def _read_html(reader: SnapshotReader) -> tuple[str, str] | None:
@@ -118,6 +212,44 @@ def _read_html(reader: SnapshotReader) -> tuple[str, str] | None:
     return decode_snapshot_bytes(raw, content_type=doc.content_type), doc.url
 
 
+def find_evidence(
+    reader: SnapshotReader,
+    baseline: SnapshotReader | None,
+    stored_keys: AbstractSet[str],
+    schema: RecordSchema,
+    record_key: Sequence[str],
+) -> PageEvidence | None:
+    """Witnesses and slots of the new page, or ``None`` when this source cannot be judged so.
+
+    Both probes are first tried on the page the records came from. Where the stored records are not
+    seen there (keys computed by the extractor, PDF or JSON sources), their absence elsewhere means
+    nothing; where they fill only part of the slots, the source is a selection from the list.
+    """
+    if not stored_keys or baseline is None:
+        return None
+    old, new = _read_html(baseline), _read_html(reader)
+    if old is None or new is None:
+        return None
+    old_page, new_page = _Page(*old), _Page(*new)
+    seen_before = _shown_keys(old_page, stored_keys, schema, record_key)
+    if len(seen_before) < MIN_PROBE_RECALL * len(stored_keys):
+        return None
+    witnesses = _shown_keys(new_page, stored_keys, schema, record_key)
+    if len(record_key) != 1:
+        return PageEvidence(witnesses)
+    is_url = any(f.name == record_key[0] and f.type == "url" for f in schema.fields)
+
+    def _values(keys: AbstractSet[str]) -> frozenset[str]:
+        return frozenset(keys if is_url else (_normalize_text(key) for key in keys))
+
+    old_slots = old_page.slots(_values(seen_before), is_url=is_url)
+    used = sum(not slot.isdisjoint(_values(stored_keys)) for slot in old_slots)
+    if not old_slots or used < MIN_SLOT_USE * len(old_slots):
+        return PageEvidence(witnesses, keys_are_urls=is_url)
+    slots = new_page.slots(_values(witnesses), is_url=is_url)
+    return PageEvidence(witnesses, slots or None, is_url)
+
+
 def find_witnesses(
     reader: SnapshotReader,
     baseline: SnapshotReader | None,
@@ -125,25 +257,14 @@ def find_witnesses(
     schema: RecordSchema,
     record_key: Sequence[str],
 ) -> frozenset[str] | None:
-    """Stored keys visible on the page, or ``None`` when the probe cannot judge this source.
-
-    The probe is first tried on the page the records came from. Where it does not see them there
-    (keys computed by the extractor, PDF or JSON sources), their absence elsewhere means nothing.
-    """
-    if not stored_keys or baseline is None:
-        return None
-    old, new = _read_html(baseline), _read_html(reader)
-    if old is None or new is None:
-        return None
-    seen_before = visible_keys(old[0], old[1], stored_keys, schema, record_key)
-    if len(seen_before) < MIN_PROBE_RECALL * len(stored_keys):
-        return None
-    return visible_keys(new[0], new[1], stored_keys, schema, record_key)
+    """Stored keys visible on the new page, or ``None`` when the probe cannot judge this source."""
+    evidence = find_evidence(reader, baseline, stored_keys, schema, record_key)
+    return None if evidence is None else evidence.witnesses
 
 
 def allowed_missing_witnesses(count: int) -> int:
-    """How many of ``count`` witnesses an extractor may miss (a teaser, a pinned old item)."""
-    return max(count // 10, 1 if count >= 5 else 0)
+    """How many of ``count`` witnesses or slots an extractor may miss (a teaser, a pinned item)."""
+    return 1 if count >= 5 else 0
 
 
 def says_list_is_empty(html: str) -> bool:
@@ -152,12 +273,15 @@ def says_list_is_empty(html: str) -> bool:
 
 
 __all__ = [
+    "MIN_EXACT_WITNESSES",
     "MIN_PROBE_RECALL",
     "MIN_TRIAGE_WITNESSES",
     "MIN_WITNESSES",
     "TRIAGE_SHARE",
     "TRIAGE_SHARE_NEW_LAYOUT",
+    "PageEvidence",
     "allowed_missing_witnesses",
+    "find_evidence",
     "find_witnesses",
     "says_list_is_empty",
     "visible_keys",

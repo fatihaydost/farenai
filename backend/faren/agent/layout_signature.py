@@ -40,7 +40,8 @@ def _is_generated_class(token: str) -> bool:
     return False
 
 
-def _segment(node: Tag) -> str:
+def tag_segment(node: Tag) -> str:
+    """Tag name with its first hand-written class, for example ``li.card``."""
     # Root classes carry page state ("js", "logged-out") and would rename every path below them.
     if node.name in ("html", "body"):
         return node.name
@@ -63,7 +64,7 @@ def compute_layout_signature(html_text: str, *, max_depth: int = 12) -> frozense
         for child in parent.children:
             if not isinstance(child, Tag) or child.name in _IGNORED_TAGS:
                 continue
-            path = f"{prefix}/{_segment(child)}"
+            path = f"{prefix}/{tag_segment(child)}"
             paths.add(path)
             stack.append((child, path, depth + 1))
     return frozenset(paths)
@@ -109,9 +110,9 @@ def _repeated_groups(html_text: str) -> dict[tuple[str, str], int]:
             if child.name in _IGNORED_TAGS:
                 continue
             if len(" ".join(child.get_text(" ").split())) >= _MIN_ITEM_TEXT_CHARS:
-                counts[_segment(child)] += 1
+                counts[tag_segment(child)] += 1
         for segment, count in counts.items():
-            shape = (_segment(parent), segment)
+            shape = (tag_segment(parent), segment)
             groups[shape] = max(groups.get(shape, 0), count)
     return groups
 
@@ -143,4 +144,5 @@ __all__ = [
     "has_new_layout",
     "is_redesigned_listing",
     "known_layout_share",
+    "tag_segment",
 ]
