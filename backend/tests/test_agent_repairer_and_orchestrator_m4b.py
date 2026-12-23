@@ -19,7 +19,7 @@ from faren.agent.repairer import (
 from faren.api.sse import EventBus
 from faren.fetch.http_fetcher import FetchedDocument, FetchError
 from faren.fetch.snapshot_store import SnapshotStore
-from faren.llm.models import RoleName, RouterResult
+from faren.llm.models import LLMChainExhaustedError, RoleName, RouterResult
 from faren.records.models import Expectations, FieldDef, Record, RecordSchema
 from faren.sandbox.base import SandboxRequest, SandboxRunResult
 from faren.sources.locks import SourceLockRegistry
@@ -92,6 +92,8 @@ class _ScriptedRepairLLM:
         **kwargs: Any,
     ) -> RouterResult[Any]:
         del kwargs
+        if role == "explorer":  # the regeneration step has its own tests
+            raise LLMChainExhaustedError("explorer", [])
         self.calls.append([dict(m) for m in messages])
         action = self._actions.pop(0)
         parsed = response_model.model_validate(RepairActionEnvelope(action=action))

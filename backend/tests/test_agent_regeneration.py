@@ -1,10 +1,9 @@
-"""Gated regeneration: the step after both patch attempts of a repair job have failed."""
+"""Gated regeneration: the first step of a repair job, followed by at most two patch attempts."""
 
 from __future__ import annotations
 
 import sqlite3
 from collections.abc import Callable, Sequence
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -268,7 +267,7 @@ async def test_regeneration_rejected_when_title_is_merged(tmp_path: Path) -> Non
 async def test_regeneration_rejected_when_it_reads_another_list(tmp_path: Path) -> None:
     outcome, _, _ = await _regenerate(tmp_path, _TwoRoleLLM(_explorer_script(_OTHER_LIST_CODE)))
     assert outcome.status == "rejected_shadow"
-    assert "shadow_low_key_overlap" in outcome.detail
+    assert "shadow_missed_visible_records (6 of 6)" in outcome.detail
 
 
 _PROMO_ROWS = "".join(
@@ -297,10 +296,10 @@ async def test_regeneration_rejected_when_only_the_old_page_yields_the_right_lis
         tmp_path, _TwoRoleLLM(_explorer_script(code)), new_html=_PAGE_WITH_PROMOS
     )
     assert outcome.status == "rejected_shadow"
-    assert "shadow_low_new_page_overlap" in outcome.detail
+    assert "shadow_missed_visible_records (6 of 6)" in outcome.detail
 
 
-async def test_regeneration_rejected_when_most_records_are_unknown(tmp_path: Path) -> None:
+async def test_regeneration_held_when_most_records_are_unknown(tmp_path: Path) -> None:
     code = _V3_REDESIGN_CODE.replace('"tr.grant-row"', '"tr.grant-row, tr.promo"').replace(
         'card.get("data-grant-code")', '(card.get("data-grant-code") or card.get("data-c"))'
     )
@@ -310,7 +309,92 @@ async def test_regeneration_rejected_when_most_records_are_unknown(tmp_path: Pat
         tmp_path, _TwoRoleLLM(_explorer_script(code)), new_html=_PAGE_WITH_PROMOS
     )
     assert outcome.status == "rejected_shadow"
-    assert "shadow_too_many_unknown_records" in outcome.detail
+    assert "unverifiable: too_many_unknown_records" in outcome.detail
+    assert outcome.candidate_spec is None
+    assert outcome.held_spec is not None and outcome.held_patch is not None
+
+
+def _page_with_rows(count: int) -> str:
+    """The redesigned fixture page, cut to its first ``count`` rows."""
+    html = render_fixture_html("v3_redesign")
+    head, *rows = html.split('<tr class="grant-row"')
+    last, tail = rows[-1].split("</tr>", 1)
+    rows[-1] = f"{last}</tr>"
+    return head + "".join(f'<tr class="grant-row"{row}' for row in rows[:count]) + tail
+
+
+def _page_with_two_known_rows() -> str:
+    html = render_fixture_html("v3_redesign")
+    for number in ("03", "04", "05", "06"):
+        html = html.replace(f"SCH-2026-{number}", f"NEW-2027-{number}")
+    return html
+
+
+async def test_a_shortened_list_passes_when_every_visible_record_is_read(tmp_path: Path) -> None:
+    """Three of seven stored records are left on the page; the other four cannot be demanded."""
+    outcome, _, _ = await _regenerate(
+        tmp_path, _TwoRoleLLM(_explorer_script(_V3_REDESIGN_CODE)), new_html=_page_with_rows(3)
+    )
+    assert outcome.status == "succeeded", outcome.detail
+    assert outcome.shadow_overlap_score == 1.0
+
+
+@pytest.mark.parametrize(("read", "status"), [(5, "succeeded"), (4, "rejected_shadow")])
+async def test_reading_part_of_the_list_is_rejected(tmp_path: Path, read: int, status: str) -> None:
+    code = _V3_REDESIGN_CODE.replace('select("tr.grant-row")', f'select("tr.grant-row")[:{read}]')
+    outcome, _, _ = await _regenerate(tmp_path, _TwoRoleLLM(_explorer_script(code)))
+    assert outcome.status == status, outcome.detail
+    assert outcome.held_spec is None
+    if status != "succeeded":
+        assert "shadow_missed_visible_records (2 of 6)" in outcome.detail
+
+
+async def test_two_known_records_are_too_few_to_prove_new_code(tmp_path: Path) -> None:
+    outcome, _, _ = await _regenerate(
+        tmp_path,
+        _TwoRoleLLM(_explorer_script(_V3_REDESIGN_CODE)),
+        new_html=_page_with_two_known_rows(),
+    )
+    assert outcome.status == "rejected_shadow"
+    assert "unverifiable: few_known_records_on_page (2 < 3)" in outcome.detail
+    assert outcome.held_spec is not None
+
+
+async def test_wrong_fields_are_rejected_even_if_the_code_could_not_be_proven(
+    tmp_path: Path,
+) -> None:
+    outcome, _, _ = await _regenerate(
+        tmp_path,
+        _TwoRoleLLM(_explorer_script(_MERGED_TITLE_CODE)),
+        new_html=_page_with_two_known_rows(),
+    )
+    assert "shadow_merged_field_values" in outcome.detail
+    assert outcome.held_spec is None
+
+
+async def test_a_short_list_in_the_old_layout_is_not_trusted(tmp_path: Path) -> None:
+    """The list was emptied and only a "latest calls" block with three records is left."""
+    old = render_fixture_html("v1")
+    head, *cards = old.split('<article class="announcement-card"')
+    tail = cards[-1].split("</article>", 1)[1]
+    teaser = "".join(f'<article class="announcement-card"{c}' for c in cards[:3])
+    code = _COMPATIBLE_DUAL_CODE
+    outcome, _, _ = await _regenerate(
+        tmp_path, _TwoRoleLLM(_explorer_script(code)), new_html=head + teaser + tail
+    )
+    assert outcome.status == "rejected_shadow"
+    assert "unverifiable: short_list (3 of 7, same layout)" in outcome.detail
+
+
+async def test_old_overlap_rule_applies_where_witnesses_cannot_be_seen(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("faren.agent.repairer.find_witnesses", lambda *_a: None)
+    outcome, _, _ = await _regenerate(
+        tmp_path, _TwoRoleLLM(_explorer_script(_V3_REDESIGN_CODE)), new_html=_page_with_rows(3)
+    )
+    assert "shadow_low_key_overlap" in outcome.detail
+    assert outcome.held_spec is None
 
 
 async def test_regeneration_passes_user_feedback_and_learnings_on(tmp_path: Path) -> None:
@@ -437,31 +521,43 @@ async def test_regeneration_rejected_when_links_are_glued_to_the_page_url(tmp_pa
 # --- Repair job -------------------------------------------------------------------------------
 
 
-def test_combine_outcomes_sums_costs_and_keeps_the_regeneration_verdict() -> None:
-    patch = RepairAttemptOutcome(
-        status="rejected_shadow", detail="shadow_x", llm_calls=3, total_tokens=500, duration_ms=10.0
+def _outcome(status: Any, detail: str, **kwargs: Any) -> RepairAttemptOutcome:
+    return RepairAttemptOutcome(
+        status=status, detail=detail, llm_calls=2, total_tokens=70, duration_ms=5.0, **kwargs
     )
-    regen = RepairAttemptOutcome(
-        status="failed",
-        detail="regeneration_failed: y",
-        llm_calls=2,
-        total_tokens=70,
-        duration_ms=5.0,
-    )
-    patch = replace(patch, shadow_overlap_score=0.4, shadow_record_count=6)
-    both = combine_outcomes(patch, regen)
-    assert (both.shadow_overlap_score, both.shadow_record_count) == (0.4, 6)
+
+
+def test_combine_outcomes_sums_costs_and_keeps_the_patch_verdict() -> None:
+    regen = _outcome("rejected_shadow", "regenerated: x", shadow_overlap_score=0.4)
+    both = combine_outcomes(regen, _outcome("failed", "gave up"))
     assert (both.status, both.llm_calls, both.total_tokens, both.duration_ms) == (
         "failed",
-        5,
-        570,
-        15.0,
+        4,
+        140,
+        10.0,
     )
-    assert both.detail == "regeneration_failed: y | patch: shadow_x"
+    assert both.shadow_overlap_score == 0.4
+    assert both.detail == "gave up | regenerated: x"
+    assert combine_outcomes(regen, _outcome("succeeded", "repaired_v2")).detail == "repaired_v2"
+
+
+def test_combine_outcomes_keeps_a_held_candidate() -> None:
+    spec, patch = _make_spec(), _make_patch_v1_to_redesign().action.patch  # type: ignore[union-attr]
+    regen = _outcome("rejected_shadow", "unverifiable: y", held_spec=spec, held_patch=patch)
+    assert combine_outcomes(regen, _outcome("failed", "gave up")).held_spec is spec
+    assert combine_outcomes(_outcome("failed", "z"), regen).held_patch is patch
 
 
 class _Job:
-    def __init__(self, tmp_path: Path, llm: Any, sandbox: _CodeExecSandboxRunner | None = None):
+    def __init__(
+        self,
+        tmp_path: Path,
+        llm: Any,
+        sandbox: _CodeExecSandboxRunner | None = None,
+        *,
+        broken_html: str | None = None,
+    ) -> None:
+        self.broken_html = broken_html or render_fixture_html("v3_redesign")
         self.db = Database(tmp_path / "job.db")
         self.store = SnapshotStore(tmp_path / "snapshots")
         self.sandbox = sandbox or _CodeExecSandboxRunner(self.store)
@@ -480,7 +576,7 @@ class _Job:
         broken_id, healthy_id, _ = await _setup_source(
             self.db,
             self.store,
-            broken_html=render_fixture_html("v3_redesign"),
+            broken_html=self.broken_html,
             healthy_html=render_fixture_html("v1"),
         )
 
@@ -521,7 +617,7 @@ class _Job:
         return await self.db.run(_read)
 
 
-async def test_job_regenerates_after_second_failed_attempt(tmp_path: Path) -> None:
+async def test_job_regenerates_before_any_patch(tmp_path: Path) -> None:
     llm = _TwoRoleLLM(_explorer_script(_V3_REDESIGN_CODE))
     job = _Job(tmp_path, llm)
     try:
@@ -529,25 +625,54 @@ async def test_job_regenerates_after_second_failed_attempt(tmp_path: Path) -> No
         assert source.health_state == "probation"
         assert source.graduation_state == "probation"
         assert source.active_spec_version == 2
-        assert [r.attempt_number for r in rows] == [1, 2]
-        assert rows[1].status == "succeeded"
-        assert rows[1].detail == "regenerated_v2"
-        assert rows[1].total_tokens == 300  # one patch call and two Explorer calls
+        assert [(r.attempt_number, r.status, r.detail) for r in rows] == [
+            (1, "succeeded", "regenerated_v2")
+        ]
+        assert rows[0].total_tokens == 200
+        assert llm.repairer_calls == 0
         assert _GOAL in "\n".join(llm.messages)
         assert "Skip the closed calls" in "\n".join(llm.messages)
     finally:
         await job.db.close()
 
 
-async def test_job_does_not_regenerate_when_attempt_two_succeeds(tmp_path: Path) -> None:
-    give_up = RepairActionEnvelope(action=RepairGiveUpAction(reason="no"))
-    llm = _TwoRoleLLM(repairer=[give_up, _make_patch_v1_to_redesign()])
+async def test_job_patches_when_the_regenerated_code_is_wrong(tmp_path: Path) -> None:
+    llm = _TwoRoleLLM(_explorer_script(_MERGED_TITLE_CODE), repairer=[_make_patch_v1_to_redesign()])
     job = _Job(tmp_path, llm)
     try:
         source, rows = await job.run()
         assert source.active_spec_version == 2
-        assert rows[1].status == "succeeded"
-        assert llm.explorer_calls == 0
+        assert [(r.attempt_number, r.status) for r in rows] == [(1, "succeeded")]
+        assert rows[0].total_tokens == 300  # two Explorer calls and one patch call
+    finally:
+        await job.db.close()
+
+
+async def test_job_regenerates_once_and_ends_after_two_patch_attempts(tmp_path: Path) -> None:
+    llm = _TwoRoleLLM(_explorer_script(_MERGED_TITLE_CODE))
+    job = _Job(tmp_path, llm)
+    try:
+        source, rows = await job.run()
+        assert source.health_state == "needs_attention"
+        assert [(r.attempt_number, r.status) for r in rows] == [(1, "failed"), (2, "exhausted")]
+        assert "shadow_merged_field_values" in (rows[0].detail or "")
+        assert (llm.explorer_calls, llm.repairer_calls) == (2, 2)
+        assert all(r.patch_ops_json is None for r in rows)
+    finally:
+        await job.db.close()
+
+
+async def test_job_holds_code_it_cannot_prove(tmp_path: Path) -> None:
+    llm = _TwoRoleLLM(_explorer_script(_V3_REDESIGN_CODE))
+    job = _Job(tmp_path, llm, broken_html=_page_with_two_known_rows())
+    try:
+        source, rows = await job.run()
+        assert source.health_state == "needs_attention"
+        assert source.active_spec_version == 1
+        assert [(r.attempt_number, r.status) for r in rows] == [(1, "rejected_shadow")]
+        assert (rows[0].detail or "").startswith("held_for_approval: ")
+        assert "tr.grant-row" in (rows[0].patch_ops_json or "")
+        assert (llm.explorer_calls, llm.repairer_calls) == (2, 1)
     finally:
         await job.db.close()
 
@@ -558,69 +683,58 @@ class _OutageSandbox(_CodeExecSandboxRunner):
         return await super().run(request)
 
 
-async def test_job_does_not_regenerate_after_sandbox_outage(tmp_path: Path) -> None:
-    give_up = RepairActionEnvelope(action=RepairGiveUpAction(reason="no"))
-    llm = _TwoRoleLLM(repairer=[give_up, _make_patch_v1_to_redesign()])
-    store = SnapshotStore(tmp_path / "snapshots")
-    job = _Job(tmp_path, llm, _OutageSandbox(store))
+async def test_job_does_not_patch_after_a_sandbox_outage(tmp_path: Path) -> None:
+    llm = _TwoRoleLLM(_explorer_script(_V3_REDESIGN_CODE))
+    job = _Job(tmp_path, llm, _OutageSandbox(SnapshotStore(tmp_path / "snapshots")))
     try:
         source, rows = await job.run()
         assert source.health_state == "needs_attention"
-        assert rows[1].status == "failed"
-        assert llm.explorer_calls == 0
+        assert [r.status for r in rows] == ["failed"]
+        assert llm.repairer_calls == 0
     finally:
         await job.db.close()
 
 
-async def test_job_does_not_regenerate_when_closed(tmp_path: Path) -> None:
-    llm = _TwoRoleLLM(_explorer_script(_V3_REDESIGN_CODE))
+async def test_job_does_not_patch_when_closed(tmp_path: Path) -> None:
+    job: _Job
+
+    async def _close() -> None:
+        job.service._closed = True
+
+    llm = _TwoRoleLLM(_explorer_script(_MERGED_TITLE_CODE), on_explorer_call=_close)
     job = _Job(tmp_path, llm)
-    original = job.service._llm.complete_structured  # type: ignore[union-attr]
-
-    async def _close_during_second_patch(**kwargs: Any) -> Any:
-        if llm.repairer_calls == 1:
-            job.service._closed = True
-        return await original(**kwargs)
-
-    llm.complete_structured = _close_during_second_patch  # type: ignore[method-assign]
     try:
         source, _ = await job.run()
-        assert llm.explorer_calls == 0
+        assert llm.repairer_calls == 0
         assert source.health_state == "needs_attention"
     finally:
         await job.db.close()
 
 
 @pytest.mark.parametrize("change", ["deleted", "needs_attention"])
-async def test_job_does_not_regenerate_when_the_source_changed_meanwhile(
+async def test_job_does_not_patch_when_the_source_changed_meanwhile(
     tmp_path: Path, change: str
 ) -> None:
-    llm = _TwoRoleLLM(_explorer_script(_V3_REDESIGN_CODE))
-    job = _Job(tmp_path, llm)
-    original = llm.complete_structured
+    job: _Job
 
     def _tx(conn: sqlite3.Connection) -> None:
         if change == "deleted":
             SourceRepository.delete(conn, "src-1")
-        else:
-            src = SourceRepository.get(conn, "src-1")
-            assert src is not None
+        elif (src := SourceRepository.get(conn, "src-1")) is not None:
             SourceRepository.update(conn, src.model_copy(update={"health_state": change}))
 
-    async def _change_during_second_patch(**kwargs: Any) -> Any:
-        if llm.repairer_calls == 1:
-            await job.db.run(_tx)
-        return await original(**kwargs)
+    async def _change() -> None:
+        await job.db.run(_tx)
 
-    llm.complete_structured = _change_during_second_patch  # type: ignore[method-assign]
+    llm = _TwoRoleLLM(_explorer_script(_MERGED_TITLE_CODE), on_explorer_call=_change)
+    job = _Job(tmp_path, llm)
     try:
         if change == "deleted":
             with pytest.raises(AssertionError):  # the helper finds no source to report on
                 await job.run()
         else:
             await job.run()
-        assert llm.repairer_calls == 2
-        assert llm.explorer_calls == 0
+        assert llm.repairer_calls == 0
     finally:
         await job.db.close()
 
@@ -633,8 +747,8 @@ async def test_explorer_exception_settles_needs_attention(tmp_path: Path) -> Non
         assert llm.explorer_calls == 1
         assert source.health_state == "needs_attention"
         assert source.active_spec_version == 1
-        assert rows[1].status != "running"
-        assert rows[1].total_tokens == 100  # the patch attempt's cost is not lost
+        assert [r.status for r in rows] == ["failed", "exhausted"]
+        assert rows[0].total_tokens == 100  # the patch attempt's cost is not lost
     finally:
         await job.db.close()
 
@@ -661,8 +775,8 @@ async def test_spec_change_during_regeneration_is_not_committed(tmp_path: Path) 
     try:
         source, rows = await job.run()
         assert source.active_spec_version == 2
-        assert rows[1].status == "failed"
-        assert rows[1].detail == "aborted_due_to_concurrent_state_change"
+        assert rows[0].status == "failed"
+        assert rows[0].detail == "aborted_due_to_concurrent_state_change"
     finally:
         await job.db.close()
 

@@ -1,0 +1,151 @@
+"""Stored records that a page still shows (witnesses) and the coverage rule built on them."""
+
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from faren.agent.witnesses import (
+    allowed_missing_witnesses,
+    find_witnesses,
+    says_list_is_empty,
+    visible_keys,
+)
+from faren.fetch.snapshot_store import SnapshotStore
+from faren.records.models import FieldDef, RecordSchema, build_canonical_record_key
+from faren.sandbox.base import SnapshotReader
+from faren.storage.db import Database
+from faren.storage.repositories import SourceRepository, SourceRow
+from tests.test_agent_repairer import _SEED_URL, _TS0, _save_html_snapshot
+
+_PAGE = "https://a.org/news/"
+_URL_SCHEMA = RecordSchema(
+    fields=[
+        FieldDef(name="title", type="str", required=True),
+        FieldDef(name="url", type="url", required=True, track_changes=False),
+    ]
+)
+
+
+def _visible(html: str, keys: list[str], key_field: str = "url") -> set[str]:
+    return set(visible_keys(html, _PAGE, frozenset(keys), _URL_SCHEMA, [key_field]))
+
+
+def test_url_keys_are_found_among_resolved_links() -> None:
+    html = '<main><a href="/n/1">A</a><a href="2">B</a><a href="https://a.org/n/3">C</a></main>'
+    keys = ["https://a.org/n/1", "https://a.org/news/2", "https://a.org/n/3", "https://a.org/n/4"]
+    assert _visible(html, keys) == set(keys[:3])
+
+
+def test_base_href_is_respected() -> None:
+    html = '<head><base href="https://b.org/x/"></head><body><a href="1">A</a></body>'
+    assert _visible(html, ["https://b.org/x/1", "https://a.org/news/1"]) == {"https://b.org/x/1"}
+
+
+def test_a_title_in_the_text_is_no_witness_for_a_url_key() -> None:
+    html = '<main><a href="/n/10">Oral exam announcement</a></main>'
+    assert _visible(html, ["https://a.org/n/9"]) == set()
+
+
+@pytest.mark.parametrize("tag", ["nav", "header", "footer", "aside"])
+def test_page_chrome_does_not_count(tag: str) -> None:
+    html = f'<body><{tag}><a href="/n/1">A long enough title</a></{tag}><p>x</p></body>'
+    assert _visible(html, ["https://a.org/n/1"]) == set()
+    assert _visible(html, ["A long enough title"], "title") == set()
+
+
+def test_text_keys_need_a_whole_phrase() -> None:
+    html = (
+        "<main><h3>Call  for\nPapers 2026</h3><h3>Callings</h3><script>Hidden item</script></main>"
+    )
+    keys = ["Call for Papers 2026", "Calling", "Hidden item"]
+    assert _visible(html, keys, "title") == {"Call for Papers 2026"}
+
+
+def test_text_keys_are_also_found_in_attributes() -> None:
+    html = '<main><div data-code="GR-101">x</div></main>'
+    assert _visible(html, ["GR-101", "GR-10"], "title") == {"GR-101"}
+
+
+def test_very_short_text_keys_never_count() -> None:
+    assert _visible('<main><td data-n="7">7</td></main>', ["7"], "title") == set()
+
+
+def test_composite_keys_need_every_part() -> None:
+    html = '<main><a href="/n/1">First item</a><a href="/n/2">Other</a></main>'
+    keys = [
+        build_canonical_record_key({"title": title, "url": url}, ["title", "url"])
+        for title, url in [
+            ("First item", "https://a.org/n/1"),
+            ("Second item", "https://a.org/n/2"),
+        ]
+    ]
+    found = visible_keys(html, _PAGE, frozenset(keys), _URL_SCHEMA, ["title", "url"])
+    assert found == {keys[0]}
+
+
+@pytest.mark.parametrize(("count", "allowed"), [(0, 0), (4, 0), (5, 1), (19, 1), (20, 2), (31, 3)])
+def test_allowed_missing_witnesses(count: int, allowed: int) -> None:
+    assert allowed_missing_witnesses(count) == allowed
+
+
+@pytest.mark.parametrize(
+    ("text", "empty"),
+    [
+        ("There are currently no open calls.", True),
+        ("Aktif duyuru bulunmamaktadır", True),
+        ("No vacancies at the moment", True),
+        ("Şu anda açık ilan bulunmamaktadır", True),
+        ("Call for papers: new items every week", False),
+    ],
+)
+def test_says_list_is_empty(text: str, empty: bool) -> None:
+    assert says_list_is_empty(f"<main><p>{text}</p></main>") is empty
+
+
+async def _readers(tmp_path: Path, old: str, new: str) -> tuple[SnapshotReader, SnapshotReader]:
+    db = Database(tmp_path / "w.db")
+    await db.initialize()
+    store = SnapshotStore(tmp_path / "snapshots")
+
+    def _save(conn: sqlite3.Connection) -> list[SnapshotReader]:
+        SourceRepository.insert(
+            conn,
+            SourceRow(
+                source_id="src-1", name="S", seed_url=_SEED_URL, created_at=_TS0, updated_at=_TS0
+            ),
+        )
+        return [
+            store.open_reader(
+                _save_html_snapshot(store, conn, source_id="src-1", bundle_id=name, html=html)
+            )
+            for name, html in (("b-old", old), ("b-new", new))
+        ]
+
+    try:
+        old_reader, new_reader = await db.run(_save)
+    finally:
+        await db.close()
+    return old_reader, new_reader
+
+
+def _list(*numbers: int) -> str:
+    items = "".join(f'<li><a href="https://a.org/n/{n}">Item {n}</a></li>' for n in numbers)
+    return f"<html><body><main><ul>{items}</ul></main></body></html>"
+
+
+async def test_find_witnesses_returns_the_stored_records_on_the_new_page(tmp_path: Path) -> None:
+    old, new = await _readers(tmp_path, _list(1, 2, 3, 4), _list(3, 4, 5))
+    keys = frozenset(f"https://a.org/n/{n}" for n in (1, 2, 3, 4))
+    found = find_witnesses(new, old, keys, _URL_SCHEMA, ["url"])
+    assert set(found or ()) == {"https://a.org/n/3", "https://a.org/n/4"}
+
+
+async def test_no_answer_when_the_old_page_does_not_show_its_own_records(tmp_path: Path) -> None:
+    """Keys built by the extractor itself cannot be seen on any page, so the probe must abstain."""
+    old, new = await _readers(tmp_path, _list(1, 2, 3, 4), _list(1, 2, 3, 4))
+    keys = frozenset(f"https://a.org/n/{n}#row" for n in (1, 2, 3, 4))
+    assert find_witnesses(new, old, keys, _URL_SCHEMA, ["url"]) is None
+    assert find_witnesses(new, None, keys, _URL_SCHEMA, ["url"]) is None

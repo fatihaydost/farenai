@@ -337,6 +337,9 @@ class HealthCanaryProtocol(Protocol):
         budget_key: str | None = None,
         fetch_tier: FetchTier | None = None,
         baseline_reader: SnapshotReader | None = None,
+        stored_keys: AbstractSet[str] = frozenset(),
+        extracted_keys: AbstractSet[str] = frozenset(),
+        record_key: Sequence[str] = (),
     ) -> HealthCanaryResult:
         """Triage a low/zero-record anomaly on a baseline-established code extractor."""
         ...
@@ -2165,6 +2168,9 @@ class SourceRunOrchestrator:
             budget_key=f"source:{current_source.source_id}",
             fetch_tier=spec.fetch_plan.tier,
             baseline_reader=baseline_reader,
+            stored_keys=frozenset(r.record_key for r in previous_records if r.status == "active"),
+            extracted_keys=frozenset(key for key, _ in validated_records),
+            record_key=spec.record_key,
         )
 
     async def _evaluate_probation_outside_tx(

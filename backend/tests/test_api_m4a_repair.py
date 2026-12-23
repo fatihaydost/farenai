@@ -30,7 +30,7 @@ from faren.api.sse import EventBus
 from faren.events import HealthChangedEvent, RepairCompletedEvent, RepairStartedEvent, SSEEvent
 from faren.fetch.http_fetcher import FetchedDocument
 from faren.fetch.snapshot_store import SnapshotStore
-from faren.llm.models import AttemptRecord, RoleName, RouterResult
+from faren.llm.models import AttemptRecord, LLMChainExhaustedError, RoleName, RouterResult
 from faren.radar.batch_runner import RadarBatchService
 from faren.radar.models import GraduationState, HealthState
 from faren.radar.scheduler import RadarScheduler
@@ -313,6 +313,8 @@ class _ScriptedRouter:
                 total_tokens=280,
                 total_latency_ms=15.0,
             )
+        if role == "explorer":  # the regeneration step has its own tests
+            raise LLMChainExhaustedError("explorer", [])
         raise AssertionError(f"Unexpected LLM role: {role!r}")
 
 

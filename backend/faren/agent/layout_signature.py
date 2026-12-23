@@ -11,6 +11,9 @@ from collections import Counter
 
 from bs4 import BeautifulSoup, Tag
 
+from faren.agent.dom_inspector import decode_snapshot_bytes
+from faren.sandbox.base import SnapshotReader
+
 _IGNORED_TAGS: frozenset[str] = frozenset(
     {"script", "style", "noscript", "template", "link", "meta", "br", "svg", "head"}
 )
@@ -77,6 +80,24 @@ def known_layout_share(current: frozenset[str], baseline: frozenset[str]) -> flo
     return len(current & baseline) / len(current)
 
 
+def has_new_layout(current: SnapshotReader, baseline: SnapshotReader) -> bool:
+    """True when most tag paths of the current page are unknown to the baseline page."""
+    signatures: list[frozenset[str]] = []
+    for reader in (current, baseline):
+        doc = reader.bundle.documents[0]
+        if "html" not in doc.content_type.lower():
+            return False
+        try:
+            raw = reader.read_bytes(doc)
+        except (OSError, KeyError, ValueError):
+            return False
+        signatures.append(
+            compute_layout_signature(decode_snapshot_bytes(raw, content_type=doc.content_type))
+        )
+    known = known_layout_share(signatures[0], signatures[1])
+    return known is not None and known < LAYOUT_CHANGED_THRESHOLD
+
+
 def _repeated_groups(html_text: str) -> dict[tuple[str, str], int]:
     """Largest run of same-shaped siblings per (parent, child) shape, outside page chrome."""
     groups: dict[tuple[str, str], int] = {}
@@ -119,6 +140,7 @@ __all__ = [
     "MIN_LAYOUT_PATHS",
     "MIN_REPEATED_ITEMS",
     "compute_layout_signature",
+    "has_new_layout",
     "is_redesigned_listing",
     "known_layout_share",
 ]

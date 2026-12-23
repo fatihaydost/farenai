@@ -1720,8 +1720,10 @@ class _EmptyOkCanary:
     def __init__(self) -> None:
         self.baselines: list[str | None] = []
         self.outcome: HealthCanaryOutcome = "empty_ok"
+        self.last_kwargs: dict[str, Any] = {}
 
     async def evaluate(self, **kwargs: Any) -> HealthCanaryResult:
+        self.last_kwargs = kwargs
         baseline = kwargs.get("baseline_reader")
         self.baselines.append(baseline.bundle.bundle_id if baseline is not None else None)
         return HealthCanaryResult(
@@ -1889,3 +1891,10 @@ async def test_two_empty_checks_far_apart_are_not_a_streak(tmp_path: Path) -> No
     )
     assert rows[-1].health_state == "healthy"
     assert incidents == []
+
+
+async def test_canary_gets_the_stored_and_the_extracted_keys(tmp_path: Path) -> None:
+    _, _, canary = await _run_empty_scenario(tmp_path, [(0, True), (1, False)])
+    assert canary.last_kwargs["stored_keys"] == {row["id"] for row in _ROWS}
+    assert canary.last_kwargs["extracted_keys"] == frozenset()
+    assert canary.last_kwargs["record_key"] == ["id"]

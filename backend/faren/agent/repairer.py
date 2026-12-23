@@ -36,6 +36,7 @@ from faren.agent.dom_inspector import (
     wrap_untrusted_snapshot,
 )
 from faren.agent.explorer import ExplorerAgent, StructuredLLMClient
+from faren.agent.layout_signature import has_new_layout
 from faren.agent.memorization import LiteralMemorizationError, check_literal_memorization
 from faren.agent.models import MAX_USER_NOTE_CHARS, sanitize_agent_feedback
 from faren.agent.pdf_preview import (
@@ -46,6 +47,7 @@ from faren.agent.pdf_preview import (
     inspect_pdf_text_range,
     inspect_pdf_via_sandbox,
 )
+from faren.agent.witnesses import MIN_WITNESSES, allowed_missing_witnesses, find_witnesses
 from faren.errors import ModelCorrectableError
 from faren.events import (
     EventPublisher,
@@ -113,6 +115,7 @@ MAX_REGENERATION_TOKENS: int = 60_000
 MAX_REGENERATION_DEADLINE_S: float = 150.0
 MIN_REGENERATION_STORED_RECORDS: int = 2
 MIN_REGENERATION_KNOWN_SHARE: float = 0.5
+MIN_REGENERATION_LIST_SHARE: float = 0.5
 MAX_REPAIR_SHADOW_FETCHES_PER_ATTEMPT: int = 2
 DEFAULT_REPAIR_TURN_DEADLINE_S: float = 45.0
 MIN_SHADOW_FILL_RATE: float = 0.8
@@ -210,9 +213,13 @@ class RepairActionEnvelope(BaseModel):
 
 @dataclass(frozen=True, slots=True)
 class ShadowRunEvaluation:
-    """Outcome of executing a candidate patched extractor inside SandboxRunner."""
+    """Outcome of executing a candidate patched extractor inside SandboxRunner.
+
+    ``unverifiable`` code broke no rule, but the new page shows too little to prove it right.
+    """
 
     passed: bool
+    unverifiable: bool = False
     sandbox_unavailable: bool = False
     shadow_record_count: int | None = None
     shadow_fill_rate: float | None = None
@@ -239,6 +246,8 @@ class RepairAttemptOutcome:
     total_tokens: int = 0
     duration_ms: float = 0.0
     sandbox_unavailable: bool = False
+    held_spec: SourceSpec | None = None
+    held_patch: SourceSpecPatch | None = None
 
 
 def _first_known[T](*values: T | None) -> T | None:
@@ -246,26 +255,29 @@ def _first_known[T](*values: T | None) -> T | None:
 
 
 def combine_outcomes(
-    patch: RepairAttemptOutcome, regeneration: RepairAttemptOutcome
+    regeneration: RepairAttemptOutcome, patch: RepairAttemptOutcome
 ) -> RepairAttemptOutcome:
-    """One attempt row covers the last patch attempt and the regeneration that followed it."""
-    detail = regeneration.detail
-    if regeneration.status != "succeeded":
-        detail = f"{regeneration.detail} | patch: {patch.detail}"[:_MAX_DETAIL_CHARS]
+    """One attempt row covers a regeneration that did not go live and the patch tried after it."""
+    detail = patch.detail
+    if patch.status != "succeeded":
+        detail = f"{patch.detail} | {regeneration.detail}"[:_MAX_DETAIL_CHARS]
+    held = regeneration if regeneration.held_spec is not None else patch
     return replace(
-        regeneration,
+        patch,
         detail=detail,
-        model=regeneration.model or patch.model,
+        model=patch.model or regeneration.model,
         shadow_overlap_score=_first_known(
-            regeneration.shadow_overlap_score, patch.shadow_overlap_score
+            patch.shadow_overlap_score, regeneration.shadow_overlap_score
         ),
-        shadow_fill_rate=_first_known(regeneration.shadow_fill_rate, patch.shadow_fill_rate),
+        shadow_fill_rate=_first_known(patch.shadow_fill_rate, regeneration.shadow_fill_rate),
         shadow_record_count=_first_known(
-            regeneration.shadow_record_count, patch.shadow_record_count
+            patch.shadow_record_count, regeneration.shadow_record_count
         ),
         llm_calls=patch.llm_calls + regeneration.llm_calls,
         total_tokens=patch.total_tokens + regeneration.total_tokens,
         duration_ms=patch.duration_ms + regeneration.duration_ms,
+        held_spec=held.held_spec,
+        held_patch=held.held_patch,
     )
 
 
@@ -860,8 +872,11 @@ class RepairerAgent:
         field_agreement: float | None = None
         healthy_records = healthy_active_records or {}
         lh_records: dict[str, Mapping[str, Any]] | None = None
+        unproven = ""
 
         if len(healthy_active_keys) >= 2:
+            replayed_old_page = False
+            witnesses: frozenset[str] | None = None
             if trigger_reason == "key_drift":
                 overlap_score = compute_key_overlap(broken_keys, healthy_active_keys)
             else:
@@ -910,12 +925,40 @@ class RepairerAgent:
                                 used_healthy_snapshot = True
                                 lh_records = dict(lh_validated)
 
-                if not used_healthy_snapshot:
+                replayed_old_page = used_healthy_snapshot
+                witnesses = await self._find_witnesses(
+                    candidate_spec, broken_bundle, last_healthy_bundle, healthy_active_keys
+                )
+                if not used_healthy_snapshot and witnesses is None:
                     overlap_score = compute_key_overlap(broken_keys, healthy_active_keys)
+
+                # Records the new page still shows must be in the output, whoever wrote the code.
+                if witnesses is not None:
+                    missed = len(witnesses - broken_keys)
+                    coverage = compute_key_overlap(broken_keys, witnesses)
+                    if missed > allowed_missing_witnesses(len(witnesses)):
+                        return ShadowRunEvaluation(
+                            passed=False,
+                            shadow_record_count=record_count,
+                            shadow_fill_rate=effective_fill,
+                            shadow_overlap_score=coverage,
+                            feedback=(
+                                f"The new page still shows {len(witnesses)} records known from "
+                                f"before, but {missed} of them are missing from the output or "
+                                "have another record_key. Read the complete list and keep the "
+                                "existing record_key semantics."
+                            ),
+                            detail=(
+                                f"shadow_missed_visible_records ({missed} of {len(witnesses)})"
+                            ),
+                        )
+                    if overlap_score is None:
+                        overlap_score = coverage
 
             if overlap_score is None:
                 raise RuntimeError("overlap_score must be computed when healthy_active_keys >= 2")
-            if overlap_score < min_overlap:
+            judged_by_witnesses = witnesses is not None and not replayed_old_page
+            if overlap_score < min_overlap and not judged_by_witnesses:
                 return ShadowRunEvaluation(
                     passed=False,
                     shadow_record_count=record_count,
@@ -934,7 +977,15 @@ class RepairerAgent:
 
             # Code written from scratch carries nothing over from the old extractor, so a good
             # replay of the old page says little about which list it reads on the new one.
-            if require_known_records:
+            if witnesses is not None and (require_known_records or not replayed_old_page):
+                unproven = await self._missing_proof(
+                    broken_keys,
+                    healthy_active_keys,
+                    witnesses,
+                    broken_bundle=broken_bundle,
+                    last_healthy_bundle=last_healthy_bundle,
+                )
+            elif require_known_records:
                 known = len(broken_keys & healthy_active_keys)
                 new_overlap = compute_key_overlap(broken_keys, healthy_active_keys)
                 known_share = known / len(broken_keys)
@@ -1038,6 +1089,17 @@ class RepairerAgent:
                         detail=f"shadow_replaced_field_values (fields={names})",
                     )
 
+        if unproven:
+            return ShadowRunEvaluation(
+                passed=False,
+                unverifiable=True,
+                shadow_record_count=record_count,
+                shadow_fill_rate=effective_fill,
+                shadow_overlap_score=overlap_score,
+                shadow_field_agreement=field_agreement,
+                feedback="The new page shows too few known records to check this extractor.",
+                detail=f"unverifiable: {unproven}",
+            )
         return ShadowRunEvaluation(
             passed=True,
             shadow_record_count=record_count,
@@ -1046,6 +1108,57 @@ class RepairerAgent:
             shadow_field_agreement=field_agreement,
             detail="shadow_passed",
         )
+
+    async def _find_witnesses(
+        self,
+        spec: SourceSpec,
+        broken_bundle: SnapshotBundle,
+        last_healthy_bundle: SnapshotBundle | None,
+        healthy_active_keys: frozenset[str],
+    ) -> frozenset[str] | None:
+        if self._snapshot_store is None or last_healthy_bundle is None:
+            return None
+        try:
+            return await asyncio.to_thread(
+                find_witnesses,
+                self._snapshot_store.open_reader(broken_bundle),
+                self._snapshot_store.open_reader(last_healthy_bundle),
+                healthy_active_keys,
+                spec.record_schema,
+                spec.record_key,
+            )
+        except (OSError, ValueError):
+            return None
+
+    async def _missing_proof(
+        self,
+        found_keys: frozenset[str],
+        healthy_active_keys: frozenset[str],
+        witnesses: frozenset[str],
+        *,
+        broken_bundle: SnapshotBundle,
+        last_healthy_bundle: SnapshotBundle | None,
+    ) -> str:
+        """Why code that returns every witness still cannot be trusted; empty when it can."""
+        if len(witnesses) < MIN_WITNESSES:
+            return f"few_known_records_on_page ({len(witnesses)} < {MIN_WITNESSES})"
+        known_share = len(found_keys & healthy_active_keys) / len(found_keys)
+        if known_share < MIN_REGENERATION_KNOWN_SHARE:
+            return (
+                f"too_many_unknown_records ({known_share:.2f} < {MIN_REGENERATION_KNOWN_SHARE:.2f})"
+            )
+        if len(found_keys) < MIN_REGENERATION_LIST_SHARE * len(healthy_active_keys):
+            # An emptied list next to a "latest items" block looks just like a shortened list.
+            # A shortened list is believed only together with a redesign.
+            if self._snapshot_store is None or last_healthy_bundle is None:
+                return "short_list"
+            if not await asyncio.to_thread(
+                has_new_layout,
+                self._snapshot_store.open_reader(broken_bundle),
+                self._snapshot_store.open_reader(last_healthy_bundle),
+            ):
+                return f"short_list ({len(found_keys)} of {len(healthy_active_keys)}, same layout)"
+        return ""
 
     async def _find_misjoined_urls(
         self,
@@ -1083,6 +1196,8 @@ class RepairerAgent:
         deadline_s: float = MAX_REGENERATION_DEADLINE_S,
     ) -> RepairAttemptOutcome:
         """Write a new extractor for the broken page and pass it through the repair gates.
+
+        Code that breaks no rule but cannot be proven right comes back as ``held_spec``.
 
         The result is a ``replace_extractor_code`` patch on the old spec, so schema, record key,
         expectations and fetch plan never change here.
@@ -1169,6 +1284,8 @@ class RepairerAgent:
         }
         if shadow.sandbox_unavailable:
             return _outcome("failed", shadow.detail, sandbox_unavailable=True, **scores)
+        if shadow.unverifiable:
+            scores |= {"held_spec": candidate, "held_patch": patch}
         if not shadow.passed:
             return _outcome("rejected_shadow", f"regenerated: {shadow.detail}", **scores)
         return _outcome(
@@ -1633,6 +1750,22 @@ class RepairerAgent:
                             llm_calls=llm_calls,
                             total_tokens=total_tokens,
                             duration_ms=max(0.0, (self._clock() - start_time) * 1000.0),
+                        )
+
+                    if shadow.unverifiable:
+                        # More turns cannot make the page show more known records.
+                        return RepairAttemptOutcome(
+                            status="rejected_shadow",
+                            shadow_overlap_score=shadow.shadow_overlap_score,
+                            shadow_fill_rate=shadow.shadow_fill_rate,
+                            shadow_record_count=shadow.shadow_record_count,
+                            model=last_model,
+                            detail=sanitize_repair_detail(shadow.detail, secrets=self._secrets),
+                            llm_calls=llm_calls,
+                            total_tokens=total_tokens,
+                            duration_ms=max(0.0, (self._clock() - start_time) * 1000.0),
+                            held_spec=candidate_spec,
+                            held_patch=patch,
                         )
 
                     saw_shadow_rejection = True
@@ -2539,6 +2672,9 @@ class RepairerService:
                 updated_attempt = running.model_copy(
                     update={
                         "status": final_status,
+                        "patch_ops_json": (
+                            outcome.held_patch.model_dump_json() if outcome.held_patch else None
+                        ),
                         "shadow_overlap_score": outcome.shadow_overlap_score,
                         "shadow_fill_rate": outcome.shadow_fill_rate,
                         "shadow_record_count": outcome.shadow_record_count,
@@ -2611,7 +2747,7 @@ class RepairerService:
                         changed_fields=[],
                         before=None,
                         after={
-                            "reason": "repair_exhausted",
+                            "reason": ("repair_held" if outcome.held_patch else "repair_exhausted"),
                             "trigger_reason": ctx.attempt.trigger_reason,
                             "attempt_number": ctx.attempt.attempt_number,
                             "detail": updated_attempt.detail or "",
@@ -2776,46 +2912,48 @@ class RepairerService:
                     self._safe_invoke_repair_callback("started", ctx.attempt, ctx.source.radar_id)
 
                     broken_reader = self._snapshot_store.open_reader(ctx.broken_bundle)
-                    attempt_budget_s = min(self._attempt_deadline_s, remaining_job_s)
                     try:
-                        outcome = await agent.run_attempt(
-                            source_id=source_id,
-                            spec=ctx.spec,
-                            attempt_number=ctx.attempt.attempt_number,
-                            trigger_reason=trigger_reason,
-                            broken_bundle=ctx.broken_bundle,
-                            broken_reader=broken_reader,
-                            broken_extracted_count=broken_extracted_count,
-                            broken_error_detail=broken_error_detail,
-                            last_healthy_bundle=ctx.last_healthy_bundle,
-                            healthy_active_keys=ctx.healthy_active_keys,
-                            healthy_active_records=ctx.healthy_active_records,
-                            prior_attempt_feedback=prior_feedback,
-                            attempt_deadline_s=attempt_budget_s,
-                        )
-                        regeneration_s = min(
-                            MAX_REGENERATION_DEADLINE_S, job_deadline - self._clock()
-                        )
-                        if (
-                            outcome.status != "succeeded"
-                            and not outcome.sandbox_unavailable
-                            and ctx.attempt.attempt_number >= MAX_REPAIR_ATTEMPTS_PER_INCIDENT
-                            and trigger_reason != "key_drift"
-                            and regeneration_s >= _MIN_REMAINING_RETRY_WINDOW_S
-                            and not self._closed
-                            and await self._attempt_still_open(ctx)
-                        ):
-                            outcome = combine_outcomes(
-                                outcome,
-                                await self._regenerate(
-                                    agent,
-                                    ctx,
-                                    trigger_reason=trigger_reason,
-                                    broken_reader=broken_reader,
-                                    broken_extracted_count=broken_extracted_count,
-                                    deadline_s=regeneration_s,
-                                ),
+                        # New code first: capable models write it more often right than a patch,
+                        # and the gates stop the others, whose patches follow.
+                        regenerated: RepairAttemptOutcome | None = None
+                        if ctx.attempt.attempt_number == 1 and trigger_reason != "key_drift":
+                            regenerated = await self._regenerate(
+                                agent,
+                                ctx,
+                                trigger_reason=trigger_reason,
+                                broken_reader=broken_reader,
+                                broken_extracted_count=broken_extracted_count,
+                                deadline_s=min(MAX_REGENERATION_DEADLINE_S, remaining_job_s),
                             )
+                        attempt_budget_s = min(
+                            self._attempt_deadline_s, job_deadline - self._clock()
+                        )
+                        if regenerated is not None and (
+                            regenerated.status == "succeeded"
+                            or regenerated.sandbox_unavailable
+                            or attempt_budget_s < _MIN_REMAINING_RETRY_WINDOW_S
+                            or self._closed
+                            or not await self._attempt_still_open(ctx)
+                        ):
+                            outcome = regenerated
+                        else:
+                            outcome = await agent.run_attempt(
+                                source_id=source_id,
+                                spec=ctx.spec,
+                                attempt_number=ctx.attempt.attempt_number,
+                                trigger_reason=trigger_reason,
+                                broken_bundle=ctx.broken_bundle,
+                                broken_reader=broken_reader,
+                                broken_extracted_count=broken_extracted_count,
+                                broken_error_detail=broken_error_detail,
+                                last_healthy_bundle=ctx.last_healthy_bundle,
+                                healthy_active_keys=ctx.healthy_active_keys,
+                                healthy_active_records=ctx.healthy_active_records,
+                                prior_attempt_feedback=prior_feedback,
+                                attempt_deadline_s=attempt_budget_s,
+                            )
+                            if regenerated is not None:
+                                outcome = combine_outcomes(regenerated, outcome)
                     except AssertionError:
                         raise
                     except asyncio.CancelledError:
@@ -2918,6 +3056,7 @@ class RepairerService:
                     remaining_after = job_deadline - self._clock()
                     can_retry = (
                         not outcome.sandbox_unavailable
+                        and outcome.held_spec is None
                         and ctx.attempt.attempt_number < MAX_REPAIR_ATTEMPTS_PER_INCIDENT
                         and ctx.used_today_after_claim < MAX_DAILY_REPAIR_ATTEMPTS
                         and remaining_after >= _MIN_REMAINING_RETRY_WINDOW_S
@@ -2939,7 +3078,10 @@ class RepairerService:
                         continue
 
                     terminal_status: RepairAttemptStatus
-                    if outcome.sandbox_unavailable:
+                    if outcome.held_spec is not None:
+                        terminal_status = "rejected_shadow"
+                        outcome = replace(outcome, detail=f"held_for_approval: {outcome.detail}")
+                    elif outcome.sandbox_unavailable:
                         terminal_status = "failed"
                     elif (
                         ctx.attempt.attempt_number >= MAX_REPAIR_ATTEMPTS_PER_INCIDENT

@@ -22,6 +22,7 @@ import re
 import unicodedata
 import uuid
 from collections.abc import Callable, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -40,13 +41,20 @@ from faren.agent.dom_inspector import (
     load_and_clean_primary_document,
     wrap_untrusted_snapshot,
 )
-from faren.agent.layout_signature import is_redesigned_listing
+from faren.agent.layout_signature import has_new_layout, is_redesigned_listing
 from faren.agent.models import sanitize_single_line_summary
 from faren.agent.pdf_preview import (
     DEFAULT_PDF_PREVIEW_TIMEOUT_S,
     PdfPreviewError,
     PdfSandboxUnavailableError,
     inspect_pdf_via_sandbox,
+)
+from faren.agent.witnesses import (
+    MIN_TRIAGE_WITNESSES,
+    TRIAGE_SHARE,
+    TRIAGE_SHARE_NEW_LAYOUT,
+    find_witnesses,
+    says_list_is_empty,
 )
 from faren.llm.guards import estimate_messages_tokens
 from faren.llm.model_config import PaidModelNotAllowedError
@@ -416,6 +424,30 @@ def _is_redesigned(reader: SnapshotReader, baseline: SnapshotReader, min_items: 
     return is_redesigned_listing(pages[0], pages[1], min_items=min_items)
 
 
+def _count_missed_records(
+    reader: SnapshotReader,
+    baseline: SnapshotReader,
+    stored_keys: AbstractSet[str],
+    extracted_keys: AbstractSet[str],
+    schema: RecordSchema,
+    record_key: Sequence[str],
+) -> int:
+    """Stored records the page still shows but the extractor missed; 0 when they prove nothing."""
+    witnesses = find_witnesses(reader, baseline, stored_keys, schema, record_key)
+    if not witnesses:
+        return 0
+    missed = len(witnesses - extracted_keys)
+    share = missed / len(stored_keys)
+    if missed < MIN_TRIAGE_WITNESSES or share < TRIAGE_SHARE_NEW_LAYOUT:
+        return 0
+    if share < TRIAGE_SHARE and not has_new_layout(reader, baseline):
+        return 0
+    doc = reader.bundle.documents[0]
+    html = decode_snapshot_bytes(reader.read_bytes(doc), content_type=doc.content_type)
+    # "No open calls" above a list of closed ones: let the LLM read the page.
+    return 0 if says_list_is_empty(html) else missed
+
+
 class HealthCanary:
     """Grounded LLM triage of low/zero-record anomalies on healthy code extractors."""
 
@@ -480,11 +512,15 @@ class HealthCanary:
         budget_key: str | None = None,
         fetch_tier: FetchTier | None = None,
         baseline_reader: SnapshotReader | None = None,
+        stored_keys: AbstractSet[str] = frozenset(),
+        extracted_keys: AbstractSet[str] = frozenset(),
+        record_key: Sequence[str] = (),
     ) -> HealthCanaryResult:
         """Classify a low/zero-record anomaly as drift, genuine change, or inconclusive.
 
         With ``baseline_reader`` (the last healthy page), a page that lists items in an unknown
         layout is ``confirmed_drift`` without an LLM call: models tend to call such pages "empty".
+        The same holds for a page that still shows many of the stored records (``stored_keys``).
         """
         _require_non_blank(source_id, "source_id")
         validated_version = _require_int_at_least(spec_version, 1, "spec_version")
@@ -549,6 +585,26 @@ class HealthCanary:
                     extracted_count=extracted,
                     persist_check=True,
                     detail="layout_changed: the page lists items in a layout not seen before",
+                )
+            missed = await asyncio.to_thread(
+                _count_missed_records,
+                reader,
+                baseline_reader,
+                stored_keys,
+                extracted_keys,
+                schema,
+                record_key,
+            )
+            if missed:
+                return HealthCanaryResult(
+                    outcome="confirmed_drift",
+                    dom_fingerprint=fingerprint,
+                    extracted_count=extracted,
+                    persist_check=True,
+                    detail=(
+                        f"stored_records_visible: the page still shows {missed} of "
+                        f"{len(stored_keys)} stored records"
+                    ),
                 )
 
         cached = await self._db.run(
