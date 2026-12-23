@@ -552,3 +552,30 @@ def test_extract_json_payload_handles_raw_fenced_and_prose_wrapped_and_rejects_g
         with pytest.raises(LLMValidationError) as exc_info:
             extract_json_payload(sample)
         assert isinstance(exc_info.value, ModelCorrectableError)
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        # Gemini 2.5 Flash Lite closes the string and one object, then stops.
+        ('{"a": {"ops": [{"code": "x = {1: [2]}"}', {"a": {"ops": [{"code": "x = {1: [2]}"}]}}),
+        # A closer is missing in the middle: "ops" is never closed before its parent is.
+        ('{"a": {"ops": [{"code": "y"}}}', {"a": {"ops": [{"code": "y"}]}}),
+        ('```json\n{"a": [1, 2}\n```', {"a": [1, 2]}),
+    ],
+)
+def test_extract_json_payload_adds_missing_closing_brackets(raw: str, expected: object) -> None:
+    assert json.loads(extract_json_payload(raw)) == expected
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        '{"a": {"code": "cut off in the mid',  # inside a string: content is lost, not brackets
+        '{"a": [1, 2,',  # a value is missing
+        '{"a": ',
+    ],
+)
+def test_extract_json_payload_does_not_invent_lost_content(raw: str) -> None:
+    with pytest.raises(LLMValidationError):
+        extract_json_payload(raw)
