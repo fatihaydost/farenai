@@ -1344,6 +1344,7 @@ class RepairerAgent:
             locked_record_key=spec.record_key,
             ui_locale=self._ui_locale,
             allow_xhr_promotion=False,
+            records_hint=hint,
         )
 
         def _outcome(
@@ -1498,6 +1499,9 @@ class RepairerAgent:
                 if primary_doc.captured_xhr
                 else None
             )
+            location_hint = await self._location_hint(
+                spec, broken_bundle, last_healthy_bundle, healthy_active_keys
+            )
             messages: list[dict[str, str]] = [
                 {"role": "system", "content": _build_repair_system_prompt(attempt_number)},
                 {
@@ -1513,9 +1517,7 @@ class RepairerAgent:
                         xhr_summary=xhr_summary,
                         has_script_tags=has_script_tags,
                         ui_locale=self._ui_locale,
-                        location_hint=await self._location_hint(
-                            spec, broken_bundle, last_healthy_bundle, healthy_active_keys
-                        ),
+                        location_hint=location_hint,
                     ),
                 },
             ]
@@ -1564,6 +1566,12 @@ class RepairerAgent:
                 envelope = router_res.parsed
                 action = envelope.action
                 messages.append({"role": "assistant", "content": action.model_dump_json()})
+
+                if isinstance(action, RepairGiveUpAction) and location_hint:
+                    # The page is known to list records, so the first "nothing here" is a mistake.
+                    messages.append({"role": "user", "content": f"{location_hint} Do not give up."})
+                    location_hint = ""
+                    continue
 
                 if isinstance(action, RepairGiveUpAction):
                     last_detail = sanitize_repair_detail(

@@ -50,6 +50,7 @@ from faren.agent.models import (
     GiveUpAction,
     InspectAction,
     ProposeSpecAction,
+    locked_action_envelope,
     sanitize_agent_feedback,
     sanitize_single_line_summary,
     sanitize_user_note,
@@ -178,6 +179,7 @@ class _ExploreState:
     messages: list[dict[str, str]]
     on_progress: Callable[[int, int], Awaitable[None]] | None
     allow_xhr_promotion: bool = True
+    records_hint: str = ""
     latest_valid_spec: SourceSpec | None = None
     latest_preview_records: list[dict[str, Any]] = field(default_factory=list)
     latest_preview_count: int = 0
@@ -1350,7 +1352,7 @@ class ExplorerAgent:
         state: _ExploreState,
         ctx: _TurnContext,
         action: GiveUpAction,
-    ) -> ExplorerOutcome:
+    ) -> ExplorerOutcome | None:
         clean_reason = (
             sanitize_single_line_summary(action.reason, secrets=self._secrets, max_chars=450)
             or "no reason provided"
@@ -1362,6 +1364,13 @@ class ExplorerAgent:
             succeeded=False,
             detail=clean_reason,
         )
+        if state.records_hint:
+            # The page is known to list records, so the first "nothing here" is a mistake.
+            state.messages.append(
+                {"role": "user", "content": f"{state.records_hint} Do not give up."}
+            )
+            state.records_hint = ""
+            return None
         return self._make_failed_outcome(state, f"Explorer gave up: {clean_reason}")
 
     async def explore(
@@ -1380,6 +1389,7 @@ class ExplorerAgent:
         next_spec_version: int = 1,
         on_progress: Callable[[int, int], Awaitable[None]] | None = None,
         ui_locale: str | None = None,
+        records_hint: str = "",
         allow_xhr_promotion: bool = True,
     ) -> ExplorerOutcome:
         """Run a bounded exploration session and return ``awaiting_approval`` or ``failed``."""
@@ -1433,6 +1443,7 @@ class ExplorerAgent:
             messages=[],
             on_progress=on_progress,
             allow_xhr_promotion=allow_xhr_promotion,
+            records_hint=records_hint,
             pdf_cache=pdf_cache,
         )
 
@@ -1502,6 +1513,9 @@ class ExplorerAgent:
             state.pdf_cache.clear()
 
     async def _run_turns(self, state: _ExploreState, *, budget_key: str) -> ExplorerOutcome:
+        envelope: type[ExplorerActionEnvelope] = ExplorerActionEnvelope
+        if state.locked_schema is not None and state.locked_key_list is not None:
+            envelope = locked_action_envelope(state.locked_schema, state.locked_key_list)
         for turn in range(1, self._max_turns + 1):
             if state.total_tokens >= self._max_total_tokens:
                 return self._make_failed_outcome(
@@ -1523,7 +1537,7 @@ class ExplorerAgent:
                 result = await self._llm.complete_structured(
                     role="explorer",
                     messages=state.messages,
-                    response_model=ExplorerActionEnvelope,
+                    response_model=envelope,
                     budget_key=budget_key,
                     daily_token_budget=self._daily_token_budget,
                     validator=None,  # C6: dry-run & checks execute as turn results, NOT validator.
@@ -1625,7 +1639,7 @@ class ExplorerAgent:
             elif isinstance(action, FinishAction):
                 outcome = await self._handle_finish(state, ctx, action)
             elif isinstance(action, GiveUpAction):
-                return await self._handle_give_up(state, ctx, action)
+                outcome = await self._handle_give_up(state, ctx, action)
             else:
                 assert_never(action)
 

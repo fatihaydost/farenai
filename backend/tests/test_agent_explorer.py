@@ -903,57 +903,24 @@ async def test_explorer_rejects_finish_before_passing_propose_spec() -> None:
     assert [t.succeeded for t in outcome_b.traces] == [True, False, False, False]
 
 
-async def test_explorer_enforces_schema_lock_ignoring_label_diffs() -> None:
-    """Schema Lock rejects type/required/track_changes/record_key diffs, ignoring FieldDef.label."""
+async def test_explorer_enforces_schema_lock_whatever_the_model_proposes() -> None:
+    """A different type, flag, label or record_key in the proposal never replaces the lock."""
     bundle, reader = _make_bundle_and_reader()
     locked_schema = _default_schema(
         labels={"id": "Burs Kodu", "title": "Başlık", "deadline": "Son Tarih", "url": "Bağlantı"}
     )
-    locked_key = ["id"]
-
-    # 1. Wrong type (deadline: str instead of date).
-    wrong_type_schema = RecordSchema(
-        fields=[
-            FieldDef(name="id", type="str", required=True, track_changes=True),
-            FieldDef(name="title", type="str", required=True, track_changes=True),
-            FieldDef(name="deadline", type="str", required=True, track_changes=True),
-            FieldDef(name="url", type="url", required=True, track_changes=False),
-        ]
-    )
-    # 2. Wrong required/track_changes.
-    wrong_flags_schema = RecordSchema(
+    other_schema = RecordSchema(
         fields=[
             FieldDef(name="id", type="str", required=True, track_changes=True),
             FieldDef(name="title", type="str", required=True, track_changes=False),
-            FieldDef(name="deadline", type="date", required=False, track_changes=True),
-            FieldDef(name="url", type="url", required=True, track_changes=False),
+            FieldDef(name="deadline", type="str", required=False, track_changes=True),
         ]
     )
-    # 3. Valid schema with different labels (must pass!).
-    relabelled_schema = _default_schema(
-        labels={"id": "ID", "title": "Grant Name", "deadline": "Due Date"}
-    )
-
     llm = _ScriptedLLM(
         [
             ProposeSpecAction(
-                record_schema=wrong_type_schema,
-                record_key=["id"],
-                extractor_code=_CLEAN_EXTRACTOR_CODE,
-            ),
-            ProposeSpecAction(
-                record_schema=wrong_flags_schema,
-                record_key=["id"],
-                extractor_code=_CLEAN_EXTRACTOR_CODE,
-            ),
-            ProposeSpecAction(
-                record_schema=relabelled_schema,
-                record_key=["id", "title"],  # wrong record_key
-                extractor_code=_CLEAN_EXTRACTOR_CODE,
-            ),
-            ProposeSpecAction(
-                record_schema=relabelled_schema,
-                record_key=["id"],  # matches lock; only labels differ
+                record_schema=other_schema,
+                record_key=["id", "title"],
                 extractor_code=_CLEAN_EXTRACTOR_CODE,
             ),
             FinishAction(reason="Matched locked schema"),
@@ -970,16 +937,14 @@ async def test_explorer_enforces_schema_lock_ignoring_label_diffs() -> None:
         reader=reader,
         budget_key="src_locked",
         locked_schema=locked_schema,
-        locked_record_key=locked_key,
+        locked_record_key=["id"],
     )
 
     assert outcome.state == "awaiting_approval"
-    assert outcome.turns_used == 5
-    # First 3 proposals rejected BEFORE invoking sandbox; only turn 4 executed in sandbox.
-    assert len(sandbox.requests) == 1
-    assert [t.succeeded for t in outcome.traces] == [False, False, False, True, True]
-    for idx in (1, 2, 3):
-        assert "schema lock" in llm.calls[idx].messages[-1]["content"].lower()
+    assert outcome.turns_used == 2
+    assert outcome.candidate_spec is not None
+    assert outcome.candidate_spec.record_schema == locked_schema
+    assert outcome.candidate_spec.record_key == ["id"]
 
 
 async def test_explorer_enforces_8_turn_120k_token_including_failed_attempts_and_180s_deadline() -> (  # noqa: E501

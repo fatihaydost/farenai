@@ -16,6 +16,7 @@ from faren.agent.models import (
     GiveUpAction,
     InspectAction,
     ProposeSpecAction,
+    locked_action_envelope,
 )
 from faren.agent.repairer import (
     RepairActionEnvelope,
@@ -720,7 +721,7 @@ async def test_job_regenerates_once_and_ends_after_two_patch_attempts(tmp_path: 
         assert source.health_state == "needs_attention"
         assert [(r.attempt_number, r.status) for r in rows] == [(1, "failed"), (2, "exhausted")]
         assert "shadow_merged_field_values" in (rows[0].detail or "")
-        assert (llm.explorer_calls, llm.repairer_calls) == (2, 2)
+        assert (llm.explorer_calls, llm.repairer_calls) == (2, 4)  # each give-up is contested once
         assert all(r.patch_ops_json is None for r in rows)
     finally:
         await job.db.close()
@@ -736,7 +737,7 @@ async def test_job_holds_code_it_cannot_prove(tmp_path: Path) -> None:
         assert [(r.attempt_number, r.status) for r in rows] == [(1, "rejected_shadow")]
         assert (rows[0].detail or "").startswith("held_for_approval: ")
         assert "tr.grant-row" in (rows[0].patch_ops_json or "")
-        assert (llm.explorer_calls, llm.repairer_calls) == (2, 1)
+        assert (llm.explorer_calls, llm.repairer_calls) == (2, 2)
     finally:
         await job.db.close()
 
@@ -812,7 +813,7 @@ async def test_explorer_exception_settles_needs_attention(tmp_path: Path) -> Non
         assert source.health_state == "needs_attention"
         assert source.active_spec_version == 1
         assert [r.status for r in rows] == ["failed", "exhausted"]
-        assert rows[0].total_tokens == 100  # the patch attempt's cost is not lost
+        assert rows[0].total_tokens == 200  # the patch attempt's cost is not lost
     finally:
         await job.db.close()
 
@@ -892,3 +893,56 @@ async def test_both_agents_are_told_where_the_known_records_stand(tmp_path: Path
         assert "Skip the closed calls" in "\n".join(llm.messages)
     finally:
         await job.db.close()
+
+
+async def test_explorer_may_not_give_up_while_known_records_are_visible(tmp_path: Path) -> None:
+    give_up = ExplorerActionEnvelope(GiveUpAction(reason="no list here"))
+    llm = _TwoRoleLLM([give_up, *_explorer_script(_V3_REDESIGN_CODE)])
+    outcome, _, _ = await _regenerate(tmp_path, llm)
+    assert outcome.status == "succeeded", outcome.detail
+    assert any("Do not give up" in m for m in llm.messages)
+
+
+async def test_explorer_is_contradicted_only_once(tmp_path: Path) -> None:
+    give_up = ExplorerActionEnvelope(GiveUpAction(reason="no list here"))
+    llm = _TwoRoleLLM([give_up, give_up])
+    outcome, _, _ = await _regenerate(tmp_path, llm)
+    assert outcome.detail.startswith("regeneration_failed: Explorer gave up")
+    assert llm.explorer_calls == 2
+
+
+async def test_explorer_may_give_up_when_nothing_known_is_visible(tmp_path: Path) -> None:
+    llm = _TwoRoleLLM([ExplorerActionEnvelope(GiveUpAction(reason="no list here"))])
+    outcome, _, _ = await _regenerate(tmp_path, llm, new_html=_page_with_known_rows(0))
+    assert outcome.detail.startswith("regeneration_failed: Explorer gave up")
+
+
+async def test_repairer_may_not_give_up_while_known_records_are_visible(tmp_path: Path) -> None:
+    give_up = RepairActionEnvelope(action=RepairGiveUpAction(reason="no list here"))
+    llm = _TwoRoleLLM(
+        _explorer_script(_MERGED_TITLE_CODE), repairer=[give_up, _make_patch_v1_to_redesign()]
+    )
+    job = _Job(tmp_path, llm)
+    try:
+        source, rows = await job.run()
+        assert source.active_spec_version == 2
+        assert [r.status for r in rows] == ["succeeded"]
+        assert llm.repairer_calls == 2
+    finally:
+        await job.db.close()
+
+
+def test_a_locked_schema_is_filled_in_by_the_host() -> None:
+    """The model cannot change a locked schema, so a misspelled copy of it is no reason to fail."""
+    model = locked_action_envelope(_make_schema(), ["id"])
+    raw = {
+        "action": "propose_spec",
+        "record_schema": {"label": "x", "fields": [{"nam": "id"}]},
+        "extractor_code": "def extract(reader, log):\n    return []\n",
+    }
+    action = model.model_validate(raw).root
+    assert isinstance(action, ProposeSpecAction)
+    assert action.record_schema == _make_schema()
+    assert action.record_key == ["id"]
+    inspect = model.model_validate({"action": "inspect", "selector": "main"}).root
+    assert isinstance(inspect, InspectAction)

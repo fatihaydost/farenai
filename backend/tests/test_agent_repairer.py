@@ -654,6 +654,8 @@ async def test_repairer_attempt1_shadow_reject_escalates_to_attempt2_replace_cod
                         )
                     )
                 ),
+                # The page still shows the stored records, so the first give-up is contested.
+                RepairActionEnvelope(action=RepairGiveUpAction(reason="Cannot match keys")),
                 RepairActionEnvelope(action=RepairGiveUpAction(reason="Cannot match keys")),
                 RepairActionEnvelope(
                     action=RepairProposePatchAction(
@@ -663,6 +665,7 @@ async def test_repairer_attempt1_shadow_reject_escalates_to_attempt2_replace_cod
                         )
                     )
                 ),
+                RepairActionEnvelope(action=RepairGiveUpAction(reason="Still mismatched")),
                 RepairActionEnvelope(action=RepairGiveUpAction(reason="Still mismatched")),
             ]
         )
@@ -706,7 +709,7 @@ async def test_repairer_attempt1_shadow_reject_escalates_to_attempt2_replace_cod
         assert by_num[2].status == "exhausted"
         assert incident_count == 1
         assert active_recs == 6
-        assert "patch_extractor_blocks" not in llm.recorded_messages[3][-1]["content"]
+        assert "patch_extractor_blocks" not in llm.recorded_messages[4][-1]["content"]
     finally:
         await db.close()
 
