@@ -25,6 +25,7 @@ from faren.agent.repairer import (
     ShadowRunEvaluation,
     compute_field_agreement,
     find_merged_text_fields,
+    find_replaced_fields,
 )
 from faren.events import SSEEvent
 from faren.fetch.http_fetcher import FetchedDocument
@@ -1713,3 +1714,65 @@ async def test_shadow_checks_the_new_page_even_when_the_old_page_replay_agrees(
     )
     assert result.passed is False
     assert result.detail.startswith("shadow_merged_field_values")
+
+
+_REPLACED_SCHEMA = RecordSchema(
+    fields=[
+        FieldDef(name="code", type="str", required=True, track_changes=False),
+        FieldDef(name="title", type="str", required=True, track_changes=True),
+        FieldDef(name="deadline", type="date", required=True, track_changes=True),
+        FieldDef(name="amount", type="int", required=True, track_changes=True),
+        FieldDef(name="unit", type="str", required=True, track_changes=True),
+    ]
+)
+
+
+def _calls(**overrides: Any) -> dict[str, dict[str, Any]]:
+    rows = {}
+    for i in range(1, 5):
+        row = {
+            "code": f"C-{i}",
+            "title": f"Research support programme number {i}",
+            "deadline": f"2027-01-0{i}",
+            "amount": 1000 * i,
+            "unit": "TR",
+        }
+        row.update({name: make(i) for name, make in overrides.items()})
+        rows[f"C-{i}"] = row
+    return rows
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        # Reordered PDF columns: the title now holds the amount as printed.
+        ({"title": lambda i: f"{i},000 TRY"}, ("title",)),
+        ({"deadline": lambda i: f"2026-11-1{i}"}, ("deadline",)),
+        ({}, ()),
+        # Ordinary changes: some titles reworded, amounts raised, a label spelled out.
+        ({"title": lambda i: f"Programme {i}: research support (extended)"}, ()),
+        ({"title": lambda i: "Closed" if i == 1 else f"Research support programme number {i}"}, ()),
+        ({"amount": lambda i: 5000 * i}, ()),
+        ({"unit": lambda i: "Türkiye"}, ()),
+        ({"deadline": lambda i: "2027-02-01" if i < 4 else "2027-01-04"}, ()),
+    ],
+)
+def test_replaced_fields(overrides: dict[str, Any], expected: tuple[str, ...]) -> None:
+    assert find_replaced_fields(_calls(**overrides), _calls(), _REPLACED_SCHEMA) == expected
+
+
+def test_replaced_fields_need_three_shared_records() -> None:
+    new = dict(list(_calls(title=lambda i: f"{i},000 TRY").items())[:2])
+    assert find_replaced_fields(new, _calls(), _REPLACED_SCHEMA) == ()
+
+
+async def test_shadow_rejects_a_title_filled_with_unrelated_text(tmp_path: Path) -> None:
+    code = _V3_REDESIGN_CODE.replace(
+        '"title": link.get_text(strip=True),',
+        '"title": "EUR " + stipend.get_text(strip=True) + ".00",',
+    )
+    result, _ = await _shadow_eval(
+        tmp_path, code=code, broken_html=render_fixture_html("v3_redesign")
+    )
+    assert result.passed is False
+    assert result.detail == "shadow_replaced_field_values (fields=title)"

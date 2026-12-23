@@ -121,8 +121,10 @@ MIN_SHADOW_FIELD_AGREEMENT: float = 0.9
 MIN_SHADOW_SINGLE_FIELD_AGREEMENT: float = 0.5
 MERGED_FIELD_MIN_SHARE: float = 0.5
 MERGED_FIELD_MIN_CHARS: int = 12
+REPLACED_FIELD_MIN_RECORDS: int = 3
 
 _MAX_DETAIL_CHARS: int = 300
+_WORD_RE: re.Pattern[str] = re.compile(r"[^\W\d_]{3,}")
 _MIN_REMAINING_RETRY_WINDOW_S: float = 2.0
 _HOST_PATH_RE: re.Pattern[str] = re.compile(
     r"(?P<url>https?://[^\s'\"<>]+)"
@@ -394,6 +396,36 @@ def find_merged_text_fields(
                 )
                 contained += copied or _is_text_part(old, new) or _is_text_part(new, old)
         if contained / len(shared) >= MERGED_FIELD_MIN_SHARE:
+            flagged.append(field.name)
+    return tuple(flagged)
+
+
+def find_replaced_fields(
+    candidate: Mapping[str, Mapping[str, Any]],
+    healthy: Mapping[str, Mapping[str, Any]],
+    schema: RecordSchema,
+) -> tuple[str, ...]:
+    """Fields that lost every trace of the stored values in all shared records.
+
+    Single values change between checks; the same records do not all get unrelated titles or new
+    dates at once. Numbers and short labels are left out: prices and status words do move together.
+    """
+    shared = candidate.keys() & healthy.keys()
+    flagged: list[str] = []
+    for field in schema.fields:
+        kept: list[bool] = []
+        for key in shared:
+            new = _comparable_field_value(candidate[key].get(field.name), field.type)
+            old = _comparable_field_value(healthy[key].get(field.name), field.type)
+            if not isinstance(new, str) or not isinstance(old, str) or not new or not old:
+                continue
+            if field.type == "date":
+                kept.append(new == old)
+            elif field.type == "str" and len(old) >= MERGED_FIELD_MIN_CHARS:
+                # Digits do not count: "1,000 TRY" and "Call number 1" share no word.
+                if old_words := set(_WORD_RE.findall(old)):
+                    kept.append(not old_words.isdisjoint(_WORD_RE.findall(new)))
+        if len(kept) >= REPLACED_FIELD_MIN_RECORDS and not any(kept):
             flagged.append(field.name)
     return tuple(flagged)
 
@@ -985,6 +1017,24 @@ class RepairerAgent:
                             "with `urljoin` instead of string concatenation."
                         ),
                         detail=f"shadow_misjoined_urls (fields={names})",
+                    )
+                replaced = find_replaced_fields(
+                    dict(validated), healthy_records, candidate_spec.record_schema
+                )
+                if replaced:
+                    names = ", ".join(replaced)
+                    return ShadowRunEvaluation(
+                        passed=False,
+                        shadow_record_count=record_count,
+                        shadow_fill_rate=effective_fill,
+                        shadow_overlap_score=overlap_score,
+                        shadow_field_agreement=field_agreement,
+                        feedback=(
+                            f"Values of these fields have nothing in common with the stored ones: "
+                            f"{names}. The page probably moved or reordered its columns; read each "
+                            "field from its new place."
+                        ),
+                        detail=f"shadow_replaced_field_values (fields={names})",
                     )
 
         return ShadowRunEvaluation(
