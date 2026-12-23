@@ -658,6 +658,7 @@ def _build_repair_initial_user_prompt(
     xhr_summary: str | None = None,
     has_script_tags: bool = False,
     ui_locale: str | None = None,
+    location_hint: str = "",
 ) -> str:
     if not isinstance(spec.extractor, ExtractorCode):
         raise RuntimeError(
@@ -694,6 +695,8 @@ def _build_repair_initial_user_prompt(
             f"min_key_overlap={spec.expectations.min_key_overlap:.2f}"
         ),
     ]
+    if location_hint:
+        parts.append(location_hint)
     if broken_error_detail:
         parts.append(
             "Diagnostic summary (untrusted stderr/detail):\n"
@@ -1215,6 +1218,18 @@ class RepairerAgent:
         except (OSError, ValueError):
             return None
 
+    async def _location_hint(
+        self,
+        spec: SourceSpec,
+        broken_bundle: SnapshotBundle,
+        last_healthy_bundle: SnapshotBundle | None,
+        healthy_active_keys: frozenset[str],
+    ) -> str:
+        evidence = await self._find_evidence(
+            spec, broken_bundle, last_healthy_bundle, healthy_active_keys
+        )
+        return evidence.hint() if evidence is not None else ""
+
     async def _missing_proof(
         self,
         found: Mapping[str, Mapping[str, Any]],
@@ -1313,6 +1328,9 @@ class RepairerAgent:
             turn_deadline_s=self._turn_deadline_s,
             secrets=self._secrets,
         )
+        hint = await self._location_hint(
+            spec, broken_bundle, last_healthy_bundle, healthy_active_keys
+        )
         explored = await explorer.explore(
             source_id=source_id,
             seed_url=spec.fetch_plan.seed_urls[0],
@@ -1321,7 +1339,7 @@ class RepairerAgent:
             budget_key=f"source:{source_id}",
             fetch_tier=spec.fetch_plan.tier,
             goal=goal,
-            feedback_note=" | ".join(notes)[:MAX_USER_NOTE_CHARS] or None,
+            feedback_note=" | ".join(filter(None, [hint, *notes]))[:MAX_USER_NOTE_CHARS] or None,
             locked_schema=spec.record_schema,
             locked_record_key=spec.record_key,
             ui_locale=self._ui_locale,
@@ -1495,6 +1513,9 @@ class RepairerAgent:
                         xhr_summary=xhr_summary,
                         has_script_tags=has_script_tags,
                         ui_locale=self._ui_locale,
+                        location_hint=await self._location_hint(
+                            spec, broken_bundle, last_healthy_bundle, healthy_active_keys
+                        ),
                     ),
                 },
             ]
@@ -2842,7 +2863,7 @@ class RepairerService:
                         changed_fields=[],
                         before=None,
                         after={
-                            "reason": ("repair_held" if outcome.held_patch else "repair_exhausted"),
+                            "reason": "repair_exhausted",
                             "trigger_reason": ctx.attempt.trigger_reason,
                             "attempt_number": ctx.attempt.attempt_number,
                             "detail": updated_attempt.detail or "",

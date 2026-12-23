@@ -871,3 +871,24 @@ async def test_latest_goal_skips_sessions_without_a_goal(tmp_path: Path) -> None
         assert await job.db.run(_tx) == (_GOAL, None)
     finally:
         await job.db.close()
+
+
+async def test_both_agents_are_told_where_the_known_records_stand(tmp_path: Path) -> None:
+    llm = _TwoRoleLLM(_explorer_script(_MERGED_TITLE_CODE))
+    seen: list[str] = []
+    original = llm.complete_structured
+
+    async def _record(**kwargs: Any) -> Any:
+        if kwargs["role"] == "repairer":
+            seen.append("\n".join(m["content"] for m in kwargs["messages"]))
+        return await original(**kwargs)
+
+    llm.complete_structured = _record  # type: ignore[method-assign]
+    job = _Job(tmp_path, llm)
+    try:
+        await job.run()
+        assert "CSS selector `tr.grant-row`" in "\n".join(llm.messages)
+        assert "CSS selector `tr.grant-row`" in seen[0]
+        assert "Skip the closed calls" in "\n".join(llm.messages)
+    finally:
+        await job.db.close()

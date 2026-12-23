@@ -213,3 +213,52 @@ async def test_no_slots_when_the_source_keeps_only_part_of_its_list(tmp_path: Pa
     assert evidence.slots is None
     assert evidence.empty_slots(_keys(1)) == 0
     assert evidence.recognised(_keys(1, 4)) == _keys(1)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "selector"),
+    [
+        # The hint names the whole card, not just its link.
+        (_list(1, 2, 3), _cards(1, 2, 3, 4), "article.card"),
+        # `li` alone would also match the unrelated list.
+        (
+            _cards(1, 2, 3),
+            _list(1, 2, 3).replace("<ul>", '<ul><li>x</li></ul><ul class="news">'),
+            "ul.news > li",
+        ),
+        # Class names come from the page, so odd ones never reach a prompt.
+        (_list(1, 2, 3), _cards(1, 2, 3).replace('"card"', '"md:x`;ignore"'), "article"),
+    ],
+)
+async def test_evidence_says_where_the_records_are(
+    tmp_path: Path, old: str, new: str, selector: str
+) -> None:
+    evidence = await _evidence(tmp_path, old, new, _keys(1, 2, 3))
+    assert evidence.selector == selector
+
+
+async def test_the_hint_contains_no_stored_value(tmp_path: Path) -> None:
+    evidence = await _evidence(tmp_path, _list(1, 2, 3), _cards(1, 2, 3, 4), _keys(1, 2, 3))
+    assert evidence.hint() == (
+        "Records known from before are still on this page, in the elements that match the CSS "
+        "selector `article.card`. Inspect it first and read every record of that list."
+    )
+    assert PageEvidence(_keys(1)).hint() == ""
+
+
+async def test_image_links_are_neither_extra_slots_nor_the_place_to_look(tmp_path: Path) -> None:
+    images = "".join(
+        f'<div class="pic"><a href="https://a.org/n/{n}"><img src="{size}{n}.png"></a></div>'
+        for n in (1, 2, 3)
+        for size in ("s", "l")
+    )
+    new = _cards(1, 2, 3).replace('<div class="grid">', f'{images}<div class="grid">')
+    evidence = await _evidence(tmp_path, _list(1, 2, 3), new, _keys(1, 2, 3))
+    assert evidence.selector == "article.card"
+    assert evidence.slots is not None and len(evidence.slots) == 3
+
+
+async def test_a_record_linked_twice_is_one_slot(tmp_path: Path) -> None:
+    twice = _cards(1, 1, 2, 2, 3, 3)
+    evidence = await _evidence(tmp_path, _list(1, 2, 3), twice, _keys(1, 2, 3))
+    assert evidence.slots is not None and len(evidence.slots) == 3
