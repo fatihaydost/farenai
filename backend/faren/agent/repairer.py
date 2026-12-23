@@ -405,26 +405,27 @@ def find_replaced_fields(
     healthy: Mapping[str, Mapping[str, Any]],
     schema: RecordSchema,
 ) -> tuple[str, ...]:
-    """Fields that lost every trace of the stored values in all shared records.
+    """Text fields that lost every trace of the stored values in all shared records.
 
-    Single values change between checks; the same records do not all get unrelated titles or new
-    dates at once. Numbers and short labels are left out: prices and status words do move together.
+    Single values change between checks; the same records do not all get unrelated titles at once.
+    Numbers, short labels and dates are left out, since they can change together: one real site
+    shifted the dates of all its press releases in a redesign.
     """
     shared = candidate.keys() & healthy.keys()
     flagged: list[str] = []
     for field in schema.fields:
+        if field.type != "str":
+            continue
         kept: list[bool] = []
         for key in shared:
             new = _comparable_field_value(candidate[key].get(field.name), field.type)
             old = _comparable_field_value(healthy[key].get(field.name), field.type)
-            if not isinstance(new, str) or not isinstance(old, str) or not new or not old:
+            if not isinstance(new, str) or not isinstance(old, str) or not new:
                 continue
-            if field.type == "date":
-                kept.append(new == old)
-            elif field.type == "str" and len(old) >= MERGED_FIELD_MIN_CHARS:
-                # Digits do not count: "1,000 TRY" and "Call number 1" share no word.
-                if old_words := set(_WORD_RE.findall(old)):
-                    kept.append(not old_words.isdisjoint(_WORD_RE.findall(new)))
+            # Digits do not count: "1,000 TRY" and "Call number 1" share no word.
+            old_words = set(_WORD_RE.findall(old)) if len(old) >= MERGED_FIELD_MIN_CHARS else set()
+            if old_words:
+                kept.append(not old_words.isdisjoint(_WORD_RE.findall(new)))
         if len(kept) >= REPLACED_FIELD_MIN_RECORDS and not any(kept):
             flagged.append(field.name)
     return tuple(flagged)

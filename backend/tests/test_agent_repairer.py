@@ -1747,8 +1747,9 @@ def _calls(**overrides: Any) -> dict[str, dict[str, Any]]:
     [
         # Reordered PDF columns: the title now holds the amount as printed.
         ({"title": lambda i: f"{i},000 TRY"}, ("title",)),
-        ({"deadline": lambda i: f"2026-11-1{i}"}, ("deadline",)),
         ({}, ()),
+        # Seen on a real site: the redesign shifted the dates of all records.
+        ({"deadline": lambda i: f"2026-11-1{i}"}, ()),
         # Ordinary changes: some titles reworded, amounts raised, a label spelled out.
         ({"title": lambda i: f"Programme {i}: research support (extended)"}, ()),
         ({"title": lambda i: "Closed" if i == 1 else f"Research support programme number {i}"}, ()),
