@@ -27,6 +27,7 @@ from faren.agent.repairer import (
     RepairGiveUpAction,
     RepairProposePatchAction,
     combine_outcomes,
+    find_changed_fields,
     find_misjoined_url_fields,
     find_shifted_fields,
 )
@@ -1059,3 +1060,58 @@ async def test_text_decoded_with_the_wrong_charset_is_rejected(tmp_path: Path) -
     assert outcome.status == "rejected_shadow"
     assert "shadow_misdecoded_text (fields=title)" in outcome.detail
     assert outcome.held_spec is None
+
+
+@pytest.mark.parametrize(
+    ("change", "field"),
+    [
+        ("dict(r, title='Clean Water Doctoral Programme')", "title"),
+        ("dict(r, deadline=rows[(i + 1) % len(rows)]['deadline'])", "deadline"),
+    ],
+)
+async def test_a_field_that_changed_almost_everywhere_is_left_to_the_user(
+    tmp_path: Path, change: str, field: str
+) -> None:
+    """One site really shifted all its dates, so this is no proof of an error, but no proof of
+    correctness either."""
+    code = _V3_REDESIGN_CODE.replace(
+        "    return rows\n", f"    return [{change} for i, r in enumerate(rows)]\n"
+    )
+    outcome, _, _ = await _regenerate(tmp_path, _TwoRoleLLM(_explorer_script(code)))
+    assert outcome.status == "rejected_shadow"
+    assert f"unverifiable: field_changed_almost_everywhere ({field})" in outcome.detail
+    assert outcome.held_spec is not None
+
+
+def test_changing_values_that_are_no_sign_of_an_error() -> None:
+    old: dict[str, dict[str, Any]]
+    schema = RecordSchema(
+        fields=[
+            FieldDef(name="id", type="str", required=True, track_changes=False),
+            FieldDef(name="title", type="str", required=True),
+            FieldDef(name="age", type="str", required=True),
+            FieldDef(name="price", type="int", required=True),
+            FieldDef(name="date", type="date", required=False),
+        ]
+    )
+    old = {
+        str(i): {
+            "id": str(i),
+            "title": f"Galaxy survey {i}: a long subtitle",
+            "age": "3 hours ago",
+            "price": i,
+            "date": "2026-01-01",
+        }
+        for i in range(4)
+    }
+    new = {
+        key: {
+            **record,
+            "title": record["title"].split(":")[0],
+            "age": "9 hours ago",
+            "price": record["price"] + 5,
+            "date": None,
+        }
+        for key, record in old.items()
+    }
+    assert find_changed_fields(new, old, schema) == ()

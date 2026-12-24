@@ -131,6 +131,9 @@ MIN_SHADOW_SINGLE_FIELD_AGREEMENT: float = 0.5
 MERGED_FIELD_MIN_SHARE: float = 0.5
 MERGED_FIELD_MIN_CHARS: int = 12
 REPLACED_FIELD_MIN_RECORDS: int = 3
+CHANGED_FIELD_MIN_RECORDS: int = 3
+CHANGED_FIELD_MAX_SHARE: float = 0.5
+"""On 21 real page pairs only one site changed a field in more than half of its known records."""
 SHIFTED_FIELD_MIN_RECORDS: int = 2
 SHIFTED_FIELD_MIN_SHARE: float = 0.25
 
@@ -508,6 +511,45 @@ def find_misdecoded_fields(
         and _is_broken(candidate, field.name)
         and not _is_broken(healthy, field.name)
     )
+
+
+def _is_related(new: Any, old: Any, field_type: str) -> bool:
+    """Equal, or for texts mostly the same words: a cut title, "3 hours ago" against "9 hours"."""
+    if new == old or field_type != "str":
+        return bool(new == old)
+    new_words, old_words = set(_WORD_RE.findall(new)), set(_WORD_RE.findall(old))
+    smaller = min(len(new_words), len(old_words))
+    return smaller > 0 and 2 * len(new_words & old_words) >= smaller
+
+
+def find_changed_fields(
+    candidate: Mapping[str, Mapping[str, Any]],
+    healthy: Mapping[str, Mapping[str, Any]],
+    schema: RecordSchema,
+) -> tuple[str, ...]:
+    """Fields that differ from the stored value in more than half of the known records.
+
+    Numbers are left out: prices and counters may all move between two checks.
+    """
+    shared = candidate.keys() & healthy.keys()
+    flagged: list[str] = []
+    for field in schema.fields:
+        if field.type not in ("str", "url", "date"):
+            continue
+        pairs = [
+            (
+                _comparable_field_value(candidate[key].get(field.name), field.type),
+                _comparable_field_value(healthy[key].get(field.name), field.type),
+            )
+            for key in shared
+        ]
+        filled = [(new, old) for new, old in pairs if new != "" and old != ""]
+        changed = sum(not _is_related(new, old, field.type) for new, old in filled)
+        if len(filled) >= CHANGED_FIELD_MIN_RECORDS and (
+            changed > CHANGED_FIELD_MAX_SHARE * len(filled)
+        ):
+            flagged.append(field.name)
+    return tuple(flagged)
 
 
 def _reproduces_stored_fields(
@@ -1207,6 +1249,12 @@ class RepairerAgent:
                         ),
                         detail=f"shadow_replaced_field_values (fields={names})",
                     )
+
+                changed = find_changed_fields(
+                    dict(validated), healthy_records, candidate_spec.record_schema
+                )
+                if changed and not unproven:
+                    unproven = f"field_changed_almost_everywhere ({', '.join(changed)})"
 
         if gap is not None:
             unproven = str(gap)
