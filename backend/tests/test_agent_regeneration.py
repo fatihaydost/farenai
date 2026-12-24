@@ -1047,3 +1047,15 @@ async def test_a_patch_that_misses_one_record_gets_another_turn(tmp_path: Path) 
         assert llm.repairer_calls == 4  # the incomplete patch did not go live
     finally:
         await job.db.close()
+
+
+async def test_text_decoded_with_the_wrong_charset_is_rejected(tmp_path: Path) -> None:
+    """Windows quotes read as Latin-1 turn into invisible control characters."""
+    code = _V3_REDESIGN_CODE.replace(
+        '"title": link.get_text(strip=True),',
+        '"title": link.get_text(strip=True) + (" \\x91new\\x92" if len(rows) == 1 else ""),',
+    )
+    outcome, _, _ = await _regenerate(tmp_path, _TwoRoleLLM(_explorer_script(code)))
+    assert outcome.status == "rejected_shadow"
+    assert "shadow_misdecoded_text (fields=title)" in outcome.detail
+    assert outcome.held_spec is None

@@ -135,6 +135,7 @@ SHIFTED_FIELD_MIN_RECORDS: int = 2
 SHIFTED_FIELD_MIN_SHARE: float = 0.25
 
 _MAX_DETAIL_CHARS: int = 300
+_MISDECODED_RE: re.Pattern[str] = re.compile(r"[\x80-\x9f\ufffd]")
 _WORD_RE: re.Pattern[str] = re.compile(r"[^\W\d_]{3,}")
 _MIN_REMAINING_RETRY_WINDOW_S: float = 2.0
 _HOST_PATH_RE: re.Pattern[str] = re.compile(
@@ -486,6 +487,27 @@ def find_shifted_fields(
         if foreign >= max(SHIFTED_FIELD_MIN_RECORDS, SHIFTED_FIELD_MIN_SHARE * len(shared)):
             flagged.append(field.name)
     return tuple(flagged)
+
+
+def find_misdecoded_fields(
+    candidate: Mapping[str, Mapping[str, Any]],
+    healthy: Mapping[str, Mapping[str, Any]],
+    schema: RecordSchema,
+) -> tuple[str, ...]:
+    """Text fields with characters left by a wrong charset, unless the stored text had them too."""
+
+    def _is_broken(records: Mapping[str, Mapping[str, Any]], name: str) -> bool:
+        return any(
+            _MISDECODED_RE.search(str(record.get(name) or "")) for record in records.values()
+        )
+
+    return tuple(
+        field.name
+        for field in schema.fields
+        if field.type == "str"
+        and _is_broken(candidate, field.name)
+        and not _is_broken(healthy, field.name)
+    )
 
 
 def _reproduces_stored_fields(
@@ -1114,6 +1136,24 @@ class RepairerAgent:
                             "same meaning as before the redesign."
                         ),
                         detail=f"shadow_merged_field_values (fields={names})",
+                    )
+                misdecoded = find_misdecoded_fields(
+                    dict(validated), healthy_records, candidate_spec.record_schema
+                )
+                if misdecoded:
+                    names = ", ".join(misdecoded)
+                    return ShadowRunEvaluation(
+                        passed=False,
+                        shadow_record_count=record_count,
+                        shadow_fill_rate=effective_fill,
+                        shadow_overlap_score=overlap_score,
+                        shadow_field_agreement=field_agreement,
+                        feedback=(
+                            f"These fields hold broken characters from a wrong charset: {names}. "
+                            "Decode the page with its declared charset; for Latin-1 pages use "
+                            "`cp1252`."
+                        ),
+                        detail=f"shadow_misdecoded_text (fields={names})",
                     )
                 misjoined = await self._find_misjoined_urls(
                     dict(validated), healthy_records, candidate_spec.record_schema, broken_bundle
