@@ -50,8 +50,8 @@ from faren.agent.pdf_preview import (
 from faren.agent.witnesses import (
     MIN_EXACT_WITNESSES,
     MIN_WITNESSES,
+    Gap,
     PageEvidence,
-    allowed_missing_witnesses,
     find_evidence,
 )
 from faren.errors import ModelCorrectableError
@@ -224,6 +224,7 @@ class ShadowRunEvaluation:
     """Outcome of executing a candidate patched extractor inside SandboxRunner.
 
     ``unverifiable`` code broke no rule, but the new page shows too little to prove it right.
+    It comes with feedback only if another try could prove more.
     """
 
     passed: bool
@@ -934,6 +935,7 @@ class RepairerAgent:
         healthy_records = healthy_active_records or {}
         lh_records: dict[str, Mapping[str, Any]] | None = None
         unproven = ""
+        gap: Gap | None = None
 
         if len(healthy_active_keys) >= 2:
             replayed_old_page = False
@@ -999,34 +1001,16 @@ class RepairerAgent:
                 # Records the new page still shows must be in the output, whoever wrote the code.
                 if evidence is not None:
                     witnesses = evidence.witnesses
-                    missed = len(witnesses - broken_keys)
                     coverage = compute_key_overlap(broken_keys, witnesses) if witnesses else 0.0
-                    slot_count = len(evidence.slots or ())
-                    empty_slots = evidence.empty_slots(broken_keys)
-                    problem = feedback = ""
-                    if missed > allowed_missing_witnesses(len(witnesses)):
-                        problem = f"shadow_missed_visible_records ({missed} of {len(witnesses)})"
-                        feedback = (
-                            f"The new page still shows {len(witnesses)} records known from before, "
-                            f"but {missed} of them are missing from the output or have another "
-                            "record_key. Read the complete list and keep the existing record_key "
-                            "semantics."
-                        )
-                    elif empty_slots > allowed_missing_witnesses(slot_count):
-                        problem = f"shadow_incomplete_list ({empty_slots} of {slot_count})"
-                        feedback = (
-                            f"The list on the new page has {slot_count} entries of the same "
-                            f"shape, but {empty_slots} of them are missing from the output. Read "
-                            "the complete list."
-                        )
-                    if problem:
+                    gap = evidence.gap(broken_keys)
+                    if gap is not None and not gap.may_be_an_odd_entry:
                         return ShadowRunEvaluation(
                             passed=False,
                             shadow_record_count=record_count,
                             shadow_fill_rate=effective_fill,
                             shadow_overlap_score=coverage,
-                            feedback=feedback,
-                            detail=problem,
+                            feedback=gap.feedback,
+                            detail=f"shadow_{gap}",
                         )
                     if overlap_score is None:
                         overlap_score = coverage
@@ -1184,6 +1168,8 @@ class RepairerAgent:
                         detail=f"shadow_replaced_field_values (fields={names})",
                     )
 
+        if gap is not None:
+            unproven = str(gap)
         if unproven:
             return ShadowRunEvaluation(
                 passed=False,
@@ -1192,7 +1178,7 @@ class RepairerAgent:
                 shadow_fill_rate=effective_fill,
                 shadow_overlap_score=overlap_score,
                 shadow_field_agreement=field_agreement,
-                feedback="The new page shows too few known records to check this extractor.",
+                feedback=gap.feedback if gap is not None else "",
                 detail=f"unverifiable: {unproven}",
             )
         return ShadowRunEvaluation(
@@ -1336,9 +1322,14 @@ class RepairerAgent:
             turn_deadline_s=self._turn_deadline_s,
             secrets=self._secrets,
         )
-        hint = await self._location_hint(
+        evidence = await self._find_evidence(
             spec, broken_bundle, last_healthy_bundle, healthy_active_keys
         )
+
+        def _missing_records(found: frozenset[str]) -> str:
+            gap = evidence.gap(found) if evidence is not None else None
+            return gap.feedback if gap is not None else ""
+
         explored = await explorer.explore(
             source_id=source_id,
             seed_url=spec.fetch_plan.seed_urls[0],
@@ -1352,7 +1343,8 @@ class RepairerAgent:
             locked_record_key=spec.record_key,
             ui_locale=self._ui_locale,
             allow_xhr_promotion=False,
-            records_hint=hint,
+            records_hint=evidence.hint() if evidence is not None else "",
+            find_missing=_missing_records,
         )
 
         def _outcome(
@@ -1450,6 +1442,7 @@ class RepairerAgent:
         last_fill: float | None = None
         last_count: int | None = None
         last_detail = ""
+        held: tuple[SourceSpec, SourceSpecPatch] | None = None
         shadow_fetches_used = 0
         shadow_bundles_by_plan: dict[str, SnapshotBundle] = {}
         staged_shadow_bundles: list[SnapshotBundle] = []
@@ -1884,7 +1877,9 @@ class RepairerAgent:
                             duration_ms=max(0.0, (self._clock() - start_time) * 1000.0),
                         )
 
-                    if shadow.unverifiable:
+                    if shadow.unverifiable and held is None:
+                        held = (candidate_spec, patch)
+                    if shadow.unverifiable and not shadow.feedback:
                         # More turns cannot make the page show more known records.
                         return RepairAttemptOutcome(
                             status="rejected_shadow",
@@ -1924,6 +1919,8 @@ class RepairerAgent:
                 llm_calls=llm_calls,
                 total_tokens=total_tokens,
                 duration_ms=max(0.0, (self._clock() - start_time) * 1000.0),
+                held_spec=held[0] if held else None,
+                held_patch=held[1] if held else None,
             )
         finally:
             dom_cache.clear()

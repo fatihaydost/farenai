@@ -180,6 +180,7 @@ class _ExploreState:
     on_progress: Callable[[int, int], Awaitable[None]] | None
     allow_xhr_promotion: bool = True
     records_hint: str = ""
+    find_missing: Callable[[frozenset[str]], str] | None = None
     latest_valid_spec: SourceSpec | None = None
     latest_preview_records: list[dict[str, Any]] = field(default_factory=list)
     latest_preview_count: int = 0
@@ -1286,6 +1287,17 @@ class ExplorerAgent:
             secrets=self._secrets,
             max_chars=MAX_AGENT_FEEDBACK_CHARS,
         )
+        missing = (
+            state.find_missing(frozenset(key for key, _ in validated_records))
+            if state.find_missing is not None
+            else ""
+        )
+        advice = (
+            f"But the output is not complete. {missing} Fix this and call `propose_spec` again."
+            if missing
+            else "If these records accurately match the page and user goal, call `finish` with a "
+            "brief reason; otherwise refine and call `propose_spec` again."
+        )
         await self._record_turn(
             state,
             ctx,
@@ -1297,9 +1309,7 @@ class ExplorerAgent:
                 f"record(s), fill_rate={fill_rate:.2f}, "
                 f"clamped min_records={clamped_expectations.min_records}, "
                 f"max_churn_ratio={clamped_expectations.max_churn_ratio:.2f}.\n\n"
-                f"{framed_output}\n\n"
-                "If these records accurately match the page and user goal, call `finish` with a "
-                "brief reason; otherwise refine and call `propose_spec` again."
+                f"{framed_output}\n\n{advice}"
             ),
         )
         return None
@@ -1393,6 +1403,7 @@ class ExplorerAgent:
         on_progress: Callable[[int, int], Awaitable[None]] | None = None,
         ui_locale: str | None = None,
         records_hint: str = "",
+        find_missing: Callable[[frozenset[str]], str] | None = None,
         allow_xhr_promotion: bool = True,
     ) -> ExplorerOutcome:
         """Run a bounded exploration session and return ``awaiting_approval`` or ``failed``."""
@@ -1447,6 +1458,7 @@ class ExplorerAgent:
             on_progress=on_progress,
             allow_xhr_promotion=allow_xhr_promotion,
             records_hint=records_hint,
+            find_missing=find_missing,
             pdf_cache=pdf_cache,
         )
 

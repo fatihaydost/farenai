@@ -344,14 +344,22 @@ async def test_a_shortened_list_passes_when_every_visible_record_is_read(tmp_pat
     assert outcome.shadow_overlap_score == 1.0
 
 
-@pytest.mark.parametrize(("read", "status"), [(5, "succeeded"), (4, "rejected_shadow")])
-async def test_reading_part_of_the_list_is_rejected(tmp_path: Path, read: int, status: str) -> None:
+@pytest.mark.parametrize(
+    ("read", "detail", "held"),
+    [
+        # One entry may be an advert that looks like a record, so a person decides.
+        (5, "unverifiable: missed_visible_records (1 of 6)", True),
+        (4, "shadow_missed_visible_records (2 of 6)", False),
+    ],
+)
+async def test_reading_part_of_the_list_never_goes_live(
+    tmp_path: Path, read: int, detail: str, held: bool
+) -> None:
     code = _V3_REDESIGN_CODE.replace('select("tr.grant-row")', f'select("tr.grant-row")[:{read}]')
     outcome, _, _ = await _regenerate(tmp_path, _TwoRoleLLM(_explorer_script(code)))
-    assert outcome.status == status, outcome.detail
-    assert outcome.held_spec is None
-    if status != "succeeded":
-        assert "shadow_missed_visible_records (2 of 6)" in outcome.detail
+    assert outcome.status == "rejected_shadow"
+    assert detail in outcome.detail
+    assert (outcome.held_spec is not None) is held
 
 
 async def test_two_known_records_prove_code_that_reads_the_whole_list(tmp_path: Path) -> None:
@@ -1007,3 +1015,35 @@ def test_row_numbers_may_move_between_records() -> None:
     old = {str(i): {"id": str(i), "no": str(i)} for i in range(8)}
     new = {str(i): {"id": str(i), "no": str(i + 2)} for i in range(6)}
     assert find_shifted_fields(new, old, schema) == ()
+
+
+async def test_the_explorer_hears_about_missing_records_before_it_finishes(tmp_path: Path) -> None:
+    partial = _V3_REDESIGN_CODE.replace('select("tr.grant-row")', 'select("tr.grant-row")[:5]')
+    llm = _TwoRoleLLM([*_explorer_script(partial)[:1], *_explorer_script(_V3_REDESIGN_CODE)])
+    outcome, _, _ = await _regenerate(tmp_path, llm)
+    assert outcome.status == "succeeded", outcome.detail
+    assert any("1 of them is missing from the output" in m for m in llm.messages)
+
+
+async def test_a_patch_that_misses_one_record_gets_another_turn(tmp_path: Path) -> None:
+    def _patch(code: str) -> RepairActionEnvelope:
+        return RepairActionEnvelope(
+            action=RepairProposePatchAction(
+                patch=SourceSpecPatch(summary="p", operations=[ReplaceExtractorCodeOp(code=code)])
+            )
+        )
+
+    give_up = RepairActionEnvelope(action=RepairGiveUpAction(reason="no"))
+    partial = _V3_REDESIGN_CODE.replace('select("tr.grant-row")', 'select("tr.grant-row")[:5]')
+    llm = _TwoRoleLLM(
+        _explorer_script(_MERGED_TITLE_CODE),
+        repairer=[give_up, give_up, _patch(partial), _patch(_V3_REDESIGN_CODE)],
+    )
+    job = _Job(tmp_path, llm)
+    try:
+        source, rows = await job.run()
+        assert source.active_spec_version == 2
+        assert rows[1].status == "succeeded"
+        assert llm.repairer_calls == 4  # the incomplete patch did not go live
+    finally:
+        await job.db.close()

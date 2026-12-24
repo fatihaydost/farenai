@@ -30,6 +30,8 @@ MIN_WITNESSES: int = 3
 """With fewer shared records the field checks cannot tell a swapped field from a changed one."""
 MIN_EXACT_WITNESSES: int = 2
 """Enough when every stored field of every witness is reproduced and the slots are known."""
+MIN_LIST_FOR_ONE_ODD_ENTRY: int = 5
+"""From this size on, one missing entry may be an advert or a pinned item: a person decides."""
 MIN_PROBE_RECALL: float = 0.8
 """The probe must see this share of the stored records on the page they came from."""
 MIN_TRIAGE_WITNESSES: int = 2
@@ -264,6 +266,23 @@ def visible_keys(
 
 
 @dataclass(frozen=True, slots=True)
+class Gap:
+    """Records that the page shows and an extractor did not return."""
+
+    kind: str
+    missing: int
+    total: int
+    feedback: str
+
+    @property
+    def may_be_an_odd_entry(self) -> bool:
+        return self.missing == 1 and self.total >= MIN_LIST_FOR_ONE_ODD_ENTRY
+
+    def __str__(self) -> str:
+        return f"{self.kind} ({self.missing} of {self.total})"
+
+
+@dataclass(frozen=True, slots=True)
 class PageEvidence:
     """What a new page says about the right output without any model."""
 
@@ -295,6 +314,31 @@ class PageEvidence:
         """Slots from which the extractor returned nothing."""
         values = self._comparable(found).keys()
         return sum(slot.isdisjoint(values) for slot in self.slots or ())
+
+    def gap(self, found: AbstractSet[str]) -> Gap | None:
+        """What is missing from the output; the feedback holds counts only, no stored value."""
+        missed, total = len(self.witnesses - found), len(self.witnesses)
+        if missed:
+            return Gap(
+                "missed_visible_records",
+                missed,
+                total,
+                f"The page still shows {total} records known from before, but {missed} of them "
+                f"{'is' if missed == 1 else 'are'} missing from the output or "
+                f"{'has' if missed == 1 else 'have'} another record_key. Read the complete list "
+                "and keep the existing record_key semantics.",
+            )
+        missed, total = self.empty_slots(found), len(self.slots or ())
+        if missed:
+            return Gap(
+                "incomplete_list",
+                missed,
+                total,
+                f"The list on the page has {total} entries of the same shape, but {missed} of "
+                f"them {'is' if missed == 1 else 'are'} missing from the output. Read the "
+                "complete list; an entry whose values cannot be parsed must not be dropped.",
+            )
+        return None
 
     def recognised(self, found: AbstractSet[str]) -> frozenset[str]:
         """Extracted keys that are witnesses or stand in a slot."""
@@ -382,11 +426,6 @@ def find_witnesses(
     return None if evidence is None else evidence.witnesses
 
 
-def allowed_missing_witnesses(count: int) -> int:
-    """How many of ``count`` witnesses or slots an extractor may miss (a teaser, a pinned item)."""
-    return 1 if count >= 5 else 0
-
-
 def says_list_is_empty(html: str) -> bool:
     """True when the main part of the page states that there is nothing to list."""
     return _EMPTY_LIST_RE.search(" ".join(_visible_soup(html).get_text(" ").split())) is not None
@@ -398,8 +437,8 @@ __all__ = [
     "MIN_TRIAGE_WITNESSES",
     "MIN_WITNESSES",
     "TRIAGE_SHARE",
+    "Gap",
     "PageEvidence",
-    "allowed_missing_witnesses",
     "find_evidence",
     "find_witnesses",
     "says_list_is_empty",

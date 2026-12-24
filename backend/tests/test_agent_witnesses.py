@@ -10,7 +10,6 @@ import pytest
 from faren.agent.dom_inspector import UNTRUSTED_END, UNTRUSTED_START
 from faren.agent.witnesses import (
     PageEvidence,
-    allowed_missing_witnesses,
     find_evidence,
     find_witnesses,
     says_list_is_empty,
@@ -87,11 +86,6 @@ def test_composite_keys_need_every_part() -> None:
     ]
     found = visible_keys(html, _PAGE, frozenset(keys), _URL_SCHEMA, ["title", "url"])
     assert found == {keys[0]}
-
-
-@pytest.mark.parametrize(("count", "allowed"), [(0, 0), (4, 0), (5, 1), (40, 1)])
-def test_allowed_missing_witnesses(count: int, allowed: int) -> None:
-    assert allowed_missing_witnesses(count) == allowed
 
 
 @pytest.mark.parametrize(
