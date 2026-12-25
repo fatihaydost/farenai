@@ -4681,6 +4681,32 @@
   justify-content: flex-end;
 }
 
+/* The X-Ray panel is a dense tool, so it keeps soft corners and outlined buttons. */
+.xray-drawer {
+  --radius-sm: 0.25rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --radius-pill: 9999px;
+}
+
+.xray-drawer .btn.primary,
+.xray-drawer .btn.quiet {
+  clip-path: none;
+}
+
+.xray-drawer .btn.primary {
+  border-color: var(--primary);
+}
+
+.xray-drawer .btn.quiet {
+  border-color: var(--border);
+  background-color: var(--surface);
+}
+
+.xray-drawer .btn.quiet:hover:not(:disabled) {
+  background-color: var(--surface-alt);
+}
+
 .xray-drawer {
   width: min(760px, 100vw);
   max-width: 100vw;
