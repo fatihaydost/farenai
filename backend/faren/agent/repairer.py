@@ -316,6 +316,24 @@ def combine_outcomes(
     )
 
 
+_VERSION_NOTES: dict[str, dict[str, str]] = {
+    "rules": {
+        "en": "Page layout changed: rules derived from the records the model read on the new page",
+        "tr": "Sayfa düzeni değişti: kurallar, modelin yeni sayfada okuduğu kayıtlardan türetildi",
+    },
+    "code": {
+        "en": "Page layout changed: the model wrote a new extractor",
+        "tr": "Sayfa düzeni değişti: model yeni bir çıkarıcı yazdı",
+    },
+}
+
+
+def _version_note(kind: str, ui_locale: str | None) -> str:
+    """What the version history shows; the host writes it, so it follows the interface language."""
+    notes = _VERSION_NOTES[kind]
+    return notes.get(ui_locale or "", notes["en"])
+
+
 def _same_documents(a: SnapshotBundle, b: SnapshotBundle) -> bool:
     return [d.sha256 for d in a.documents] == [d.sha256 for d in b.documents]
 
@@ -1471,7 +1489,7 @@ class RepairerAgent:
         if rules is None:
             return None
         patch = SourceSpecPatch(
-            summary="Extraction rules derived from the records the model read on the new page",
+            summary=_version_note("rules", self._ui_locale),
             operations=[ReplaceExtractorCodeOp(code=extractor_source(rules, fields))],
         )
         candidate = with_reachable_minimum(
@@ -1724,7 +1742,7 @@ class RepairerAgent:
                 sandbox_unavailable=reason.startswith("Sandbox unavailable"),
             )
         patch = SourceSpecPatch(
-            summary="Extractor regenerated after failed repair attempts",
+            summary=_version_note("code", self._ui_locale),
             operations=[ReplaceExtractorCodeOp(code=regenerated.extractor.source)],
         )
         try:

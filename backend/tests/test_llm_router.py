@@ -11,8 +11,8 @@ import pytest
 from pydantic import BaseModel, ConfigDict
 
 from faren.agent.canary import CanaryExtractionResponse
-from faren.agent.explorer import ExplorerActionEnvelope
 from faren.agent.health_canary import HealthCanaryVerdict
+from faren.agent.models import ExplorerActionEnvelope
 from faren.agent.repairer import RepairActionEnvelope
 from faren.llm.fake import FakeInvocation, FakeLLM, FakeScriptedStep
 from faren.llm.guards import TokenBudgetTracker, estimate_messages_tokens

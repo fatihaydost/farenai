@@ -18,6 +18,7 @@ from faren.agent.repairer import (
     RepairActionEnvelope,
     RepairGiveUpAction,
     RepairProposePatchAction,
+    _version_note,
 )
 from faren.fetch.http_fetcher import FetchedDocument
 from faren.llm.models import AttemptRecord, LLMRouterError, RoleName, RouterResult
@@ -112,9 +113,8 @@ async def _run(tmp_path: Path, llm: _ReadingLLM, **kwargs: Any) -> tuple[Any, An
     job = _Job(tmp_path, llm, **kwargs)
     try:
         source, rows = await job.run()
-        spec = await job.db.run(
-            lambda conn: SourceSpecRepository.get(conn, "src-1", source.active_spec_version)
-        )
+        version = source.active_spec_version or 0
+        spec = await job.db.run(lambda conn: SourceSpecRepository.get(conn, "src-1", version))
         records = await job.db.run(
             lambda conn: RecordRepository.list_all(conn, "src-1", status="active")
         )
@@ -131,6 +131,7 @@ async def test_rules_from_the_reading_go_live_after_one_call(tmp_path: Path) -> 
     assert [(r.status, r.detail, r.llm_calls, r.total_tokens) for r in rows] == [
         ("succeeded", "rules_from_reading_v2", 1, 100)
     ]
+    assert spec.summary in (_version_note("rules", "tr"), _version_note("rules", "en"))
     for record in _page_records():  # the stored code holds rules, no records
         assert record["title"] not in spec.extractor.source
 
@@ -263,7 +264,7 @@ async def test_the_page_is_read_when_the_incident_continues(tmp_path: Path) -> N
 class _RefetchingLLM(_ReadingLLM):
     """After the reading, a patch with new code and a fetch plan that changes nothing real."""
 
-    async def complete_structured(self, **kwargs: Any) -> Any:  # type: ignore[override]
+    async def complete_structured(self, **kwargs: Any) -> Any:
         if kwargs["role"] == "repairer" and kwargs["response_model"] is not ReadingResponse:
             plan = _make_spec().fetch_plan.model_copy(update={"max_pages": 2})
             action = RepairProposePatchAction(
@@ -315,3 +316,8 @@ async def test_a_patch_cannot_leave_the_reading_behind(tmp_path: Path, other_pag
 async def test_the_page_that_was_read_counts_as_one_verified_run(tmp_path: Path) -> None:
     source, *_ = await _run(tmp_path, _ReadingLLM(_page_records()))
     assert (source.probation_verified_runs, source.probation_required_runs) == (1, 2)
+
+
+def test_the_version_note_follows_the_interface_language() -> None:
+    assert _version_note("rules", "tr").startswith("Sayfa düzeni değişti")
+    assert _version_note("code", None).startswith("Page layout changed")
