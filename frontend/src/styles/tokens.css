@@ -1,26 +1,19 @@
 @import "tailwindcss";
 
-/* Self-hosted Atkinson Hyperlegible Next (OFL-1.1), EN+TR glyphs + tabular figures */
+/* Self-hosted variable fonts (OFL-1.1), EN+TR glyphs. Same files as the website. */
 @font-face {
-  font-family: "Atkinson Hyperlegible Next";
-  src: url("/fonts/atkinson-hyperlegible-next-400.woff2") format("woff2");
-  font-weight: 400;
+  font-family: "Saira";
+  src: url("/fonts/saira-400-700.woff2") format("woff2");
+  font-weight: 400 700;
   font-style: normal;
   font-display: swap;
 }
 
+/* Page titles only: the same squared curves as Saira, drawn thinner. */
 @font-face {
-  font-family: "Atkinson Hyperlegible Next";
-  src: url("/fonts/atkinson-hyperlegible-next-600.woff2") format("woff2");
-  font-weight: 600;
-  font-style: normal;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "Atkinson Hyperlegible Next";
-  src: url("/fonts/atkinson-hyperlegible-next-700.woff2") format("woff2");
-  font-weight: 700;
+  font-family: "Jura";
+  src: url("/fonts/jura-400-600.woff2") format("woff2");
+  font-weight: 400 600;
   font-style: normal;
   font-display: swap;
 }
@@ -177,14 +170,16 @@
   --drawer-shadow: -12px 0 32px color-mix(in srgb, var(--bi-neutral-950) 16%, transparent);
 
   /* Typography & Radii */
-  --font-display: "Atkinson Hyperlegible Next", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-text: "Atkinson Hyperlegible Next", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-display: "Jura", "Saira", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-text: "Saira", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-sans: var(--font-text);
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-  --radius-sm: 0.25rem;
-  --radius-md: 0.5rem;
-  --radius-lg: 0.75rem;
-  --radius-pill: 9999px;
+  /* Square by design: only real dots are round. */
+  --radius-sm: 0;
+  --radius-md: 0;
+  --radius-lg: 0;
+  --radius-pill: 0;
+  --radius-dot: 50%;
 
   /* M0 Compatibility Aliases (mapped to Set A semantic tokens) */
   --color-bg: var(--bg);
