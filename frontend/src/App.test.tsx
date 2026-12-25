@@ -3653,9 +3653,13 @@ describe("App M3 Radars, Analyst Briefs, Web Alerts, Schedule & Feedback integra
     expect(screen.getByText("Otomatik özet")).toBeInTheDocument();
 
     // Step 6: Submit 👍 İlgili + optional note on BriefCard, then toggle off on ChangeFeed via DELETE /api/feedback/{id}
+    // The reason and feedback sit under the changed record itself, not in a second list.
     const briefCard = container.querySelector<HTMLElement>(
-      '[data-brief-id="brf_01"]',
+      '.tbl tr[data-record-key="SCH-2026-07"]',
     )!;
+    expect(
+      container.querySelector('[data-brief-id="brf_01"] [data-record-key="SCH-2026-07"]'),
+    ).toBeNull();
     fireEvent.click(within(briefCard).getByRole("button", { name: "İlgili" }));
     await waitFor(() => {
       const noteInput = within(briefCard).getByPlaceholderText(
@@ -3914,7 +3918,7 @@ describe("App M3 Radars, Analyst Briefs, Web Alerts, Schedule & Feedback integra
 
     // 1. Trigger feedback error on Source -> navigate to Radar -> stale error must be cleared
     const sourceBrief = container.querySelector<HTMLElement>(
-      '[data-brief-id="brf_01"]',
+      ".tbl tr:has(.feedback-controls)",
     )!;
     fireEvent.click(within(sourceBrief).getByRole("button", { name: "İlgili" }));
     await waitFor(() => {

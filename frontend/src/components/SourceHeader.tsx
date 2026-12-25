@@ -7,6 +7,7 @@ import {
   formatTimestampTr,
   isSafeHttpUrl,
 } from "../lib/format";
+import type { RadarMark } from "../lib/radarMarks";
 import {
   getAcquisitionModeLabel,
   getGraduationBadgeLabelTr,
@@ -27,6 +28,7 @@ import {
   ShieldCheckIcon,
 } from "./Icons";
 import { MAX_SCOPE_MARKS, RadarScope, type RadarScopeMark } from "./RadarScope";
+import { RadarStage } from "./RadarStage";
 
 export interface SourceHeaderProps {
   readonly detail: SourceDetailDTO;
@@ -35,6 +37,10 @@ export interface SourceHeaderProps {
   readonly onTriggerRun: () => void;
   readonly onOpenXRay?: () => void;
   readonly xRayButtonRef?: RefObject<HTMLButtonElement | null>;
+  /** Records for the radar stage; without them the header stays a plain band. */
+  readonly marks?: readonly RadarMark[];
+  /** What the latest check found, in one sentence. */
+  readonly headline?: string | null;
   readonly now?: Date;
 }
 
@@ -249,6 +255,8 @@ export function SourceHeader({
   onTriggerRun,
   onOpenXRay,
   xRayButtonRef,
+  marks,
+  headline = null,
   now,
 }: SourceHeaderProps) {
   const { locale, tx } = useLocale();
@@ -286,120 +294,149 @@ export function SourceHeader({
     detail.health_state === "confirmed_drift" ||
     detail.health_state === "repairing";
 
+  const meta = (
+    <div className="meta">
+      {displayUrl.length > 0 ? (
+        <span className="meta-item">
+          {isSafeHttpUrl(detail.seed_url) ? (
+            <a
+              href={detail.seed_url}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {displayUrl}
+            </a>
+          ) : (
+            <span className="meta-url">{displayUrl}</span>
+          )}
+        </span>
+      ) : null}
+
+      <span className="meta-item">
+        {lastRunAt !== null ? (
+          <span>
+            {tx("Son kontrol", "Last check")}{" "}
+            <time dateTime={lastRunAt}>
+              {formatTimestampTr(lastRunAt, now, locale)}
+            </time>
+          </span>
+        ) : (
+          <span>{tx("Henüz kontrol edilmedi", "Not checked yet")}</span>
+        )}
+      </span>
+
+      {hasRunOrBaseline ? (
+        <>
+          {operationalState.runFailure !== null ? (
+            <span className="meta-item">
+              <span className="st warn">
+                <AlertTriangleIcon />
+                <span>{runFailureLabel}</span>
+              </span>
+            </span>
+          ) : null}
+
+          <span className="meta-item">
+            {renderHealthIndicator(detail.health_state, locale)}
+          </span>
+
+          {showStaleBadge ? (
+            <span className="meta-item">
+              <span className="st warn">
+                <ClockIcon />
+                <span>{tx("Bayat", "Stale")}</span>
+              </span>
+            </span>
+          ) : null}
+        </>
+      ) : null}
+
+      {graduationIndicator !== null ? (
+        <span className="meta-item">{graduationIndicator}</span>
+      ) : null}
+
+      {acquisitionLabel !== null ? (
+        <span className="meta-item">
+          <span className="st tier" data-fetch-tier={detail.fetch_tier}>
+            <span>{acquisitionLabel}</span>
+          </span>
+        </span>
+      ) : null}
+    </div>
+  );
+  const signal = hasRunOrBaseline ? renderBandSignal(detail, locale) : null;
+  const actions =
+    onOpenXRay !== undefined || showRunButton ? (
+      <div className="page-head-actions">
+        {showRunButton ? (
+          <button
+            type="button"
+            className="btn primary"
+            onClick={onTriggerRun}
+            disabled={isRunning || isRepairBlockingRun}
+            aria-busy={isRunning}
+          >
+            <RefreshIcon className={isRunning ? "spin" : undefined} />
+            <span>
+              {isRunning
+                ? tx("Kontrol ediliyor…", "Checking…")
+                : tx("Şimdi kontrol et", "Check now")}
+            </span>
+          </button>
+        ) : null}
+
+        {onOpenXRay !== undefined ? (
+          <button
+            ref={xRayButtonRef}
+            type="button"
+            className="btn quiet xray-trigger-btn"
+            onClick={onOpenXRay}
+            aria-haspopup="dialog"
+            data-action="open-xray"
+          >
+            <ActivityIcon />
+            <span>X-Ray</span>
+          </button>
+        ) : null}
+      </div>
+    ) : null;
+
+  if (marks !== undefined && marks.length > 0 && detail.graduation_state !== "exploring") {
+    const lead = headline ?? signal;
+    return (
+      <RadarStage key={detail.source_id} marks={marks} isRunning={isRunning}>
+        <div className="stage-top" data-stage-keep="">
+          <h1>{detail.name}</h1>
+          {meta}
+        </div>
+        {lead !== null ? (
+          <p className="stage-headline" data-stage-keep="">
+            {lead}
+          </p>
+        ) : null}
+        {headline !== null && signal !== null ? (
+          <p className="band-signal" data-stage-keep="">
+            {signal}
+          </p>
+        ) : null}
+        {actions !== null ? (
+          <div className="stage-actions" data-stage-keep="">
+            {actions}
+          </div>
+        ) : null}
+      </RadarStage>
+    );
+  }
+
   const scopeMarks = buildScopeMarks(detail);
 
   return (
     <div className="page-head page-head--band">
       <div className="grow">
         <h1>{detail.name}</h1>
-
-        <div className="meta">
-          {displayUrl.length > 0 ? (
-            <span className="meta-item">
-              {isSafeHttpUrl(detail.seed_url) ? (
-                <a
-                  href={detail.seed_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  {displayUrl}
-                </a>
-              ) : (
-                <span className="meta-url">{displayUrl}</span>
-              )}
-            </span>
-          ) : null}
-
-          <span className="meta-item">
-            {lastRunAt !== null ? (
-              <span>
-                {tx("Son kontrol", "Last check")}{" "}
-                <time dateTime={lastRunAt}>
-                  {formatTimestampTr(lastRunAt, now, locale)}
-                </time>
-              </span>
-            ) : (
-              <span>{tx("Henüz kontrol edilmedi", "Not checked yet")}</span>
-            )}
-          </span>
-
-          {hasRunOrBaseline ? (
-            <>
-              {operationalState.runFailure !== null ? (
-                <span className="meta-item">
-                  <span className="st warn">
-                    <AlertTriangleIcon />
-                    <span>{runFailureLabel}</span>
-                  </span>
-                </span>
-              ) : null}
-
-              <span className="meta-item">
-                {renderHealthIndicator(detail.health_state, locale)}
-              </span>
-
-              {showStaleBadge ? (
-                <span className="meta-item">
-                  <span className="st warn">
-                    <ClockIcon />
-                    <span>{tx("Bayat", "Stale")}</span>
-                  </span>
-                </span>
-              ) : null}
-            </>
-          ) : null}
-
-          {graduationIndicator !== null ? (
-            <span className="meta-item">{graduationIndicator}</span>
-          ) : null}
-
-          {acquisitionLabel !== null ? (
-            <span className="meta-item">
-              <span className="st tier" data-fetch-tier={detail.fetch_tier}>
-                <span>{acquisitionLabel}</span>
-              </span>
-            </span>
-          ) : null}
-        </div>
-
-        {hasRunOrBaseline ? (
-          <p className="band-signal">{renderBandSignal(detail, locale)}</p>
-        ) : null}
-
-        {onOpenXRay !== undefined || showRunButton ? (
-          <div className="page-head-actions">
-            {showRunButton ? (
-              <button
-                type="button"
-                className="btn primary"
-                onClick={onTriggerRun}
-                disabled={isRunning || isRepairBlockingRun}
-                aria-busy={isRunning}
-              >
-                <RefreshIcon className={isRunning ? "spin" : undefined} />
-                <span>
-                  {isRunning
-                    ? tx("Kontrol ediliyor…", "Checking…")
-                    : tx("Şimdi kontrol et", "Check now")}
-                </span>
-              </button>
-            ) : null}
-
-            {onOpenXRay !== undefined ? (
-              <button
-                ref={xRayButtonRef}
-                type="button"
-                className="btn quiet xray-trigger-btn"
-                onClick={onOpenXRay}
-                aria-haspopup="dialog"
-                data-action="open-xray"
-              >
-                <ActivityIcon />
-                <span>X-Ray</span>
-              </button>
-            ) : null}
-          </div>
-        ) : null}
+        {meta}
+        {signal !== null ? <p className="band-signal">{signal}</p> : null}
+        {actions}
       </div>
 
       <RadarScope

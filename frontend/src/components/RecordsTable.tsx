@@ -1,11 +1,14 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { useLocale, type Locale } from "../i18n";
 import {
+  formatCount,
   formatDateTr,
   formatFieldValue,
   formatTimestampTr,
 } from "../lib/format";
+import { createHalftone, type Halftone } from "../lib/halftone";
+import { showsLatestDiffs } from "../lib/radarMarks";
 import {
   deriveTableColumns,
   getRecordTitle,
@@ -45,6 +48,8 @@ export interface RecordsTableProps {
   readonly onLoadMore?: () => void;
   readonly isRunning?: boolean;
   readonly onTriggerRun?: () => void;
+  /** Extra content under records that changed in the latest check, keyed by record key. */
+  readonly annotations?: Readonly<Record<string, ReactNode>>;
   readonly now?: Date;
 }
 
@@ -203,6 +208,7 @@ function renderRowPrimaryBlock(
   row: RowPresentation,
   columns: DerivedTableColumns,
   locale: Locale,
+  annotation: ReactNode = null,
 ): ReactNode {
   const stateBadge = renderRowStateBadge(row, locale);
   const showRecordKey =
@@ -220,6 +226,7 @@ function renderRowPrimaryBlock(
           {stateBadge}
         </div>
       ) : null}
+      {annotation}
     </div>
   );
 }
@@ -464,6 +471,66 @@ function renderStaleFooter(
   );
 }
 
+const MAX_HALFTONE_ROWS = 200;
+/** The scan line belongs to a fresh result, so each check plays it once. */
+let lastScannedRunId: string | null = null;
+
+function useHalftone(
+  enabled: boolean,
+  records: readonly RecordDTO[],
+  latestRunId: string | null,
+): {
+  readonly wrapRef: RefObject<HTMLDivElement | null>;
+  readonly isActive: boolean;
+  readonly isReadable: boolean;
+  readonly toggleReadable: () => void;
+} {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const halftoneRef = useRef<Halftone | null>(null);
+  const [isActive, setIsActive] = useState(false);
+  const [isReadable, setIsReadable] = useState(false);
+
+  useEffect(() => {
+    if (!enabled || wrapRef.current === null) {
+      return;
+    }
+    const wrap = wrapRef.current;
+    const halftone = createHalftone(wrap);
+    halftoneRef.current = halftone;
+    setIsActive(halftone !== null);
+    if (halftone === null) {
+      return;
+    }
+    const sight = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        sight.disconnect();
+        if (lastScannedRunId !== latestRunId) {
+          lastScannedRunId = latestRunId;
+          halftone.scan();
+        }
+      }
+    });
+    sight.observe(wrap);
+    return () => {
+      sight.disconnect();
+      halftone.destroy();
+      halftoneRef.current = null;
+      setIsActive(false);
+    };
+  }, [enabled, records, latestRunId]);
+
+  useEffect(() => {
+    halftoneRef.current?.setReadable(isReadable);
+  }, [isReadable, isActive]);
+
+  return {
+    wrapRef,
+    isActive,
+    isReadable,
+    toggleReadable: () => setIsReadable((current) => !current),
+  };
+}
+
 export function RecordsTable({
   detail,
   records,
@@ -479,9 +546,23 @@ export function RecordsTable({
   onLoadMore,
   isRunning = false,
   onTriggerRun,
+  annotations,
   now,
 }: RecordsTableProps) {
   const { locale, tx } = useLocale();
+  const showLatestDiffs = showsLatestDiffs(latestRunDiffs);
+  const changedCount = showLatestDiffs
+    ? records.filter((record) => latestRunDiffs.byRecordKey[record.record_key] !== undefined).length
+    : 0;
+  // Unchanged records step back only when there is a change to step back from, and never while
+  // the reader is searching or filtering.
+  const canStepBack =
+    !hasActiveFilter &&
+    (filterMode === undefined || filterMode === "all") &&
+    changedCount > 0 &&
+    changedCount < records.length &&
+    records.length <= MAX_HALFTONE_ROWS;
+  const halftone = useHalftone(canStepBack, records, latestRunDiffs.latestRunId);
   const effectiveIsStale =
     Boolean(isStale) || operationalState.isStale || detail.is_stale;
 
@@ -627,11 +708,6 @@ export function RecordsTable({
   const showFirstSeenColumn = !columns.columns.some(
     (column) => column.name === "first_seen",
   );
-  const showLatestDiffs =
-    latestRunDiffs.isFromLatestRun &&
-    !latestRunDiffs.latestBulkSummaryFromLatestRun &&
-    !latestRunDiffs.latestIncidentFromLatestRun;
-
   const rows = records.map((record) =>
     deriveRowPresentation(record, columns, showLatestDiffs, latestRunDiffs),
   );
@@ -649,8 +725,26 @@ export function RecordsTable({
       className="records-section"
       aria-label={tx("Kayıt listesi", "Records list")}
     >
-      <div className="tbl-wrap">
-        <table className="tbl">
+      {halftone.isActive ? (
+        <p className="records-quiet-note">
+          <span>
+            {tx(
+              `${formatCount(records.length - changedCount, locale)} kayıt aynı kaldı, noktalara çekildi.`,
+              `${formatCount(records.length - changedCount, locale)} unchanged ${records.length - changedCount === 1 ? "record" : "records"} shown as dots.`,
+            )}
+          </span>{" "}
+          <button
+            type="button"
+            className="link-btn"
+            aria-pressed={halftone.isReadable}
+            onClick={halftone.toggleReadable}
+          >
+            {tx("Hepsini oku", "Show as text")}
+          </button>
+        </p>
+      ) : null}
+      <div className="tbl-wrap" ref={halftone.wrapRef}>
+        <table className="tbl tbl--signal">
           <thead>
             <tr>
               <th scope="col">{columns.titleLabel}</th>
@@ -685,9 +779,15 @@ export function RecordsTable({
                 data-status={row.record.status}
                 data-diff={row.latestDiff?.kind}
                 data-accent={row.hasMarkAccent ? "mark" : undefined}
+                data-quiet={row.latestDiff === null ? "" : undefined}
               >
                 <td className="col-title">
-                  {renderRowPrimaryBlock(row, columns, locale)}
+                  {renderRowPrimaryBlock(
+                    row,
+                    columns,
+                    locale,
+                    row.latestDiff !== null ? annotations?.[row.record.record_key] : null,
+                  )}
                 </td>
 
                 {columns.columns.map((column) => {
@@ -750,7 +850,12 @@ export function RecordsTable({
           >
             <div className="card-head">
               <div className="card-title-block">
-                {renderRowPrimaryBlock(row, columns, locale)}
+                {renderRowPrimaryBlock(
+                  row,
+                  columns,
+                  locale,
+                  row.latestDiff !== null ? annotations?.[row.record.record_key] : null,
+                )}
               </div>
               {columns.urlField !== null
                 ? renderExternalLink(row, locale)

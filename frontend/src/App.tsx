@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 
 import { fetchActions } from "./api/actionsClient";
@@ -23,7 +24,7 @@ import type { SSEEvent } from "./api/sseClient";
 import { ActionsPanel } from "./components/ActionsPanel";
 import { AlertsPanel } from "./components/AlertsPanel";
 import { AppShell, type AppShellView } from "./components/AppShell";
-import { BriefCard } from "./components/BriefCard";
+import { BriefCard, BriefItemNote } from "./components/BriefCard";
 import { ChangeFeed } from "./components/ChangeFeed";
 import { DeleteSourceControl } from "./components/DeleteSourceControl";
 import { ExploreCreatePanel } from "./components/ExploreCreatePanel";
@@ -46,7 +47,7 @@ import { SettingsView } from "./components/SettingsView";
 import { SourceHeader } from "./components/SourceHeader";
 import { StateBanner } from "./components/StateBanner";
 import { XRayDrawer } from "./components/XRayDrawer";
-import { useRadarsAndAlerts } from "./hooks/useRadarsAndAlerts";
+import { makeFeedbackKey, useRadarsAndAlerts } from "./hooks/useRadarsAndAlerts";
 import {
   useSourceMonitor,
   type UseSourceMonitorOptions,
@@ -59,6 +60,7 @@ import {
   useLocale,
   type Locale,
 } from "./i18n";
+import { buildRadarMarks, buildStageHeadline, showsLatestDiffs } from "./lib/radarMarks";
 import { formatCount, sanitizeSingleLine } from "./lib/format";
 import { formatRouteHash, parseRouteHash, readInitialRoute } from "./lib/route";
 import {
@@ -830,6 +832,54 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
 
   const hasActiveFilter = query.trim().length > 0 || filter !== "all";
 
+  // The summary written for the latest check; an older one must not explain today's records.
+  const currentBrief =
+    sourceBriefs.find(
+      (brief) => brief.run_id !== null && brief.run_id === latestRunDiffs.latestRunId,
+    ) ?? null;
+
+  const radarMarks = useMemo(
+    () =>
+      detail !== null
+        ? buildRadarMarks(detail, records, latestRunDiffs, currentBrief, locale)
+        : [],
+    [detail, records, latestRunDiffs, currentBrief, locale],
+  );
+
+  /** Reasons and feedback move under the changed records, so no change is explained twice. */
+  const annotations = useMemo<Readonly<Record<string, ReactNode>>>(() => {
+    const notes: Record<string, ReactNode> = {};
+    if (currentBrief === null || !showsLatestDiffs(latestRunDiffs)) {
+      return notes;
+    }
+    const listed = new Set(records.map((record) => record.record_key));
+    for (const item of currentBrief.items) {
+      if (!listed.has(item.record_key) || latestRunDiffs.byRecordKey[item.record_key] === undefined) {
+        continue;
+      }
+      notes[item.record_key] = (
+        <BriefItemNote
+          brief={currentBrief}
+          item={item}
+          feedback={feedbackByKey[makeFeedbackKey(item.source_id, item.record_key)] ?? null}
+          feedbackBusy={isMutatingFeedback}
+          onSubmitFeedback={submitFeedbackAction}
+          onDeleteFeedback={deleteFeedbackAction}
+        />
+      );
+    }
+    return notes;
+  }, [
+    currentBrief,
+    records,
+    latestRunDiffs,
+    feedbackByKey,
+    isMutatingFeedback,
+    submitFeedbackAction,
+    deleteFeedbackAction,
+  ]);
+  const annotatedKeys = useMemo(() => new Set(Object.keys(annotations)), [annotations]);
+
   const sourceNamesById = useMemo<Readonly<Record<string, string>>>(() => {
     const map: Record<string, string> = {};
     for (const source of sources) {
@@ -1131,6 +1181,12 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
         hasActiveFilter;
       const latestBrief = sourceBriefs[0] ?? null;
       const olderBriefs = sourceBriefs.slice(1);
+      const headline = buildStageHeadline(
+        latestRunDiffs,
+        currentBrief === latestBrief ? currentBrief : null,
+        locale,
+      );
+      const showStage = !isExploring && radarMarks.length > 0;
 
       return (
         <>
@@ -1141,6 +1197,8 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
             onTriggerRun={handleTriggerRun}
             onOpenXRay={handleOpenXRay}
             xRayButtonRef={xRayButtonRef}
+            marks={radarMarks}
+            headline={headline}
             now={now}
           />
 
@@ -1190,6 +1248,8 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
               </h2>
               <BriefCard
                 brief={latestBrief}
+                hideHeadline={showStage && headline !== null}
+                omitRecordKeys={latestBrief === currentBrief ? annotatedKeys : undefined}
                 heading={tx("Değişiklik Özeti", "Change Summary", locale)}
                 sourceNamesById={sourceNamesById}
                 feedbackByKey={feedbackByKey}
@@ -1369,6 +1429,7 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
                       onLoadMore={handleLoadMoreRecords}
                       isRunning={isRunning}
                       onTriggerRun={isExploring ? undefined : handleTriggerRun}
+                      annotations={annotations}
                       now={now}
                     />
                   </>

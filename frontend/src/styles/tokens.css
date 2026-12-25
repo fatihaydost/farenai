@@ -158,6 +158,15 @@
   --band-dot: var(--bi-primary-300);
   --band-echo: var(--bi-brand-2);
   --band-echo-text: #ff9aa5;
+  /* Radar stage: the source page opening. The ground is lit off-centre and sinks at the edges. */
+  --stage-bg: #1d4b43;
+  --stage-lit: #285a51;
+  --stage-edge: #163b35;
+  --stage-dot: #80c2b3;
+  --stage-dot-lit: #ade3d4;
+  --stage-echo: #ff5c72;
+  --stage-text: #f1f4f3;
+  --stage-muted: #b9cdc8;
   --shadow-pop: 0 10px 30px color-mix(in srgb, var(--bi-neutral-950) 14%, transparent);
   --status-ok-bg: var(--bi-success-50);
   --banner-warn-bg: var(--bi-warning-50);
@@ -180,6 +189,8 @@
   --radius-lg: 0;
   --radius-pill: 0;
   --radius-dot: 50%;
+  /* Solid buttons lose two corners instead of rounding four. */
+  --cut: 9px;
 
   /* M0 Compatibility Aliases (mapped to Set A semantic tokens) */
   --color-bg: var(--bg);
@@ -239,7 +250,7 @@
   --danger: var(--bi-danger);
   --info: var(--bi-info);
   --nav-active: var(--bi-surface);
-  --sidebar: color-mix(in srgb, var(--bi-background) 55%, var(--bi-surface));
+  --sidebar: #050707;
   --nav-selected: var(--bi-surface-alt);
   --band-bg: #12302b;
   --band-bg-deep: #0e2420;
@@ -252,6 +263,9 @@
   --band-dot: var(--bi-primary-400);
   --band-echo: var(--bi-accent-500);
   --band-echo-text: #ff9aa5;
+  --stage-bg: #0e2420;
+  --stage-lit: #1b3630;
+  --stage-edge: #0b1110;
   --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.5);
   --status-ok-bg: var(--bi-success-950);
   --banner-warn-bg: var(--bi-warning-950);
@@ -319,7 +333,7 @@
     --danger: var(--bi-danger);
     --info: var(--bi-info);
     --nav-active: var(--bi-surface);
-    --sidebar: color-mix(in srgb, var(--bi-background) 55%, var(--bi-surface));
+    --sidebar: #050707;
     --nav-selected: var(--bi-surface-alt);
     --band-bg: #12302b;
     --band-bg-deep: #0e2420;
@@ -332,6 +346,9 @@
     --band-dot: var(--bi-primary-400);
     --band-echo: var(--bi-accent-500);
     --band-echo-text: #ff9aa5;
+    --stage-bg: #0e2420;
+    --stage-lit: #1b3630;
+    --stage-edge: #0b1110;
     --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.5);
     --status-ok-bg: var(--bi-success-950);
     --banner-warn-bg: var(--bi-warning-950);
