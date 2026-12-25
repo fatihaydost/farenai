@@ -287,7 +287,7 @@ function getSourceSidebarMeta(
     tone: "ok",
     iconKind: "check",
     sublabel: appendScheduleSuffix(
-      `${getHealthLabelTr("healthy", locale)} · ${formatRecordCount(source.active_record_count, locale)}`,
+      formatRecordCount(source.active_record_count, locale),
       source,
       locale,
     ),
@@ -388,9 +388,9 @@ export function AppShell({
   const actionsAriaLabel =
     safePendingActions > 0
       ? locale === "en"
-        ? `Actions, ${formatCount(safePendingActions, locale)} pending approval`
-        : `Eylemler, ${formatCount(safePendingActions, locale)} onay bekliyor`
-      : tx("Eylemler", "Actions");
+        ? `Approvals, ${formatCount(safePendingActions, locale)} waiting`
+        : `Onaylar, ${formatCount(safePendingActions, locale)} bekliyor`
+      : tx("Onaylar", "Approvals");
 
   const activeSource =
     selectedSourceId !== null
@@ -405,17 +405,17 @@ export function AppShell({
   const mobileSwitchLabel = (() => {
     switch (resolvedView) {
       case "alerts":
-        return tx("Web Uyarıları", "Web Alerts");
+        return tx("Uyarılar", "Alerts");
       case "actions":
-        return tx("Eylemler", "Actions");
+        return tx("Onaylar", "Approvals");
       case "settings":
         return tx("Ayarlar", "Settings");
       case "create-radar":
-        return tx("Yeni radar ekle", "Add new radar");
+        return tx("Yeni grup ekle", "Add new group");
       case "create-source":
         return tx("Yeni kaynak ekle", "Add new source");
       case "radar":
-        return activeRadar?.name ?? tx("Radarlar", "Radars");
+        return activeRadar?.name ?? tx("Gruplar", "Groups");
       case "source":
         return activeSource?.name ?? tx("Kaynaklar", "Sources");
     }
@@ -705,18 +705,20 @@ export function AppShell({
       <div className="shell">
         <aside className="sidebar" aria-label={tx("Gezinme", "Navigation")}>
           <div className="brand">
-            <picture>
-              <source
-                media="(prefers-color-scheme: dark)"
-                srcSet="/brand/logo-dark.svg"
-              />
-              <img
-                src="/brand/logo-light.svg"
-                alt="FarenAI"
-                width={103}
-                height={26}
-              />
-            </picture>
+            <img
+              className="on-light"
+              src="/brand/logo-light.svg"
+              alt="FarenAI"
+              width={103}
+              height={26}
+            />
+            <img
+              className="on-dark"
+              src="/brand/logo-dark.svg"
+              alt="FarenAI"
+              width={103}
+              height={26}
+            />
           </div>
 
           {onOpenAlerts !== undefined || onOpenActions !== undefined ? (
@@ -759,7 +761,7 @@ export function AppShell({
                   onClick={onOpenActions}
                 >
                   <PlayIcon />
-                  <span>{tx("Eylemler", "Actions")}</span>
+                  <span>{tx("Onaylar", "Approvals")}</span>
                   {safePendingActions > 0 ? (
                     <span className="topbar-alerts-badge num" aria-hidden="true">
                       {formatCount(safePendingActions, locale)}
@@ -770,35 +772,95 @@ export function AppShell({
             </nav>
           ) : null}
 
+          <div className="nav-head">
+            <p className="nav-label">{tx("Kaynaklar", "Sources")}</p>
+            {onStartCreate !== undefined ? (
+              <button
+                type="button"
+                className={
+                  resolvedView === "create-source" ? "nav-add is-active" : "nav-add"
+                }
+                aria-current={resolvedView === "create-source" ? "page" : undefined}
+                aria-label={tx("Kaynak ekle", "Add source")}
+                onClick={onStartCreate}
+              >
+                <PlusIcon />
+                <span>{tx("Ekle", "Add")}</span>
+              </button>
+            ) : null}
+          </div>
+
+          <nav className="nav" aria-label={tx("İzlenen kaynaklar", "Watched sources")}>
+            {sources.length === 0 ? (
+              <p className="nav-empty">
+                {tx("Henüz kaynak yok", "No sources yet")}
+              </p>
+            ) : (
+              sources.map((source) => {
+                const isSelected =
+                  resolvedView === "source" &&
+                  source.source_id === selectedSourceId;
+                const meta = getSourceSidebarMeta(source, locale);
+
+                return (
+                  <button
+                    key={source.source_id}
+                    type="button"
+                    className="nav-item"
+                    aria-current={isSelected ? "page" : undefined}
+                    onClick={() => onSelectSource(source.source_id)}
+                  >
+                    <span className={meta.tone}>
+                      {renderStatusIcon(meta.iconKind)}
+                      {meta.tone === "ok" ? (
+                        <span className="sr-only">{getHealthLabelTr("healthy", locale)}</span>
+                      ) : null}
+                    </span>
+                    <span className="nav-item-text">
+                      <span className="nm">{source.name}</span>
+                      <span
+                        className={
+                          meta.tone === "attention"
+                            ? "mt mt--attention num"
+                            : "mt num"
+                        }
+                      >
+                        {meta.sublabel}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </nav>
+
           {showRadarsSection ? (
             <div className="sidebar-section sidebar-section--radars">
-              <p className="nav-label">{tx("Radarlar", "Radars")}</p>
-
-              {onOpenCreateRadar !== undefined ? (
-                <button
-                  type="button"
-                  className={
-                    resolvedView === "create-radar"
-                      ? "nav-add is-active"
-                      : "nav-add"
-                  }
-                  aria-current={
-                    resolvedView === "create-radar" ? "page" : undefined
-                  }
-                  onClick={onOpenCreateRadar}
-                >
-                  <PlusIcon />
-                  <span>{tx("Radar ekle", "Add radar")}</span>
-                </button>
-              ) : null}
+              <div className="nav-head">
+                <p className="nav-label">{tx("Gruplar", "Groups")}</p>
+                {onOpenCreateRadar !== undefined ? (
+                  <button
+                    type="button"
+                    className={
+                      resolvedView === "create-radar" ? "nav-add is-active" : "nav-add"
+                    }
+                    aria-current={resolvedView === "create-radar" ? "page" : undefined}
+                    aria-label={tx("Grup ekle", "Add group")}
+                    onClick={onOpenCreateRadar}
+                  >
+                    <PlusIcon />
+                    <span>{tx("Ekle", "Add")}</span>
+                  </button>
+                ) : null}
+              </div>
 
               <nav
                 className="nav nav--radars"
-                aria-label={tx("Radarlar", "Radars")}
+                aria-label={tx("Gruplar", "Groups")}
               >
                 {radars.length === 0 ? (
                   <p className="nav-empty">
-                    {tx("Henüz radar yok", "No radars yet")}
+                    {tx("Henüz grup yok", "No groups yet")}
                   </p>
                 ) : (
                   radars.map((radar) => {
@@ -852,73 +914,6 @@ export function AppShell({
             </div>
           ) : null}
 
-          <p
-            className={
-              showRadarsSection ? "nav-label nav-label--section" : "nav-label"
-            }
-          >
-            {tx("Kaynaklar", "Sources")}
-          </p>
-
-          {onStartCreate !== undefined ? (
-            <button
-              type="button"
-              className={
-                resolvedView === "create-source"
-                  ? "nav-add is-active"
-                  : "nav-add"
-              }
-              aria-current={
-                resolvedView === "create-source" ? "page" : undefined
-              }
-              onClick={onStartCreate}
-            >
-              <PlusIcon />
-              <span>{tx("Kaynak ekle", "Add source")}</span>
-            </button>
-          ) : null}
-
-          <nav className="nav" aria-label={tx("İzlenen kaynaklar", "Watched sources")}>
-            {sources.length === 0 ? (
-              <p className="nav-empty">
-                {tx("Henüz kaynak yok", "No sources yet")}
-              </p>
-            ) : (
-              sources.map((source) => {
-                const isSelected =
-                  resolvedView === "source" &&
-                  source.source_id === selectedSourceId;
-                const meta = getSourceSidebarMeta(source, locale);
-
-                return (
-                  <button
-                    key={source.source_id}
-                    type="button"
-                    className="nav-item"
-                    aria-current={isSelected ? "page" : undefined}
-                    onClick={() => onSelectSource(source.source_id)}
-                  >
-                    <span className={meta.tone}>
-                      {renderStatusIcon(meta.iconKind)}
-                    </span>
-                    <span className="nav-item-text">
-                      <span className="nm">{source.name}</span>
-                      <span
-                        className={
-                          meta.tone === "attention"
-                            ? "mt mt--attention num"
-                            : "mt num"
-                        }
-                      >
-                        {meta.sublabel}
-                      </span>
-                    </span>
-                  </button>
-                );
-              })
-            )}
-          </nav>
-
           <div className="sidebar-foot">
             {onOpenSettings !== undefined ? (
               <button
@@ -941,19 +936,22 @@ export function AppShell({
 
         <div className="main">
           <div className="mbar">
-            <picture className="mbar-brand">
-              <source
-                media="(prefers-color-scheme: dark)"
-                srcSet="/brand/symbol-dark.svg"
-              />
+            <span className="mbar-brand">
               <img
-                className="sym"
+                className="sym on-light"
                 src="/brand/symbol-light.svg"
                 alt="FarenAI"
                 width={33}
                 height={24}
               />
-            </picture>
+              <img
+                className="sym on-dark"
+                src="/brand/symbol-dark.svg"
+                alt="FarenAI"
+                width={33}
+                height={24}
+              />
+            </span>
 
             <div className="mbar-switcher" ref={switcherRef}>
               <button
@@ -981,7 +979,7 @@ export function AppShell({
                   {radars.length > 0 ? (
                     <>
                       <p id={radarsLabelId} className="mbar-section-label">
-                        {tx("Radarlar", "Radars")}
+                        {tx("Gruplar", "Groups")}
                       </p>
                       <div
                         id={radarsListboxId}
@@ -1129,7 +1127,7 @@ export function AppShell({
                           onClick={handleMobileCreateRadar}
                         >
                           <PlusIcon />
-                          <span>{tx("Radar ekle", "Add radar")}</span>
+                          <span>{tx("Grup ekle", "Add group")}</span>
                         </button>
                       ) : null}
 
@@ -1174,8 +1172,8 @@ export function AppShell({
                           <PlayIcon />
                           <span>
                             {safePendingActions > 0
-                              ? `${tx("Eylemler", "Actions")} (${formatCount(safePendingActions, locale)})`
-                              : tx("Eylemler", "Actions")}
+                              ? `${tx("Onaylar", "Approvals")} (${formatCount(safePendingActions, locale)})`
+                              : tx("Onaylar", "Approvals")}
                           </span>
                         </button>
                       ) : null}
@@ -1263,20 +1261,20 @@ export function AppShell({
           <header className="topbar">
             <div className="crumb">
               {resolvedView === "alerts" ? (
-                <b>{tx("Web Uyarıları", "Web Alerts")}</b>
+                <b>{tx("Uyarılar", "Alerts")}</b>
               ) : resolvedView === "actions" ? (
-                <b>{tx("Eylemler", "Actions")}</b>
+                <b>{tx("Onaylar", "Approvals")}</b>
               ) : resolvedView === "settings" ? (
                 <b>{tx("Ayarlar", "Settings")}</b>
               ) : resolvedView === "create-radar" ? (
                 <>
-                  <span>{tx("Radarlar", "Radars")}</span>
+                  <span>{tx("Gruplar", "Groups")}</span>
                   <span aria-hidden="true">/</span>
-                  <b>{tx("Yeni radar ekle", "Add new radar")}</b>
+                  <b>{tx("Yeni grup ekle", "Add new group")}</b>
                 </>
               ) : resolvedView === "radar" ? (
                 <>
-                  <span>{tx("Radarlar", "Radars")}</span>
+                  <span>{tx("Gruplar", "Groups")}</span>
                   {activeRadar !== null ? (
                     <>
                       <span aria-hidden="true">/</span>

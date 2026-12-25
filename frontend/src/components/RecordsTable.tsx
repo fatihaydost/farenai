@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useState, type ReactNode } from "react";
 
 import { useLocale, type Locale } from "../i18n";
 import {
@@ -6,8 +6,8 @@ import {
   formatDateTr,
   formatFieldValue,
   formatTimestampTr,
+  isSafeHttpUrl,
 } from "../lib/format";
-import { createHalftone, type Halftone } from "../lib/halftone";
 import { showsLatestDiffs } from "../lib/radarMarks";
 import {
   deriveTableColumns,
@@ -61,6 +61,12 @@ interface RowPresentation {
   readonly isGone: boolean;
   readonly hasMarkAccent: boolean;
   readonly urlChanged: boolean;
+}
+
+interface RowGroup {
+  readonly key: string;
+  readonly label: string | null;
+  readonly rows: readonly RowPresentation[];
 }
 
 function deriveRowPresentation(
@@ -204,26 +210,45 @@ function renderRowStateBadge(
   return null;
 }
 
+function getHost(url: string): string | null {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return null;
+  }
+}
+
+/** A web address says little under a title; its site does, when it is another site. */
+function getRowOrigin(row: RowPresentation, sourceHost: string | null): string | null {
+  const key = row.record.record_key;
+  if (!isSafeHttpUrl(key)) {
+    return key;
+  }
+  const host = getHost(row.safeUrl ?? key);
+  return host === sourceHost ? null : host;
+}
+
 function renderRowPrimaryBlock(
   row: RowPresentation,
   columns: DerivedTableColumns,
+  sourceHost: string | null,
   locale: Locale,
   annotation: ReactNode = null,
 ): ReactNode {
   const stateBadge = renderRowStateBadge(row, locale);
-  const showRecordKey =
-    columns.titleField !== null || row.title !== row.record.record_key;
+  const origin =
+    columns.titleField !== null || row.title !== row.record.record_key
+      ? getRowOrigin(row, sourceHost)
+      : null;
 
   return (
     <div className="row-primary">
       {renderRowTitle(row, columns.titleField, locale)}
-      {showRecordKey || stateBadge !== null ? (
+      {origin !== null || stateBadge !== null ? (
         <div className="row-meta">
-          {showRecordKey ? (
-            <span className="row-key num">{row.record.record_key}</span>
-          ) : null}
-          {showRecordKey && stateBadge !== null ? " " : null}
           {stateBadge}
+          {origin !== null && stateBadge !== null ? " " : null}
+          {origin !== null ? <span className="row-key num">{origin}</span> : null}
         </div>
       ) : null}
       {annotation}
@@ -471,64 +496,45 @@ function renderStaleFooter(
   );
 }
 
-const MAX_HALFTONE_ROWS = 200;
-/** The scan line belongs to a fresh result, so each check plays it once. */
-let lastScannedRunId: string | null = null;
+/** Column name used while sorting by the title or by the first-seen date. */
+const TITLE_COLUMN = "\u0000title";
+const SEEN_COLUMN = "\u0000seen";
+/** From this many rows on, a date shared by all of them is one sentence, not a column. */
+const SHARED_DATE_MIN_ROWS = 4;
 
-function useHalftone(
-  enabled: boolean,
-  records: readonly RecordDTO[],
-  latestRunId: string | null,
-): {
-  readonly wrapRef: RefObject<HTMLDivElement | null>;
-  readonly isActive: boolean;
-  readonly isReadable: boolean;
-  readonly toggleReadable: () => void;
-} {
-  const wrapRef = useRef<HTMLDivElement>(null);
-  const halftoneRef = useRef<Halftone | null>(null);
-  const [isActive, setIsActive] = useState(false);
-  const [isReadable, setIsReadable] = useState(false);
+interface SortState {
+  readonly column: string;
+  readonly descending: boolean;
+}
 
-  useEffect(() => {
-    if (!enabled || wrapRef.current === null) {
-      return;
+function getSortValue(row: RowPresentation, column: string): unknown {
+  if (column === TITLE_COLUMN) {
+    return row.title;
+  }
+  return column === SEEN_COLUMN ? row.record.first_seen : row.record.data[column];
+}
+
+function sortRows(
+  rows: readonly RowPresentation[],
+  sort: SortState,
+  locale: Locale,
+): readonly RowPresentation[] {
+  const collator = new Intl.Collator(locale, { numeric: true, sensitivity: "base" });
+  const isEmpty = (value: unknown): boolean =>
+    value === null || value === undefined || value === "";
+  return [...rows].sort((left, right) => {
+    const a = getSortValue(left, sort.column);
+    const b = getSortValue(right, sort.column);
+    // Empty values stay at the end in both directions.
+    if (isEmpty(a) || isEmpty(b)) {
+      return Number(isEmpty(a)) - Number(isEmpty(b));
     }
-    const wrap = wrapRef.current;
-    const halftone = createHalftone(wrap);
-    halftoneRef.current = halftone;
-    setIsActive(halftone !== null);
-    if (halftone === null) {
-      return;
-    }
-    const sight = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) {
-        sight.disconnect();
-        if (lastScannedRunId !== latestRunId) {
-          lastScannedRunId = latestRunId;
-          halftone.scan();
-        }
-      }
-    });
-    sight.observe(wrap);
-    return () => {
-      sight.disconnect();
-      halftone.destroy();
-      halftoneRef.current = null;
-      setIsActive(false);
-    };
-  }, [enabled, records, latestRunId]);
-
-  useEffect(() => {
-    halftoneRef.current?.setReadable(isReadable);
-  }, [isReadable, isActive]);
-
-  return {
-    wrapRef,
-    isActive,
-    isReadable,
-    toggleReadable: () => setIsReadable((current) => !current),
-  };
+    const order =
+      typeof a === "number" && typeof b === "number"
+        ? a - b
+        : collator.compare(String(a), String(b));
+    return sort.descending ? -order : order;
+  });
 }
 
 export function RecordsTable({
@@ -550,19 +556,8 @@ export function RecordsTable({
   now,
 }: RecordsTableProps) {
   const { locale, tx } = useLocale();
+  const [sort, setSort] = useState<SortState | null>(null);
   const showLatestDiffs = showsLatestDiffs(latestRunDiffs);
-  const changedCount = showLatestDiffs
-    ? records.filter((record) => latestRunDiffs.byRecordKey[record.record_key] !== undefined).length
-    : 0;
-  // Unchanged records step back only when there is a change to step back from, and never while
-  // the reader is searching or filtering.
-  const canStepBack =
-    !hasActiveFilter &&
-    (filterMode === undefined || filterMode === "all") &&
-    changedCount > 0 &&
-    changedCount < records.length &&
-    records.length <= MAX_HALFTONE_ROWS;
-  const halftone = useHalftone(canStepBack, records, latestRunDiffs.latestRunId);
   const effectiveIsStale =
     Boolean(isStale) || operationalState.isStale || detail.is_stale;
 
@@ -705,12 +700,81 @@ export function RecordsTable({
     detail.record_key,
     locale,
   );
-  const showFirstSeenColumn = !columns.columns.some(
-    (column) => column.name === "first_seen",
-  );
-  const rows = records.map((record) =>
+  const pageRows = records.map((record) =>
     deriveRowPresentation(record, columns, showLatestDiffs, latestRunDiffs),
   );
+  const rows = sort === null ? pageRows : sortRows(pageRows, sort, locale);
+
+  const seenDays = new Set(
+    records.map((record) => formatDateTr(record.first_seen, locale)),
+  );
+  const sharedSeenDay =
+    records.length >= SHARED_DATE_MIN_ROWS && seenDays.size === 1
+      ? ([...seenDays][0] ?? null)
+      : null;
+  const showFirstSeenColumn =
+    sharedSeenDay === null &&
+    !columns.columns.some((column) => column.name === "first_seen");
+
+  // In page order, what changed comes first and says so; a chosen order is left alone.
+  const freshRows = rows.filter((row) => row.latestDiff !== null);
+  const groups: readonly RowGroup[] =
+    sort !== null || freshRows.length === 0 || freshRows.length === rows.length
+      ? [{ key: "all", label: null, rows }]
+      : [
+          {
+            key: "fresh",
+            label: tx("Son kontrolde değişenler", "Changed in the last check"),
+            rows: freshRows,
+          },
+          {
+            key: "same",
+            label: tx("Aynı kalanlar", "Unchanged"),
+            rows: rows.filter((row) => row.latestDiff === null),
+          },
+        ];
+  const columnCount =
+    1 +
+    columns.columns.length +
+    (showFirstSeenColumn ? 1 : 0) +
+    (columns.urlField !== null ? 1 : 0);
+  const sourceHost = getHost(detail.seed_url);
+
+  /** Numbers and dates start with the largest; a third click returns to page order. */
+  const renderSortHeader = (
+    column: string,
+    label: string,
+    className: string | undefined,
+    startsDescending: boolean,
+  ): ReactNode => {
+    const active = sort?.column === column ? sort : null;
+    return (
+      <th
+        key={column}
+        scope="col"
+        className={className}
+        aria-sort={
+          active === null ? undefined : active.descending ? "descending" : "ascending"
+        }
+      >
+        <button
+          type="button"
+          className="th-sort"
+          onClick={() =>
+            setSort(
+              active === null
+                ? { column, descending: startsDescending }
+                : active.descending === startsDescending
+                  ? { column, descending: !startsDescending }
+                  : null,
+            )
+          }
+        >
+          {label}
+        </button>
+      </th>
+    );
+  };
 
   const loadMoreControl = renderLoadMoreControl(
     hasMore,
@@ -725,43 +789,35 @@ export function RecordsTable({
       className="records-section"
       aria-label={tx("Kayıt listesi", "Records list")}
     >
-      {halftone.isActive ? (
-        <p className="records-quiet-note">
-          <span>
-            {tx(
-              `${formatCount(records.length - changedCount, locale)} kayıt aynı kaldı, noktalara çekildi.`,
-              `${formatCount(records.length - changedCount, locale)} unchanged ${records.length - changedCount === 1 ? "record" : "records"} shown as dots.`,
-            )}
-          </span>{" "}
-          <button
-            type="button"
-            className="link-btn"
-            aria-pressed={halftone.isReadable}
-            onClick={halftone.toggleReadable}
-          >
-            {tx("Hepsini oku", "Show as text")}
-          </button>
+      {sharedSeenDay !== null ? (
+        <p className="records-note">
+          {tx(
+            `Hepsi ilk kez ${sharedSeenDay} tarihinde görüldü.`,
+            `All first seen on ${sharedSeenDay}.`,
+          )}
         </p>
       ) : null}
-      <div className="tbl-wrap" ref={halftone.wrapRef}>
-        <table className="tbl tbl--signal">
+      <div className="tbl-wrap">
+        <table className="tbl tbl--records">
           <thead>
             <tr>
-              <th scope="col">{columns.titleLabel}</th>
-              {columns.columns.map((column) => (
-                <th
-                  key={column.name}
-                  scope="col"
-                  className={column.align === "right" ? "col-num num" : undefined}
-                >
-                  {column.label}
-                </th>
-              ))}
-              {showFirstSeenColumn ? (
-                <th scope="col" className="col-seen">
-                  {tx("İlk görülme", "First seen")}
-                </th>
-              ) : null}
+              {renderSortHeader(TITLE_COLUMN, columns.titleLabel, "col-title", false)}
+              {columns.columns.map((column) =>
+                renderSortHeader(
+                  column.name,
+                  column.label,
+                  column.align === "right" ? "col-num num" : undefined,
+                  column.align === "right" || column.field.type === "date",
+                ),
+              )}
+              {showFirstSeenColumn
+                ? renderSortHeader(
+                    SEEN_COLUMN,
+                    tx("İlk görülme", "First seen"),
+                    "col-seen",
+                    true,
+                  )
+                : null}
               {columns.urlField !== null ? (
                 <th scope="col" className="col-action">
                   <span className="sr-only">{tx("Bağlantı", "Link")}</span>
@@ -770,8 +826,17 @@ export function RecordsTable({
             </tr>
           </thead>
 
-          <tbody>
-            {rows.map((row) => (
+          {groups.map((group) => (
+          <tbody key={group.key} data-group={group.key}>
+            {group.label !== null ? (
+              <tr className="row-group">
+                <th scope="rowgroup" colSpan={columnCount}>
+                  {group.label}{" "}
+                  <span className="num">{formatCount(group.rows.length, locale)}</span>
+                </th>
+              </tr>
+            ) : null}
+            {group.rows.map((row) => (
               <tr
                 key={row.record.record_key}
                 className={getRowModifierClass("row", row)}
@@ -779,12 +844,12 @@ export function RecordsTable({
                 data-status={row.record.status}
                 data-diff={row.latestDiff?.kind}
                 data-accent={row.hasMarkAccent ? "mark" : undefined}
-                data-quiet={row.latestDiff === null ? "" : undefined}
               >
                 <td className="col-title">
                   {renderRowPrimaryBlock(
                     row,
                     columns,
+                    sourceHost,
                     locale,
                     row.latestDiff !== null ? annotations?.[row.record.record_key] : null,
                   )}
@@ -832,6 +897,7 @@ export function RecordsTable({
               </tr>
             ))}
           </tbody>
+          ))}
         </table>
       </div>
 
@@ -839,7 +905,7 @@ export function RecordsTable({
         className="cards"
         aria-label={tx("Kayıt listesi (mobil)", "Records list (mobile)")}
       >
-        {rows.map((row) => (
+        {groups.flatMap((group) => group.rows).map((row) => (
           <li
             key={row.record.record_key}
             className={getRowModifierClass("card", row)}
@@ -853,6 +919,7 @@ export function RecordsTable({
                 {renderRowPrimaryBlock(
                   row,
                   columns,
+                  sourceHost,
                   locale,
                   row.latestDiff !== null ? annotations?.[row.record.record_key] : null,
                 )}

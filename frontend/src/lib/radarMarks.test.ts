@@ -110,7 +110,7 @@ describe("buildRadarMarks", () => {
     expect(marks[0]?.kind).toBeNull();
   });
 
-  it("keeps every changed record when the list is longer than the radar can hold", () => {
+  it("keeps every changed record when the list is longer than the group can hold", () => {
     const many = Array.from({ length: MAX_RADAR_MARKS + 40 }, (_, i) => record(`r${i}`, 1000 - i));
     const last = `r${MAX_RADAR_MARKS + 39}`;
     const marks = buildRadarMarks(detail, many, diffs({ [last]: changed }), null, "en");

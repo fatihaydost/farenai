@@ -1475,7 +1475,7 @@ describe("M2c recordView extensions (m2, m3, m12, D1, D2)", () => {
       }),
     ).toBe("Doğrulama 1/2");
 
-    // Strict D2: Otomatik ($0) ONLY when scripted AND extractor_kind === "code"
+    // Strict D2: Yapay zekâsız ($0) ONLY when scripted AND extractor_kind === "code"
     expect(
       getGraduationBadgeLabelTr({
         graduation_state: "scripted",
@@ -1484,7 +1484,7 @@ describe("M2c recordView extensions (m2, m3, m12, D1, D2)", () => {
         probation_required_runs: 2,
         latest_explore_state: "approved",
       }),
-    ).toBe("Otomatik ($0)");
+    ).toBe("Yapay zekâsız ($0)");
 
     expect(
       getGraduationBadgeLabelTr({
@@ -1684,22 +1684,22 @@ describe("M3 Turkish formatting helpers (D1, D2)", () => {
       [
         409,
         "Radar batch run is already in progress for radar 'rad_01'",
-        "Bu radar için kontrol zaten sürüyor.",
+        "Bu grup için kontrol zaten sürüyor.",
       ],
       [
         409,
         "Cannot modify Radar 'rad_01' while a batch run is in progress",
-        "Toplu kontrol sürerken radar düzenlenemez.",
+        "Toplu kontrol sürerken grup düzenlenemez.",
       ],
       [
         409,
         "Cannot delete Radar 'rad_01' while a batch run is in progress",
-        "Toplu kontrol sürerken radar silinemez.",
+        "Toplu kontrol sürerken grup silinemez.",
       ],
       [
         409,
         "Cannot detach source 'src_1' while Radar 'rad_01' has an active batch run",
-        "İlgili radarda toplu kontrol sürerken kaynak üyeliği değiştirilemez.",
+        "İlgili grupta toplu kontrol sürerken kaynak üyeliği değiştirilemez.",
       ],
       [404, "Brief not found: 'brf_99'", "İlgili kayıt artık mevcut değil."],
       [
@@ -1710,7 +1710,7 @@ describe("M3 Turkish formatting helpers (D1, D2)", () => {
       [404, "Record not found for source 'src_1'", "İlgili kayıt artık mevcut değil."],
       [404, "Alert not found: 'alt_99'", "Uyarı artık mevcut değil."],
       [404, "Feedback not found: 'fbk_99'", "Geri bildirim kaydı bulunamadı."],
-      [404, "Radar not found: 'rad_99'", "Seçili radar bulunamadı."],
+      [404, "Radar not found: 'rad_99'", "Seçili grup bulunamadı."],
       [404, "Source not found: 'src_99'", "Seçili kaynak bulunamadı."],
       [
         400,

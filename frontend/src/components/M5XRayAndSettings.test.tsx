@@ -548,15 +548,16 @@ describe("SettingsView (M5 Secrets & Model Configs)", () => {
       </LocaleProvider>,
     );
 
-    // Write-only banner
+    // Everyday settings open first; credentials have their own section
+    expect(screen.getByRole("tab", { name: "Genel" })).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(screen.getByRole("tab", { name: "Site girişleri" }));
     expect(
-      screen.getByText(
-        "Değerler yerel olarak şifreli saklanır ve bir daha gösterilmez.",
-      ),
+      screen.getByText(/şifreli saklanır ve bir daha gösterilmez/),
     ).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Yeni giriş bilgisi ekle"));
 
     // Create secret clears password input immediately
-    fireEvent.change(screen.getByLabelText("Anahtar adı"), {
+    fireEvent.change(screen.getByLabelText("Ad"), {
       target: { value: "portal_cookie" },
     });
     fireEvent.change(screen.getByLabelText("Tür"), {
@@ -568,7 +569,7 @@ describe("SettingsView (M5 Secrets & Model Configs)", () => {
     );
     const valInput = screen.getByLabelText("Değer") as HTMLInputElement;
     fireEvent.change(valInput, { target: { value: "super-secret-value" } });
-    fireEvent.click(screen.getByRole("button", { name: "Gizli anahtar ekle" }));
+    fireEvent.click(screen.getByRole("button", { name: "Kaydet" }));
     expect(valInput.value).toBe("");
 
     // Two-step delete sends JSON Content-Type + "{}" and localizes 409 in Turkish
@@ -595,7 +596,7 @@ describe("SettingsView (M5 Secrets & Model Configs)", () => {
     ).toBe("application/json");
 
     // Models tab: free guard banner, workspace usage, extra_body preserved verbatim, reloaded=false notice
-    fireEvent.click(screen.getByRole("tab", { name: "Modeller" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Yapay zekâ" }));
     await waitFor(() => {
       expect(
         screen.getByText(

@@ -123,8 +123,8 @@ function validateRadarFields(
     return {
       field: "name",
       message: tx(
-        "Radar adı boş bırakılamaz.",
-        "Radar name can't be empty.",
+        "Grup adı boş bırakılamaz.",
+        "Group name can't be empty.",
         locale,
       ),
     };
@@ -133,8 +133,8 @@ function validateRadarFields(
     return {
       field: "name",
       message: tx(
-        `Radar adı en fazla ${MAX_RADAR_NAME_LENGTH} karakter olabilir.`,
-        `Radar name can be at most ${MAX_RADAR_NAME_LENGTH} characters.`,
+        `Grup adı en fazla ${MAX_RADAR_NAME_LENGTH} karakter olabilir.`,
+        `Group name can be at most ${MAX_RADAR_NAME_LENGTH} characters.`,
         locale,
       ),
     };
@@ -292,7 +292,7 @@ function RadarCreateView({
         setLocalError(
           extractErrorMessage(
             err,
-            t("Radar oluşturulamadı.", "Couldn't create the radar."),
+            t("Grup oluşturulamadı.", "Couldn't create the group."),
             locale,
           ),
         );
@@ -312,11 +312,11 @@ function RadarCreateView({
       data-radar-mode="create"
     >
       <h1 id={headingId} className="radar-panel-title">
-        {t("Yeni radar oluştur", "Create a new radar")}
+        {t("Yeni grup oluştur", "Create a new group")}
       </h1>
       <p className="radar-panel-lead">
         {t(
-          "İlgili kaynakları tek bir radar altında toplayın. Bağlı kaynaklarda değişiklik yakalandığında ortak özet ve uyarılar burada birleşir.",
+          "İlgili kaynakları tek bir grup altında toplayın. Bağlı kaynaklarda değişiklik yakalandığında ortak özet ve uyarılar burada birleşir.",
           "Group related sources under one radar. When a change shows up on a linked source, the shared summary and alerts come together here.",
         )}
       </p>
@@ -344,7 +344,7 @@ function RadarCreateView({
 
         <div className="radar-field">
           <label className="radar-field-label" htmlFor={nameInputId}>
-            {t("Radar adı", "Radar name")}
+            {t("Grup adı", "Group name")}
           </label>
           <input
             id={nameInputId}
@@ -415,7 +415,7 @@ function RadarCreateView({
           {sources.length === 0 ? (
             <p className="radar-empty-note">
               {t(
-                "Henüz eklenmiş kaynak yok; radarı oluşturduktan sonra kaynak bağlayabilirsiniz.",
+                "Henüz eklenmiş kaynak yok; grubu oluşturduktan sonra kaynak bağlayabilirsiniz.",
                 "No sources added yet; you can link sources after creating the radar.",
               )}
             </p>
@@ -443,7 +443,7 @@ function RadarCreateView({
                     {source.radar_id !== null &&
                     source.radar_id !== undefined ? (
                       <span className="radar-member-hint">
-                        {t("Başka radarda", "In another radar")}
+                        {t("Başka grupta", "In another group")}
                       </span>
                     ) : null}
                   </li>
@@ -463,7 +463,7 @@ function RadarCreateView({
             {busy ? <RefreshIcon className="spin" /> : <RadarIcon />}
             <span>{busy
                 ? t("Oluşturuluyor…", "Creating…")
-                : t("Radarı oluştur", "Create radar")}</span>
+                : t("Grubu oluştur", "Create group")}</span>
           </button>
 
           <button
@@ -612,7 +612,7 @@ function RadarDetailView({
         setEditError(
           extractErrorMessage(
             err,
-            t("Radar güncellenemedi.", "Couldn't update the radar."),
+            t("Grup güncellenemedi.", "Couldn't update the group."),
             locale,
           ),
         );
@@ -829,15 +829,15 @@ function RadarDetailView({
         <div
           className="radar-confirm-delete"
           role="region"
-          aria-label={t("Radar silme onayı", "Confirm radar deletion")}
+          aria-label={t("Grup silme onayı", "Confirm group deletion")}
           data-confirm-delete="true"
         >
           <div className="radar-confirm-body">
             <AlertTriangleIcon />
             <p className="radar-confirm-copy">
               {t(
-                "Bu radar ve radara bağlı özetler ile uyarılar silinir. Bağlı kaynaklar ve kayıtlar korunur, yalnızca bağımsız kaynak hâline gelir.",
-                "This deletes the radar along with its summaries and alerts. Linked sources and their records are kept; they simply stop belonging to a radar.",
+                "Bu grup ve gruba bağlı özetler ile uyarılar silinir. Bağlı kaynaklar ve kayıtlar korunur, yalnızca bağımsız kaynak hâline gelir.",
+                "This deletes the group along with its summaries and alerts. Linked sources and their records are kept; they simply stop belonging to a group.",
               )}
             </p>
           </div>
@@ -845,8 +845,8 @@ function RadarDetailView({
           {batchRunning ? (
             <p className="radar-edit-notice" role="status">
               {t(
-                "Toplu kontrol sürerken radar silinemez.",
-                "The radar can't be deleted while a check is running.",
+                "Toplu kontrol sürerken grup silinemez.",
+                "The group can't be deleted while a check is running.",
               )}
             </p>
           ) : null}
@@ -861,7 +861,7 @@ function RadarDetailView({
                 void handleConfirmDelete();
               }}
             >
-              {t("Radarı sil", "Delete radar")}
+              {t("Grubu sil", "Delete group")}
             </button>
             <button
               type="button"
@@ -878,14 +878,14 @@ function RadarDetailView({
       {isEditing ? (
         <section
           className="radar-edit-card"
-          aria-label={t("Radarı düzenle", "Edit radar")}
+          aria-label={t("Grubu düzenle", "Edit grup")}
           data-radar-editing="true"
         >
           {batchRunning ? (
             <p className="radar-edit-notice" role="status">
               {t(
-                "Toplu kontrol sürerken radar ayarları değiştirilemez.",
-                "Radar settings can't be changed while a check is running.",
+                "Toplu kontrol sürerken grup ayarları değiştirilemez.",
+                "Group settings can't be changed while a check is running.",
               )}
             </p>
           ) : null}
@@ -913,7 +913,7 @@ function RadarDetailView({
 
             <div className="radar-field">
               <label className="radar-field-label" htmlFor={editNameId}>
-                {t("Radar adı", "Radar name")}
+                {t("Grup adı", "Group name")}
               </label>
               <input
                 id={editNameId}
@@ -1013,7 +1013,7 @@ function RadarDetailView({
                         </label>
                         {inOtherRadar ? (
                           <span className="radar-member-hint">
-                            {t("Başka radarda", "In another radar")}
+                            {t("Başka grupta", "In another group")}
                           </span>
                         ) : null}
                       </li>
@@ -1057,8 +1057,8 @@ function RadarDetailView({
         {radar.sources.length === 0 ? (
           <p className="radar-empty-note" data-empty="radar-members">
             {t(
-              "Bu radara henüz kaynak bağlanmadı. Düzenle seçeneğiyle mevcut kaynakları ekleyebilirsiniz.",
-              "No sources are linked to this radar yet. Use Edit to add existing sources.",
+              "Bu gruba henüz kaynak bağlanmadı. Düzenle seçeneğiyle mevcut kaynakları ekleyebilirsiniz.",
+              "No sources are linked to this group yet. Use Edit to add existing sources.",
             )}
           </p>
         ) : (
@@ -1121,14 +1121,14 @@ function RadarDetailView({
 
       <section className="radar-section" aria-labelledby={briefsHeadingId}>
         <h2 id={briefsHeadingId} className="radar-section-title">
-          {t("Radar Özetleri", "Radar summaries")}
+          {t("Grup Özetleri", "Group summaries")}
         </h2>
 
         {radar.recent_briefs.length === 0 ? (
           <p className="radar-empty-note" data-empty="radar-briefs">
             {t(
-              "Bu radar için henüz değişiklik özeti yok. Bağlı kaynaklarda değişiklik olmadıkça dil modeli çağrılmaz ($0).",
-              "No change summaries for this radar yet. The AI model isn't called unless a linked source changes ($0).",
+              "Bu grup için henüz değişiklik özeti yok. Bağlı kaynaklarda değişiklik olmadıkça dil modeli çağrılmaz ($0).",
+              "No change summaries for this group yet. The AI model isn't called unless a linked source changes ($0).",
             )}
           </p>
         ) : (
@@ -1137,7 +1137,7 @@ function RadarDetailView({
               <BriefCard
                 key={brief.brief_id}
                 brief={brief}
-                heading={t("Radar Özeti", "Radar summary")}
+                heading={t("Grup Özeti", "Group summary")}
                 sourceNamesById={sourceNamesById}
                 feedbackByKey={feedbackByKey}
                 feedbackBusy={feedbackBusy}

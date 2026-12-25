@@ -26,6 +26,7 @@ import {
   RefreshIcon,
   SparklesIcon,
 } from "./Icons";
+import { Reveal } from "./Reveal";
 
 export interface ExploreCreatePanelProps {
   readonly onSubmit: (payload: ExploreStartRequest) => Promise<unknown>;
@@ -91,6 +92,14 @@ export function normalizeSeedUrlInput(raw: string): string {
     return `https:${"/".repeat(2)}${trimmed}`;
   }
   return trimmed;
+}
+
+/** `www.karabuk.edu.tr/duyuru` → `karabuk.edu.tr`; `null` while the address is not complete. */
+function getSiteName(url: string): string | null {
+  if (!isSafeHttpUrl(url)) {
+    return null;
+  }
+  return new URL(url).hostname.replace(/^www\./, "").slice(0, MAX_SOURCE_NAME_LENGTH);
 }
 
 /** Map backend seed_url / name validation errors (English) to calm, localized copy. */
@@ -400,102 +409,6 @@ export function ExploreCreatePanel({
         )}
       </p>
 
-      {templates.length > 0 ? (
-        <section
-          className="templates-gallery"
-          aria-label={tx("Başlangıç şablonları", "Starter templates")}
-          data-templates-gallery="true"
-        >
-          <div className="templates-gallery-head">
-            <h2 className="templates-gallery-title">
-              <SparklesIcon />
-              <span>{tx("Başlangıç şablonları", "Starter templates")}</span>
-            </h2>
-            <p className="templates-gallery-hint">
-              {tx(
-                "Bir alan seçerek takip amacını ve önerilen çekim kipini tek tıkla doldurun.",
-                "Pick a domain to prefill the watch goal and recommended fetch mode.",
-              )}
-            </p>
-          </div>
-
-          {templateError !== null ? (
-            <div className="explore-alert explore-alert--danger" role="alert">
-              <AlertOctagonIcon />
-              <p className="explore-alert-text">{templateError}</p>
-            </div>
-          ) : null}
-
-          {templateNotice !== null ? (
-            <div className="explore-alert explore-alert--info" role="status">
-              <CheckCircleIcon />
-              <p className="explore-alert-text">{templateNotice}</p>
-            </div>
-          ) : null}
-
-          <div className="templates-grid">
-            {templates.map((tmpl) => {
-              const isSelected = selectedTemplateId === tmpl.template_id;
-              const isInstalling = installingTemplateId === tmpl.template_id;
-              const title = locale === "en" ? tmpl.title_en : tmpl.title_tr;
-              const summary =
-                locale === "en" ? tmpl.summary_en : tmpl.summary_tr;
-              return (
-                <div
-                  key={tmpl.template_id}
-                  className={
-                    isSelected
-                      ? "template-card template-card--selected"
-                      : "template-card"
-                  }
-                  data-template-id={tmpl.template_id}
-                >
-                  <button
-                    type="button"
-                    className="template-card-select"
-                    aria-pressed={isSelected}
-                    disabled={busy}
-                    onClick={() => handleSelectTemplate(tmpl)}
-                  >
-                    <span className="template-card-title">{title}</span>
-                    <span className="template-card-summary">{summary}</span>
-                  </button>
-                  <div className="template-card-footer">
-                    {tmpl.starter_skill_installed ? (
-                      <span
-                        className="xray-chip template-installed-chip"
-                        data-template-installed={tmpl.template_id}
-                      >
-                        <CheckCircleIcon />
-                        <span>{tx("Kurulu", "Installed")}</span>
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        className="btn quiet template-install-btn"
-                        disabled={busy || isInstalling}
-                        aria-busy={isInstalling}
-                        data-install-template-skill={tmpl.template_id}
-                        onClick={() => handleInstallTemplateSkill(tmpl)}
-                      >
-                        <span>
-                          {isInstalling
-                            ? tx("Kuruluyor…", "Installing…")
-                            : tx(
-                                "Başlangıç yeteneğini kur",
-                                "Install starter skill",
-                              )}
-                        </span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      ) : null}
-
       <form
         className="explore-form"
         onSubmit={(event) => {
@@ -514,6 +427,42 @@ export function ExploreCreatePanel({
             <p className="explore-alert-text">{formError}</p>
           </div>
         ) : null}
+
+        <div className="explore-field">
+          <label className="explore-field-label" htmlFor={urlInputId}>
+            {tx("Sayfa adresi", "Page address")}
+          </label>
+          <input
+            id={urlInputId}
+            name="seed-url"
+            type="url"
+            className="explore-input"
+            required
+            value={seedUrl}
+            onChange={(event) => setSeedUrl(event.target.value)}
+            onBlur={() => {
+              // The site name is a usable first guess; anything typed by hand wins.
+              const host = getSiteName(normalizeSeedUrlInput(seedUrl));
+              if (name.trim().length === 0 && host !== null) {
+                setName(host);
+              }
+            }}
+            placeholder={
+              locale === "en"
+                ? SEED_URL_PLACEHOLDER_EN
+                : SEED_URL_PLACEHOLDER_TR
+            }
+            disabled={busy}
+            autoComplete="off"
+            inputMode="url"
+            aria-invalid={invalidField === "url" ? true : undefined}
+            aria-describedby={
+              invalidField === "url" && formError !== null
+                ? errorAlertId
+                : undefined
+            }
+          />
+        </div>
 
         <div className="explore-field">
           <label className="explore-field-label" htmlFor={nameInputId}>
@@ -537,35 +486,6 @@ export function ExploreCreatePanel({
             aria-invalid={invalidField === "name" ? true : undefined}
             aria-describedby={
               invalidField === "name" && formError !== null
-                ? errorAlertId
-                : undefined
-            }
-          />
-        </div>
-
-        <div className="explore-field">
-          <label className="explore-field-label" htmlFor={urlInputId}>
-            {tx("Sayfa URL'si", "Page URL")}
-          </label>
-          <input
-            id={urlInputId}
-            name="seed-url"
-            type="url"
-            className="explore-input"
-            required
-            value={seedUrl}
-            onChange={(event) => setSeedUrl(event.target.value)}
-            placeholder={
-              locale === "en"
-                ? SEED_URL_PLACEHOLDER_EN
-                : SEED_URL_PLACEHOLDER_TR
-            }
-            disabled={busy}
-            autoComplete="off"
-            inputMode="url"
-            aria-invalid={invalidField === "url" ? true : undefined}
-            aria-describedby={
-              invalidField === "url" && formError !== null
                 ? errorAlertId
                 : undefined
             }
@@ -601,8 +521,105 @@ export function ExploreCreatePanel({
           />
         </div>
 
+        {templates.length > 0 ? (
+          <section
+            className="templates-gallery"
+            aria-label={tx("Başlangıç şablonları", "Starter templates")}
+            data-templates-gallery="true"
+          >
+            <div className="templates-gallery-head">
+              <h2 className="templates-gallery-title">
+                <SparklesIcon />
+                <span>{tx("Örneklerden doldur", "Fill in from an example")}</span>
+              </h2>
+              <p className="templates-gallery-hint">
+                {tx(
+                  "Seçtiğiniz konu üstteki açıklamayı yazar.",
+                  "The topic you pick writes the description above.",
+                )}
+              </p>
+            </div>
+
+            {templateError !== null ? (
+              <div className="explore-alert explore-alert--danger" role="alert">
+                <AlertOctagonIcon />
+                <p className="explore-alert-text">{templateError}</p>
+              </div>
+            ) : null}
+
+            {templateNotice !== null ? (
+              <div className="explore-alert explore-alert--info" role="status">
+                <CheckCircleIcon />
+                <p className="explore-alert-text">{templateNotice}</p>
+              </div>
+            ) : null}
+
+            <div className="templates-grid">
+              {templates.map((tmpl) => {
+                const isSelected = selectedTemplateId === tmpl.template_id;
+                const isInstalling = installingTemplateId === tmpl.template_id;
+                const title = locale === "en" ? tmpl.title_en : tmpl.title_tr;
+                const summary =
+                  locale === "en" ? tmpl.summary_en : tmpl.summary_tr;
+                return (
+                  <div
+                    key={tmpl.template_id}
+                    className={
+                      isSelected
+                        ? "template-card template-card--selected"
+                        : "template-card"
+                    }
+                    data-template-id={tmpl.template_id}
+                  >
+                    <button
+                      type="button"
+                      className="template-card-select"
+                      aria-pressed={isSelected}
+                      disabled={busy}
+                      onClick={() => handleSelectTemplate(tmpl)}
+                    >
+                      <span className="template-card-title">{title}</span>
+                      <span className="template-card-summary">{summary}</span>
+                    </button>
+                    <div className="template-card-footer">
+                      {tmpl.starter_skill_installed ? (
+                        <span
+                          className="xray-chip template-installed-chip"
+                          data-template-installed={tmpl.template_id}
+                        >
+                          <CheckCircleIcon />
+                          <span>{tx("Kurulu", "Installed")}</span>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn quiet template-install-btn"
+                          disabled={busy || isInstalling}
+                          aria-busy={isInstalling}
+                          data-install-template-skill={tmpl.template_id}
+                          onClick={() => handleInstallTemplateSkill(tmpl)}
+                        >
+                          <span>
+                            {isInstalling
+                              ? tx("Kuruluyor…", "Installing…")
+                              : tx(
+                                  "Bu konunun özet yönergelerini de ekle",
+                                  "Also add summary guidance for this topic",
+                                )}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        ) : null}
+
+        <Reveal kind="more" label={tx("Sayfa okuma yöntemi", "Page reading mode")}>
         <div className="explore-field">
-          <label className="explore-field-label" htmlFor={fetchTierId}>
+          <label className="explore-field-label sr-only" htmlFor={fetchTierId}>
             {tx(
               "Sayfa okuma yöntemi (isteğe bağlı)",
               "Page reading mode (optional)",
@@ -654,6 +671,7 @@ export function ExploreCreatePanel({
                 )}
           </p>
         </div>
+        </Reveal>
 
         <div className="explore-actions">
           <button

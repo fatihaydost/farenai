@@ -205,7 +205,7 @@ describe("AppShell", () => {
     expect(within(main).getByTestId("workspace-body")).toHaveTextContent("İçerik alanı");
   });
 
-  it("uses theme-aware <picture> Set A brand logos in sidebar and mobile bar with zero manual theme toggle", () => {
+  it("carries a logo for each theme in the sidebar and mobile bar, with no theme toggle in the shell", () => {
     const { container } = render(
       <AppShell
         sources={MULTI_SOURCES}
@@ -220,29 +220,18 @@ describe("AppShell", () => {
     const sidebar = screen.getByRole("complementary", { name: "Gezinme" });
     const brandDiv = sidebar.querySelector(".brand");
     expect(brandDiv).not.toBeNull();
-    const sidebarPicture = brandDiv?.querySelector("picture");
-    expect(sidebarPicture).not.toBeNull();
-    const sidebarDarkSource = sidebarPicture?.querySelector("source");
-    const sidebarImg = sidebarPicture?.querySelector("img");
-    expect(sidebarDarkSource).toHaveAttribute("media", "(prefers-color-scheme: dark)");
-    expect(sidebarDarkSource).toHaveAttribute("srcset", "/brand/logo-dark.svg");
-    expect(sidebarImg).toHaveAttribute("src", "/brand/logo-light.svg");
-    expect(sidebarImg).toHaveAttribute("alt", "FarenAI");
-    expect(sidebarImg).toHaveAttribute("width", "103");
-    expect(sidebarImg).toHaveAttribute("height", "26");
-
-    const mobileBar = container.querySelector(".mbar");
-    expect(mobileBar).not.toBeNull();
-    const mobilePicture = mobileBar?.querySelector("picture");
-    expect(mobilePicture).not.toBeNull();
-    const mobileDarkSource = mobilePicture?.querySelector("source");
-    const mobileImg = mobilePicture?.querySelector("img");
-    expect(mobileDarkSource).toHaveAttribute("media", "(prefers-color-scheme: dark)");
-    expect(mobileDarkSource).toHaveAttribute("srcset", "/brand/symbol-dark.svg");
-    expect(mobileImg).toHaveAttribute("src", "/brand/symbol-light.svg");
-    expect(mobileImg).toHaveAttribute("alt", "FarenAI");
-    expect(mobileImg).toHaveAttribute("width", "33");
-    expect(mobileImg).toHaveAttribute("height", "24");
+    for (const [scope, name, width, height] of [
+      [brandDiv, "logo", "103", "26"],
+      [container.querySelector(".mbar"), "symbol", "33", "24"],
+    ] as const) {
+      for (const theme of ["light", "dark"]) {
+        const image = scope?.querySelector(`img.on-${theme}`);
+        expect(image).toHaveAttribute("src", `/brand/${name}-${theme}.svg`);
+        expect(image).toHaveAttribute("alt", "FarenAI");
+        expect(image).toHaveAttribute("width", width);
+        expect(image).toHaveAttribute("height", height);
+      }
+    }
 
     // Verify NO manual theme toggle exists anywhere in the shell
     const allButtons = screen.getAllByRole("button");
@@ -285,7 +274,7 @@ describe("AppShell", () => {
     expect(healthyBtn).toHaveAttribute("aria-current", "page");
     expect(healthyBtn?.querySelector(".ok svg.i")).not.toBeNull();
     expect(healthyBtn?.querySelector(".nm")).toHaveTextContent("Burs duyuruları");
-    expect(healthyBtn?.querySelector(".mt")).toHaveTextContent("Sağlıklı · 6 kayıt");
+    expect(healthyBtn?.querySelector(".mt")).toHaveTextContent("6 kayıt");
 
     // Suspect + stale source
     expect(suspectBtn).not.toHaveAttribute("aria-current");
@@ -581,7 +570,7 @@ describe("AppShell", () => {
 
     const nav = screen.getByRole("navigation", { name: "İzlenen kaynaklar" });
     const [largeBtn, suspectBtn] = within(nav).getAllByRole("button");
-    expect(largeBtn?.querySelector(".mt")).toHaveTextContent("Sağlıklı · 1.250 kayıt");
+    expect(largeBtn?.querySelector(".mt")).toHaveTextContent("1.250 kayıt");
     expect(suspectBtn?.querySelector(".mt")).toHaveTextContent("Şüpheli");
     expect(suspectBtn?.querySelector(".mt")?.textContent).toBe("Şüpheli");
     expect(container.querySelectorAll("[style]")).toHaveLength(0);
@@ -690,11 +679,11 @@ describe("AppShell", () => {
     const sidebar = screen.getByRole("complementary", { name: "Gezinme" });
     const addBtn = sidebar.querySelector<HTMLButtonElement>("button.nav-add");
     expect(addBtn).not.toBeNull();
-    expect(addBtn).toHaveTextContent("Kaynak ekle");
+    expect(addBtn).toHaveAccessibleName("Kaynak ekle");
     expect(addBtn?.querySelector("svg.i")).not.toBeNull();
     expect(addBtn).not.toHaveAttribute("aria-current");
 
-    // Directly below .nav-label
+    // In the same heading row as its section label
     const navLabel = sidebar.querySelector("p.nav-label");
     expect(navLabel?.nextElementSibling).toBe(addBtn);
 
@@ -987,7 +976,7 @@ describe("AppShell", () => {
     expect(btns[8]?.querySelector(".warn svg.i")).not.toBeNull();
   });
 
-  it("renders M3 Radarlar section above Kaynaklar with + Radar ekle, member count, paused/unread indicators, and aria-current='page'", () => {
+  it("renders the Gruplar section below Kaynaklar with + Group ekle, member count, paused/unread indicators, and aria-current='page'", () => {
     const onSelectRadar = vi.fn();
     const onOpenCreateRadar = vi.fn();
     const onSelectSource = vi.fn();
@@ -1031,15 +1020,15 @@ describe("AppShell", () => {
 
     const sidebar = screen.getByRole("complementary", { name: "Gezinme" });
     const labels = Array.from(sidebar.querySelectorAll("p.nav-label"));
-    expect(labels.map((el) => el.textContent)).toEqual(["Radarlar", "Kaynaklar"]);
+    expect(labels.map((el) => el.textContent)).toEqual(["Kaynaklar", "Gruplar"]);
 
-    const addRadarBtn = within(sidebar).getByRole("button", { name: "Radar ekle" });
+    const addRadarBtn = within(sidebar).getByRole("button", { name: "Grup ekle" });
     expect(addRadarBtn).toHaveClass("nav-add");
     expect(addRadarBtn).not.toHaveAttribute("aria-current");
     fireEvent.click(addRadarBtn);
     expect(onOpenCreateRadar).toHaveBeenCalledTimes(1);
 
-    const radarNav = within(sidebar).getByRole("navigation", { name: "Radarlar" });
+    const radarNav = within(sidebar).getByRole("navigation", { name: "Gruplar" });
     const radarBtns = within(radarNav).getAllByRole("button");
     expect(radarBtns).toHaveLength(2);
 
@@ -1067,7 +1056,7 @@ describe("AppShell", () => {
 
     // Topbar breadcrumb shows Radarlar / Burs Radarı
     const topbar = container.querySelector<HTMLElement>("header.topbar");
-    expect(topbar?.querySelector(".crumb")).toHaveTextContent("Radarlar");
+    expect(topbar?.querySelector(".crumb")).toHaveTextContent("Gruplar");
     expect(topbar?.querySelector(".crumb b")).toHaveTextContent("Burs Radarı");
 
     // Create-radar view highlights + Radar ekle
@@ -1089,11 +1078,11 @@ describe("AppShell", () => {
         <div>Yeni radar</div>
       </AppShell>,
     );
-    expect(within(sidebar).getByRole("button", { name: "Radar ekle" })).toHaveAttribute(
+    expect(within(sidebar).getByRole("button", { name: "Grup ekle" })).toHaveAttribute(
       "aria-current",
       "page",
     );
-    expect(topbar?.querySelector(".crumb b")).toHaveTextContent("Yeni radar ekle");
+    expect(topbar?.querySelector(".crumb b")).toHaveTextContent("Yeni grup ekle");
     expect(container.querySelectorAll("[style]")).toHaveLength(0);
   });
 
@@ -1157,11 +1146,11 @@ describe("AppShell", () => {
     });
     expect(activeDesktopBtn).toHaveAttribute("aria-current", "page");
     expect(activeDesktopBtn.querySelector(".topbar-alerts-badge")).toBeNull();
-    expect(topbar?.querySelector(".crumb b")).toHaveTextContent("Web Uyarıları");
-    expect(mobileBar?.querySelector("button.switch")).toHaveTextContent("Web Uyarıları");
+    expect(topbar?.querySelector(".crumb b")).toHaveTextContent("Uyarılar");
+    expect(mobileBar?.querySelector("button.switch")).toHaveTextContent("Uyarılar");
   });
 
-  it("renders valid mobile switcher ARIA with separate Radarlar & Kaynaklar listboxes and + Radar ekle / + Kaynak ekle outside listbox", () => {
+  it("renders valid mobile switcher ARIA with separate Gruplar & Kaynaklar listboxes and + Group ekle / + Kaynak ekle outside listbox", () => {
     const onSelectRadar = vi.fn();
     const onOpenCreateRadar = vi.fn();
     const onStartCreate = vi.fn();
@@ -1192,7 +1181,7 @@ describe("AppShell", () => {
     expect(switchBtn).toHaveTextContent("Burs Radarı");
     fireEvent.click(switchBtn);
 
-    const radarsListbox = screen.getByRole("listbox", { name: "Radarlar" });
+    const radarsListbox = screen.getByRole("listbox", { name: "Gruplar" });
     const sourcesListbox = screen.getByRole("listbox", { name: "İzlenen kaynaklar" });
 
     // Every direct child of BOTH listboxes must strictly have role="option"
@@ -1212,7 +1201,7 @@ describe("AppShell", () => {
     expect(sourcesListbox.contains(addWrap)).toBe(false);
 
     const mobileAddRadar = within(addWrap as HTMLElement).getByRole("button", {
-      name: "Radar ekle",
+      name: "Grup ekle",
     });
     const mobileAddSource = within(addWrap as HTMLElement).getByRole("button", {
       name: "Kaynak ekle",
@@ -1226,7 +1215,7 @@ describe("AppShell", () => {
 
     // Reopen and select radar option
     fireEvent.click(switchBtn);
-    fireEvent.click(within(screen.getByRole("listbox", { name: "Radarlar" })).getByRole("option"));
+    fireEvent.click(within(screen.getByRole("listbox", { name: "Gruplar" })).getByRole("option"));
     expect(onSelectRadar).toHaveBeenCalledWith("rad_burs");
   });
 
@@ -1264,12 +1253,12 @@ describe("AppShell", () => {
     const nav = screen.getByRole("navigation", { name: "İzlenen kaynaklar" });
     const [schedBtn, errBtn] = within(nav).getAllByRole("button");
     expect(schedBtn?.querySelector(".mt")).toHaveTextContent(
-      "Sağlıklı · 5 kayıt · Her 30 dakika",
+      "5 kayıt · Her 30 dakika",
     );
     expect(errBtn?.querySelector(".mt")).toHaveTextContent("Erişim hatası (2) · 3 kayıt");
   });
 
-  it("focuses Radar options via ArrowDown/ArrowUp on mobile switch button when viewing a Radar or when sources is empty", () => {
+  it("focuses Group options via ArrowDown/ArrowUp on mobile switch button when viewing a Group or when sources is empty", () => {
     const radars: readonly RadarSummaryDTO[] = [
       makeRadar({ radar_id: "rad_burs", name: "Burs Radarı" }),
       makeRadar({ radar_id: "rad_hibe", name: "Hibe Radarı" }),
@@ -1295,7 +1284,7 @@ describe("AppShell", () => {
     const switchBtn = container.querySelector<HTMLButtonElement>(".mbar button.switch")!;
     fireEvent.keyDown(switchBtn, { key: "ArrowDown" });
 
-    const radarListbox = screen.getByRole("listbox", { name: "Radarlar" });
+    const radarListbox = screen.getByRole("listbox", { name: "Gruplar" });
     const radarOptions = within(radarListbox).getAllByRole("option");
     expect(document.activeElement).toBe(radarOptions[1]);
 
@@ -1331,7 +1320,7 @@ describe("AppShell", () => {
     const emptySourcesSwitch = container.querySelector<HTMLButtonElement>(".mbar button.switch")!;
     fireEvent.keyDown(emptySourcesSwitch, { key: "ArrowUp" });
     const emptyRadarOptions = within(
-      screen.getByRole("listbox", { name: "Radarlar" }),
+      screen.getByRole("listbox", { name: "Gruplar" }),
     ).getAllByRole("option");
     expect(document.activeElement).toBe(emptyRadarOptions[1]);
   });

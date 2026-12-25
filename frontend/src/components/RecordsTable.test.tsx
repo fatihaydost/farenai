@@ -1132,7 +1132,7 @@ describe("RecordsToolbar", () => {
     render(<LiveRecordsHarness />);
 
     const getRowKeys = () =>
-      Array.from(screen.getByRole("table").querySelectorAll("tbody tr")).map(
+      Array.from(screen.getByRole("table").querySelectorAll("tbody tr[data-record-key]")).map(
         (tr) => tr.getAttribute("data-record-key"),
       );
 
@@ -1160,6 +1160,54 @@ describe("RecordsToolbar", () => {
     expect(screen.queryByRole("table")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Filtreyi temizle" }));
     expect(getRowKeys()).toHaveLength(5);
+  });
+
+  it("keeps records that left in an earlier check out of Tümü but reachable", () => {
+    const detail = makeSourceDetail();
+    const quiet = deriveLatestRunDiffs([], detail.last_run_at, null);
+    const options = { query: "", latestRunDiffs: quiet, schema: detail.record_schema };
+
+    const all = filterRecords(V2_RECORDS, { ...options, filter: "all" });
+    expect(all).toHaveLength(4);
+    expect(all.every((record) => record.status === "active")).toBe(true);
+    expect(
+      filterRecords(V2_RECORDS, { ...options, filter: "gone" }).map((r) => r.record_key),
+    ).toEqual(["SCH-2026-06"]);
+    expect(deriveRecordsFilterCounts(V2_RECORDS, quiet)).toEqual({ all: 4, changed: 0, gone: 1 });
+  });
+
+  it("sorts by a column in both directions and returns to page order", () => {
+    const detail = makeSourceDetail();
+    const records = V2_RECORDS.filter((record) => record.status === "active");
+    const diffs = deriveLatestRunDiffs([], detail.last_run_at, null);
+    render(
+      <RecordsTable
+        detail={detail}
+        records={records}
+        latestRunDiffs={diffs}
+        operationalState={deriveSourceOperationalState(detail, [], "connected")}
+        now={FIXED_NOW}
+      />,
+    );
+    const table = screen.getByRole("table");
+    const stipends = () =>
+      Array.from(table.querySelectorAll("tr[data-record-key]")).map(
+        (tr) =>
+          records.find((r) => r.record_key === tr.getAttribute("data-record-key"))?.data["stipend"],
+      );
+    const numbers = records.map((record) => Number(record.data["stipend"]));
+    const header = within(table).getByRole("columnheader", { name: "Tutar" });
+    const sort = within(header).getByRole("button");
+
+    fireEvent.click(sort);
+    expect(header).toHaveAttribute("aria-sort", "descending");
+    expect(stipends()).toEqual([...numbers].sort((a, b) => b - a));
+    fireEvent.click(sort);
+    expect(header).toHaveAttribute("aria-sort", "ascending");
+    expect(stipends()).toEqual([...numbers].sort((a, b) => a - b));
+    fireEvent.click(sort);
+    expect(header).not.toHaveAttribute("aria-sort");
+    expect(stipends()).toEqual(numbers);
   });
 
   it("hides Şimdi kontrol et in pre-first-run empty state when graduation_state === 'exploring' (C5)", () => {

@@ -70,7 +70,7 @@ afterEach(() => {
 });
 
 describe("M6a SettingsView MCP tab, 5-tab a11y, secrets mcp_token & default-deny runner", () => {
-  it("navigates all 5 Settings tabs with ArrowRight/ArrowLeft/Home/End and shows MCP secret refs", async () => {
+  it("navigates all 6 Settings sections with ArrowRight/ArrowLeft/Home/End and shows MCP secret refs", async () => {
     const secretsList: SecretMetadataDTO[] = [
       makeSecret({
         secret_id: "sec_1",
@@ -138,11 +138,23 @@ describe("M6a SettingsView MCP tab, 5-tab a11y, secrets mcp_token & default-deny
       </LocaleProvider>,
     );
 
-    const secretsTab = screen.getByRole("tab", { name: /Secrets/i });
-    const modelsTab = screen.getByRole("tab", { name: /Models/i });
-    const mcpTab = screen.getByRole("tab", { name: /MCP Servers/i });
-    const skillsTab = screen.getByRole("tab", { name: /Skills/i });
-    const prefsTab = screen.getByRole("tab", { name: /Preferences/i });
+    const [generalTab, prefsTab, modelsTab, secretsTab, mcpTab, skillsTab] = [
+      "General",
+      "Notifications",
+      "AI models",
+      "Site sign-ins",
+      "Tool connections",
+      "Skills",
+    ].map((name) => screen.getByRole("tab", { name })) as [
+      HTMLElement,
+      HTMLElement,
+      HTMLElement,
+      HTMLElement,
+      HTMLElement,
+      HTMLElement,
+    ];
+    expect(generalTab).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(secretsTab);
 
     await waitFor(() => {
       expect(screen.getByText("catalog_mcp_token")).toBeInTheDocument();
@@ -153,28 +165,23 @@ describe("M6a SettingsView MCP tab, 5-tab a11y, secrets mcp_token & default-deny
     expect(within(secretCard).getByText("MCP Token")).toBeInTheDocument();
     expect(within(secretCard).getByText("1 MCP")).toBeInTheDocument();
 
-    // 5-tab ArrowRight cycle: secrets -> models -> mcp -> skills -> preferences -> secrets
-    fireEvent.keyDown(secretsTab, { key: "ArrowRight" });
-    expect(modelsTab).toHaveAttribute("aria-selected", "true");
-    fireEvent.keyDown(modelsTab, { key: "ArrowRight" });
+    // Down and Right walk the list and wrap; Up and Left walk back
+    fireEvent.keyDown(secretsTab, { key: "ArrowDown" });
     expect(mcpTab).toHaveAttribute("aria-selected", "true");
     fireEvent.keyDown(mcpTab, { key: "ArrowRight" });
     expect(skillsTab).toHaveAttribute("aria-selected", "true");
-    fireEvent.keyDown(skillsTab, { key: "ArrowRight" });
+    fireEvent.keyDown(skillsTab, { key: "ArrowDown" });
+    expect(generalTab).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(generalTab, { key: "ArrowDown" });
     expect(prefsTab).toHaveAttribute("aria-selected", "true");
-    fireEvent.keyDown(prefsTab, { key: "ArrowRight" });
-    expect(secretsTab).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(prefsTab, { key: "ArrowDown" });
+    expect(modelsTab).toHaveAttribute("aria-selected", "true");
 
-    // End -> preferences, ArrowLeft -> skills -> mcp
-    fireEvent.keyDown(secretsTab, { key: "End" });
-    expect(prefsTab).toHaveAttribute("aria-selected", "true");
-    fireEvent.keyDown(prefsTab, { key: "ArrowLeft" });
+    fireEvent.keyDown(modelsTab, { key: "End" });
     expect(skillsTab).toHaveAttribute("aria-selected", "true");
-    fireEvent.keyDown(skillsTab, { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(skillsTab);
+    fireEvent.keyDown(skillsTab, { key: "ArrowUp" });
     expect(mcpTab).toHaveAttribute("aria-selected", "true");
-    expect(
-      document.querySelector('[data-mcp-default-deny-banner="true"]'),
-    ).toBeInTheDocument();
 
     // Secret dropdown in MCP add form excludes cookie secrets!
     const mcpSecretSelect = screen.getByLabelText(
@@ -201,7 +208,7 @@ describe("M6a SettingsView MCP tab, 5-tab a11y, secrets mcp_token & default-deny
     ).not.toBeInTheDocument();
 
     fireEvent.keyDown(mcpTab, { key: "Home" });
-    expect(secretsTab).toHaveAttribute("aria-selected", "true");
+    expect(generalTab).toHaveAttribute("aria-selected", "true");
   });
 
   it("discovers tools default-deny, saves read_only policy, tests tool, and deletes server in TR & EN", async () => {
@@ -318,12 +325,15 @@ describe("M6a SettingsView MCP tab, 5-tab a11y, secrets mcp_token & default-deny
       </LocaleProvider>,
     );
 
-    const mcpTab = screen.getByRole("tab", { name: /MCP Sunucuları/i });
+    const mcpTab = screen.getByRole("tab", { name: "Araç bağlantıları" });
     fireEvent.click(mcpTab);
 
     await waitFor(() => {
       expect(screen.getByText("Catalog MCP")).toBeInTheDocument();
     });
+    expect(
+      document.querySelector('[data-mcp-default-deny-banner="true"]'),
+    ).toBeInTheDocument();
 
     // Discover tools
     fireEvent.click(screen.getByRole("button", { name: /Araçları keşfet/i }));

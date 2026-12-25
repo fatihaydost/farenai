@@ -26,8 +26,8 @@ import {
   CheckCircleIcon,
   FileTextIcon,
   PlusIcon,
-  ShieldCheckIcon,
 } from "./Icons";
+import { Reveal } from "./Reveal";
 
 type RadarSummaryDTO = components["schemas"]["RadarSummaryDTO"];
 
@@ -387,20 +387,7 @@ export function SkillsTab({ radars = [], now }: SkillsTabProps) {
   };
 
   return (
-    <div className="settings-section" data-skills-tab="true">
-      <div
-        className="state-banner state-banner--info"
-        data-skills-info-banner="true"
-      >
-        <ShieldCheckIcon />
-        <p className="state-banner-text">
-          {tx(
-            "Etkin yetenekler, değişiklik özetlerine sizin yazdığınız öncelik ve değerlendirme kurallarını ekler. Değişiklik olmayan kontrollerde sıfır yapay zekâ çağrısı yapılır ($0).",
-            "Enabled skills add your own guidance and prioritization rules to change summaries. Unchanged checks still make zero AI calls ($0).",
-          )}
-        </p>
-      </div>
-
+    <div className="settings-stack" data-skills-tab="true">
       {error ? (
         <div className="state-banner state-banner--danger" role="alert">
           <AlertOctagonIcon />
@@ -415,231 +402,6 @@ export function SkillsTab({ radars = [], now }: SkillsTabProps) {
         </div>
       ) : null}
 
-      <form
-        className="xray-card settings-form"
-        data-skill-create-form="true"
-        onSubmit={handleCreate}
-      >
-        <h2 className="xray-section-title">
-          {tx("Yeni yetenek ekle", "Add new skill")}
-        </h2>
-
-        <div className="settings-form-grid">
-          <div className="xray-field">
-            <label className="xray-label" htmlFor={addNameId}>
-              {tx("Yetenek adı", "Skill name")}
-            </label>
-            <input
-              id={addNameId}
-              type="text"
-              className="xray-input"
-              maxLength={120}
-              value={newName}
-              placeholder={tx(
-                "ör. Burs Önceliklendirme",
-                "e.g. Scholarship Priority",
-              )}
-              onChange={(e) => handleNameChange(e.target.value)}
-            />
-          </div>
-
-          <div className="xray-field">
-            <label className="xray-label" htmlFor={addSlugId}>
-              {tx("Kısa ad (slug)", "Slug")}
-            </label>
-            <input
-              id={addSlugId}
-              type="text"
-              className="xray-input"
-              maxLength={64}
-              value={newSlug}
-              placeholder="scholarship-priority"
-              onChange={(e) => {
-                setSlugTouched(true);
-                setNewSlug(e.target.value);
-              }}
-            />
-          </div>
-        </div>
-
-        <div className="settings-form-grid">
-          <div className="xray-field">
-            <label className="xray-label" htmlFor={addDescId}>
-              {tx("Kısa açıklama (isteğe bağlı)", "Short description (optional)")}
-            </label>
-            <input
-              id={addDescId}
-              type="text"
-              className="xray-input"
-              maxLength={500}
-              value={newDesc}
-              placeholder={tx(
-                "Son tarihi yaklaşan ilanları öne çıkar",
-                "Highlight upcoming deadlines first",
-              )}
-              onChange={(e) => setNewDesc(e.target.value)}
-            />
-          </div>
-
-          <div className="xray-field">
-            <label className="xray-label" htmlFor={addScopeId}>
-              {tx("Kapsam", "Scope")}
-            </label>
-            <select
-              id={addScopeId}
-              className="xray-select"
-              value={newScopeRadarId}
-              onChange={(e) => setNewScopeRadarId(e.target.value)}
-            >
-              <option value="">
-                {tx("Tüm çalışma alanı", "All workspace")}
-              </option>
-              {radars.map((radar) => (
-                <option key={radar.radar_id} value={radar.radar_id}>
-                  {radar.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        <div className="xray-field">
-          <label className="xray-label" htmlFor={addTagsId}>
-            {tx(
-              "Etiketler (virgülle ayrılmış, en fazla 10)",
-              "Tags (comma-separated, up to 10)",
-            )}
-          </label>
-          <input
-            id={addTagsId}
-            type="text"
-            className="xray-input"
-            value={newTags}
-            placeholder="grants, deadlines"
-            onChange={(e) => setNewTags(e.target.value)}
-          />
-        </div>
-
-        <div className="xray-field">
-          <label className="xray-label" htmlFor={addInstrId}>
-            {tx("Yetenek talimatları (Markdown)", "Skill instructions (Markdown)")}
-          </label>
-          <textarea
-            id={addInstrId}
-            className="mcp-args-textarea"
-            rows={4}
-            maxLength={4000}
-            value={newInstructions}
-            placeholder={tx(
-              "Son başvuru tarihi 14 günden az kalan bursları yüksek öncelik olarak işaretle.",
-              "Flag scholarships closing within 14 days as high priority.",
-            )}
-            onChange={(e) => setNewInstructions(e.target.value)}
-          />
-        </div>
-
-        <div className="mcp-checkbox-row">
-          <input
-            id={addEnabledId}
-            type="checkbox"
-            checked={newEnabled}
-            onChange={(e) => setNewEnabled(e.target.checked)}
-          />
-          <label className="xray-label" htmlFor={addEnabledId}>
-            {tx("Yetenek etkin", "Skill enabled")}
-          </label>
-        </div>
-
-        <div className="skills-form-actions">
-          <button type="submit" className="btn primary" disabled={creating}>
-            <PlusIcon />
-            <span>
-              {creating
-                ? tx("Kaydediliyor…", "Saving…")
-                : tx("Yetenek ekle", "Add skill")}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            className="btn"
-            aria-expanded={importOpen}
-            data-toggle-skill-import="true"
-            onClick={() => setImportOpen((open) => !open)}
-          >
-            <FileTextIcon />
-            <span>{tx("Markdown içe aktar", "Import Markdown")}</span>
-          </button>
-        </div>
-      </form>
-
-      {importOpen ? (
-        <form
-          className="xray-card settings-form"
-          data-skill-import-form="true"
-          onSubmit={handleImport}
-        >
-          <h2 className="xray-section-title">
-            {tx("Markdown yetenek içe aktar", "Import Markdown skill")}
-          </h2>
-
-          <div className="xray-field">
-            <label className="xray-label" htmlFor={importScopeId}>
-              {tx("Kapsam", "Scope")}
-            </label>
-            <select
-              id={importScopeId}
-              className="xray-select"
-              value={importScopeRadarId}
-              onChange={(e) => setImportScopeRadarId(e.target.value)}
-            >
-              <option value="">
-                {tx("Tüm çalışma alanı", "All workspace")}
-              </option>
-              {radars.map((radar) => (
-                <option key={radar.radar_id} value={radar.radar_id}>
-                  {radar.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="xray-field">
-            <label className="xray-label" htmlFor={importMdId}>
-              {tx(
-                "YAML ön-bilgili Markdown belgesi (<= 8 KB)",
-                "Markdown document with YAML frontmatter (<= 8 KB)",
-              )}
-            </label>
-            <textarea
-              id={importMdId}
-              className="mcp-args-textarea"
-              rows={7}
-              spellCheck={false}
-              value={importMarkdownText}
-              onChange={(e) => setImportMarkdownText(e.target.value)}
-            />
-          </div>
-
-          <div className="skills-form-actions">
-            <button type="submit" className="btn primary" disabled={importing}>
-              <span>
-                {importing
-                  ? tx("İçe aktarılıyor…", "Importing…")
-                  : tx("Belgeyi içe aktar", "Import document")}
-              </span>
-            </button>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => setImportOpen(false)}
-            >
-              <span>{tx("Vazgeç", "Cancel")}</span>
-            </button>
-          </div>
-        </form>
-      ) : null}
-
       <div className="settings-list" data-skills-list="true">
         {loading && skills.length === 0 ? (
           <p className="xray-muted">
@@ -648,8 +410,8 @@ export function SkillsTab({ radars = [], now }: SkillsTabProps) {
         ) : skills.length === 0 ? (
           <p className="xray-muted">
             {tx(
-              "Henüz kullanıcı tanımlı yetenek yok.",
-              "No user-defined skills yet.",
+              "Henüz yetenek yok. Örnek: “Son tarihi 14 günden az kalan bursları öne al.”",
+              "No skills yet. Example: “Put scholarships that close within 14 days first.”",
             )}
           </p>
         ) : (
@@ -668,7 +430,7 @@ export function SkillsTab({ radars = [], now }: SkillsTabProps) {
             return (
               <article
                 key={skill.skill_id}
-                className="xray-card skill-card"
+                className="list-item skill-card"
                 data-skill-slug={skill.slug}
               >
                 <div className="skill-card-head">
@@ -917,6 +679,229 @@ export function SkillsTab({ radars = [], now }: SkillsTabProps) {
           })
         )}
       </div>
+
+      <Reveal label={tx("Yeni yetenek ekle", "Add a skill")}>
+      <form
+        className="settings-form"
+        data-skill-create-form="true"
+        onSubmit={handleCreate}
+      >
+        <div className="settings-form-grid">
+          <div className="xray-field">
+            <label className="xray-label" htmlFor={addNameId}>
+              {tx("Yetenek adı", "Skill name")}
+            </label>
+            <input
+              id={addNameId}
+              type="text"
+              className="xray-input"
+              maxLength={120}
+              value={newName}
+              placeholder={tx(
+                "ör. Burs Önceliklendirme",
+                "e.g. Scholarship Priority",
+              )}
+              onChange={(e) => handleNameChange(e.target.value)}
+            />
+          </div>
+
+          <div className="xray-field">
+            <label className="xray-label" htmlFor={addSlugId}>
+              {tx("Kısa ad (slug)", "Slug")}
+            </label>
+            <input
+              id={addSlugId}
+              type="text"
+              className="xray-input"
+              maxLength={64}
+              value={newSlug}
+              placeholder="scholarship-priority"
+              onChange={(e) => {
+                setSlugTouched(true);
+                setNewSlug(e.target.value);
+              }}
+            />
+          </div>
+        </div>
+
+        <div className="settings-form-grid">
+          <div className="xray-field">
+            <label className="xray-label" htmlFor={addDescId}>
+              {tx("Kısa açıklama (isteğe bağlı)", "Short description (optional)")}
+            </label>
+            <input
+              id={addDescId}
+              type="text"
+              className="xray-input"
+              maxLength={500}
+              value={newDesc}
+              placeholder={tx(
+                "Son tarihi yaklaşan ilanları öne çıkar",
+                "Highlight upcoming deadlines first",
+              )}
+              onChange={(e) => setNewDesc(e.target.value)}
+            />
+          </div>
+
+          <div className="xray-field">
+            <label className="xray-label" htmlFor={addScopeId}>
+              {tx("Kapsam", "Scope")}
+            </label>
+            <select
+              id={addScopeId}
+              className="xray-select"
+              value={newScopeRadarId}
+              onChange={(e) => setNewScopeRadarId(e.target.value)}
+            >
+              <option value="">
+                {tx("Tüm çalışma alanı", "All workspace")}
+              </option>
+              {radars.map((radar) => (
+                <option key={radar.radar_id} value={radar.radar_id}>
+                  {radar.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="xray-field">
+          <label className="xray-label" htmlFor={addTagsId}>
+            {tx(
+              "Etiketler (virgülle ayrılmış, en fazla 10)",
+              "Tags (comma-separated, up to 10)",
+            )}
+          </label>
+          <input
+            id={addTagsId}
+            type="text"
+            className="xray-input"
+            value={newTags}
+            placeholder="grants, deadlines"
+            onChange={(e) => setNewTags(e.target.value)}
+          />
+        </div>
+
+        <div className="xray-field">
+          <label className="xray-label" htmlFor={addInstrId}>
+            {tx("Yetenek talimatları (Markdown)", "Skill instructions (Markdown)")}
+          </label>
+          <textarea
+            id={addInstrId}
+            className="mcp-args-textarea"
+            rows={4}
+            maxLength={4000}
+            value={newInstructions}
+            placeholder={tx(
+              "Son başvuru tarihi 14 günden az kalan bursları yüksek öncelik olarak işaretle.",
+              "Flag scholarships closing within 14 days as high priority.",
+            )}
+            onChange={(e) => setNewInstructions(e.target.value)}
+          />
+        </div>
+
+        <div className="mcp-checkbox-row">
+          <input
+            id={addEnabledId}
+            type="checkbox"
+            checked={newEnabled}
+            onChange={(e) => setNewEnabled(e.target.checked)}
+          />
+          <label className="xray-label" htmlFor={addEnabledId}>
+            {tx("Yetenek etkin", "Skill enabled")}
+          </label>
+        </div>
+
+        <div className="skills-form-actions">
+          <button type="submit" className="btn primary" disabled={creating}>
+            <PlusIcon />
+            <span>
+              {creating
+                ? tx("Kaydediliyor…", "Saving…")
+                : tx("Yetenek ekle", "Add skill")}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className="btn"
+            aria-expanded={importOpen}
+            data-toggle-skill-import="true"
+            onClick={() => setImportOpen((open) => !open)}
+          >
+            <FileTextIcon />
+            <span>{tx("Markdown içe aktar", "Import Markdown")}</span>
+          </button>
+        </div>
+      </form>
+
+      {importOpen ? (
+        <form
+          className="settings-form"
+          data-skill-import-form="true"
+          onSubmit={handleImport}
+        >
+          <h2 className="xray-section-title">
+            {tx("Markdown yetenek içe aktar", "Import Markdown skill")}
+          </h2>
+
+          <div className="xray-field">
+            <label className="xray-label" htmlFor={importScopeId}>
+              {tx("Kapsam", "Scope")}
+            </label>
+            <select
+              id={importScopeId}
+              className="xray-select"
+              value={importScopeRadarId}
+              onChange={(e) => setImportScopeRadarId(e.target.value)}
+            >
+              <option value="">
+                {tx("Tüm çalışma alanı", "All workspace")}
+              </option>
+              {radars.map((radar) => (
+                <option key={radar.radar_id} value={radar.radar_id}>
+                  {radar.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="xray-field">
+            <label className="xray-label" htmlFor={importMdId}>
+              {tx(
+                "YAML ön-bilgili Markdown belgesi (<= 8 KB)",
+                "Markdown document with YAML frontmatter (<= 8 KB)",
+              )}
+            </label>
+            <textarea
+              id={importMdId}
+              className="mcp-args-textarea"
+              rows={7}
+              spellCheck={false}
+              value={importMarkdownText}
+              onChange={(e) => setImportMarkdownText(e.target.value)}
+            />
+          </div>
+
+          <div className="skills-form-actions">
+            <button type="submit" className="btn primary" disabled={importing}>
+              <span>
+                {importing
+                  ? tx("İçe aktarılıyor…", "Importing…")
+                  : tx("Belgeyi içe aktar", "Import document")}
+              </span>
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setImportOpen(false)}
+            >
+              <span>{tx("Vazgeç", "Cancel")}</span>
+            </button>
+          </div>
+        </form>
+      ) : null}
+      </Reveal>
     </div>
   );
 }

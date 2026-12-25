@@ -17,7 +17,6 @@ import {
   AlertOctagonIcon,
   AlertTriangleIcon,
   BellIcon,
-  CheckCircleIcon,
   ExternalLinkIcon,
   FlagIcon,
   RadarIcon,
@@ -89,6 +88,12 @@ function renderSeverityBadge(
         </span>
       );
   }
+}
+
+/** "30 yeni, 30 kaldırıldı" in brackets after a title that already says so adds nothing. */
+function repeatsTitle(title: string, body: string): boolean {
+  const counts = /^[^.]*\(([^)]+)\)\.?$/.exec(body.trim())?.[1];
+  return counts !== undefined && title.includes(counts);
 }
 
 export function AlertsPanel({
@@ -221,7 +226,7 @@ export function AlertsPanel({
       <header className="page-head alerts-head">
         <div className="grow">
           <div className="alerts-title-row">
-            <h1 id={headingId}>{tx("Web Uyarıları", "Web Alerts")}</h1>
+            <h1 id={headingId}>{tx("Uyarılar", "Alerts")}</h1>
             <span
               className={
                 safeUnreadCount > 0
@@ -283,9 +288,10 @@ export function AlertsPanel({
           </button>
         </div>
 
+        {radars.length > 0 ? (
         <div className="alerts-radar-filter">
           <label className="alerts-filter-label" htmlFor={radarSelectId}>
-            {tx("Radar filtresi", "Radar filter")}
+            {tx("Grup filtresi", "Group filter")}
           </label>
           <select
             id={radarSelectId}
@@ -299,7 +305,7 @@ export function AlertsPanel({
               });
             }}
           >
-            <option value="">{tx("Tüm radarlar", "All radars")}</option>
+            <option value="">{tx("Tüm gruplar", "All groups")}</option>
             {radars.map((radar) => (
               <option key={radar.radar_id} value={radar.radar_id}>
                 {radar.name}
@@ -307,6 +313,7 @@ export function AlertsPanel({
             ))}
           </select>
         </div>
+        ) : null}
       </div>
 
       {normalizedError !== null ? (
@@ -375,7 +382,7 @@ export function AlertsPanel({
           </p>
         </div>
       ) : (
-        <ul className="alerts-list" aria-label={tx("Web uyarıları listesi", "Web alerts list")}>
+        <ul className="alerts-list" aria-label={tx("Uyarı listesi", "Alert list")}>
           {alerts.map((alert) => {
             const isUnread =
               alert.read_at === null || alert.read_at === undefined;
@@ -451,7 +458,9 @@ export function AlertsPanel({
                 </div>
 
                 <h2 className="alert-title">{alert.title}</h2>
-                <p className="alert-body">{alert.body}</p>
+                {repeatsTitle(alert.title, alert.body) ? null : (
+                  <p className="alert-body">{alert.body}</p>
+                )}
 
                 {safeLinks.length > 0 ? (
                   <div className="alert-links">
@@ -521,7 +530,7 @@ export function AlertsPanel({
                       className="btn quiet"
                       onClick={() => onOpenRadar(alert.radar_id as string)}
                     >
-                      {tx("Radarı aç", "Open radar")}
+                      {tx("Grubu aç", "Open group")}
                     </button>
                   ) : null}
 
@@ -544,12 +553,7 @@ export function AlertsPanel({
                         </button>
                       );
                     })()
-                  ) : (
-                    <span className="alert-read-state">
-                      <CheckCircleIcon />
-                      <span>{tx("Okundu", "Read")}</span>
-                    </span>
-                  )}
+                  ) : null}
                 </div>
               </li>
             );

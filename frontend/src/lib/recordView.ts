@@ -34,6 +34,16 @@ const KNOWN_FIELD_LABELS: Record<Locale, Readonly<Record<string, string>>> = {
     deadline: "Son başvuru",
     stipend: "Tutar",
     url: "Bağlantı",
+    score: "Puan",
+    date: "Tarih",
+    time: "Saat",
+    price: "Fiyat",
+    author: "Yazar",
+    category: "Kategori",
+    location: "Konum",
+    description: "Açıklama",
+    summary: "Özet",
+    status: "Durum",
   },
   en: {
     id: "ID",
@@ -211,7 +221,13 @@ export function getFieldLabel(
   } else {
     if (
       typeof fieldOrName.label === "string" &&
-      fieldOrName.label.trim().length > 0
+      fieldOrName.label.trim().length > 0 &&
+      // "Score" for `score` is the field name again, not a label someone chose.
+      !(
+        KNOWN_FIELD_LABELS[locale][fieldOrName.name] !== undefined &&
+        fieldOrName.label.trim().toLowerCase() ===
+          fieldOrName.name.replace(/[_-]+/g, " ").toLowerCase()
+      )
     ) {
       return fieldOrName.label.trim();
     }
@@ -757,6 +773,12 @@ function recordMatchesQuery(
   return false;
 }
 
+function isFreshlyGone(record: RecordDTO, diffs: LatestRunDiffs): boolean {
+  return (
+    diffs.isFromLatestRun && diffs.byRecordKey[record.record_key]?.kind === "gone"
+  );
+}
+
 /**
  * Filters records by mode ("all" | "changed" | "gone") and Turkish case-insensitive search.
  * Under C1, "changed" returns [] whenever latestRunDiffs.isFromLatestRun is false.
@@ -781,6 +803,10 @@ export function filterRecords(
       if (diff === undefined || (diff.kind !== "new" && diff.kind !== "changed")) {
         return false;
       }
+    } else if (record.status === "gone" && !isFreshlyGone(record, latestRunDiffs)) {
+      // "All" means what is on the page now. Records that left in an earlier check stay
+      // reachable through the "gone" filter instead of mixing with current ones.
+      return false;
     }
 
     if (normalizedQuery.length === 0) {
@@ -1117,7 +1143,7 @@ export type GraduationBadgeSource = Pick<
 
 /**
  * Derives localized graduation badge labels per M2c D1 & strict D2:
- * "Otomatik ($0)" / "Auto ($0)" is shown ONLY when graduation_state === "scripted" AND extractor_kind === "code".
+ * "Yapay zekâsız ($0)" / "No AI ($0)" is shown ONLY when graduation_state === "scripted" AND extractor_kind === "code".
  */
 export function getGraduationBadgeLabelTr(
   source: GraduationBadgeSource,
@@ -1128,7 +1154,7 @@ export function getGraduationBadgeLabelTr(
       return `${tx("Doğrulama", "Verifying", locale)} ${source.probation_verified_runs}/${source.probation_required_runs}`;
     case "scripted":
       return source.extractor_kind === "code"
-        ? tx("Otomatik ($0)", "Auto ($0)", locale)
+        ? tx("Yapay zekâsız ($0)", "No AI ($0)", locale)
         : null;
     case "exploring": {
       if (source.latest_explore_state === "running") {
@@ -1334,8 +1360,8 @@ export function localizeApiErrorDetailTr(
   if (normalized.length > 0) {
     if (/radar batch run is already in progress/i.test(normalized)) {
       return tx(
-        "Bu radar için kontrol zaten sürüyor.",
-        "A check is already running for this radar.",
+        "Bu grup için kontrol zaten sürüyor.",
+        "A check is already running for this group.",
         locale,
       );
     }
@@ -1345,8 +1371,8 @@ export function localizeApiErrorDetailTr(
       )
     ) {
       return tx(
-        "Toplu kontrol sürerken radar düzenlenemez.",
-        "Cannot edit this radar while a batch check is running.",
+        "Toplu kontrol sürerken grup düzenlenemez.",
+        "Cannot edit this group while a batch check is running.",
         locale,
       );
     }
@@ -1356,8 +1382,8 @@ export function localizeApiErrorDetailTr(
       )
     ) {
       return tx(
-        "Toplu kontrol sürerken radar silinemez.",
-        "Cannot delete this radar while a batch check is running.",
+        "Toplu kontrol sürerken grup silinemez.",
+        "Cannot delete this group while a batch check is running.",
         locale,
       );
     }
@@ -1367,8 +1393,8 @@ export function localizeApiErrorDetailTr(
       )
     ) {
       return tx(
-        "İlgili radarda toplu kontrol sürerken kaynak üyeliği değiştirilemez.",
-        "Cannot change source membership while the radar has an active check.",
+        "İlgili grupta toplu kontrol sürerken kaynak üyeliği değiştirilemez.",
+        "Cannot change source membership while the group has an active check.",
         locale,
       );
     }
@@ -1391,7 +1417,7 @@ export function localizeApiErrorDetailTr(
       );
     }
     if (/radar not found/i.test(normalized)) {
-      return tx("Seçili radar bulunamadı.", "Selected radar was not found.", locale);
+      return tx("Seçili grup bulunamadı.", "Selected group was not found.", locale);
     }
     if (/source not found/i.test(normalized)) {
       return tx(
@@ -2130,8 +2156,8 @@ export function formatSkillErrorMessage(
     }
     if (status === 404 && /radar/i.test(normalized)) {
       return tx(
-        "Seçilen radar bulunamadı.",
-        "The selected radar was not found.",
+        "Seçilen grup bulunamadı.",
+        "The selected group was not found.",
         locale,
       );
     }
@@ -2204,8 +2230,8 @@ export function formatPreferenceErrorMessage(
   if (status === 404) {
     if (normalized && /radar/i.test(normalized)) {
       return tx(
-        "Seçilen radar bulunamadı.",
-        "Selected radar was not found.",
+        "Seçilen grup bulunamadı.",
+        "Selected group was not found.",
         locale,
       );
     }

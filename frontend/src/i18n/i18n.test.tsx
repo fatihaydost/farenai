@@ -476,11 +476,11 @@ describe("Core workspace views in English (zero Turkish or jargon leaks)", () =>
     );
 
     expect(screen.getByText("Check now")).toBeInTheDocument();
-    expect(screen.getByText("Auto ($0)")).toBeInTheDocument();
+    expect(screen.getByText("No AI ($0)")).toBeInTheDocument();
     expect(screen.getByText("Healthy")).toBeInTheDocument();
     expect(screen.getByText("All")).toBeInTheDocument();
     expect(screen.getAllByText("Load more").length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText("List refreshed")).toBeInTheDocument();
+    expect(screen.getByText("The list turned over")).toBeInTheDocument();
     expect(screen.getByText("Baseline refreshed")).toBeInTheDocument();
     expect(screen.getByText("Automatic repair could not finish.")).toBeInTheDocument();
     expect(screen.queryByText(/raw english give_up note/i)).not.toBeInTheDocument();

@@ -6,7 +6,7 @@ import {
   useState,
   type FormEvent,
   type KeyboardEvent,
-  type RefObject,
+  type ReactNode,
 } from "react";
 
 import type { components } from "../api/generated";
@@ -40,22 +40,33 @@ import {
   PlusIcon,
   ShieldCheckIcon,
   SlidersIcon,
+  SparklesIcon,
 } from "./Icons";
 import { LanguageSetting } from "./LanguageSetting";
 import { McpServersTab } from "./McpServersTab";
 import { PreferencesTab } from "./PreferencesTab";
+import { Reveal } from "./Reveal";
 import { SkillsTab } from "./SkillsTab";
+import { ThemeSetting } from "./ThemeSetting";
 
 type RadarSummaryDTO = components["schemas"]["RadarSummaryDTO"];
 
-type SettingsTab = "secrets" | "models" | "mcp" | "skills" | "preferences";
+type SettingsTab =
+  | "general"
+  | "preferences"
+  | "models"
+  | "secrets"
+  | "mcp"
+  | "skills";
 
+/** Everyday settings first; the last three are only needed for special sources and tools. */
 const SETTINGS_TAB_ORDER: readonly SettingsTab[] = [
-  "secrets",
+  "general",
+  "preferences",
   "models",
+  "secrets",
   "mcp",
   "skills",
-  "preferences",
 ];
 
 export interface SettingsViewProps {
@@ -112,13 +123,9 @@ export function SettingsView({ radars = [], now, onLocaleChange }: SettingsViewP
   const secretDomainsId = useId();
   const secretValueId = useId();
   const roleSelectId = useId();
-  const tabSecretsRef = useRef<HTMLButtonElement | null>(null);
-  const tabModelsRef = useRef<HTMLButtonElement | null>(null);
-  const tabMcpRef = useRef<HTMLButtonElement | null>(null);
-  const tabSkillsRef = useRef<HTMLButtonElement | null>(null);
-  const tabPreferencesRef = useRef<HTMLButtonElement | null>(null);
+  const tabRefs = useRef<Partial<Record<SettingsTab, HTMLButtonElement | null>>>({});
 
-  const [activeTab, setActiveTab] = useState<SettingsTab>("secrets");
+  const [activeTab, setActiveTab] = useState<SettingsTab>("general");
 
   // Secrets state
   const [secrets, setSecrets] = useState<readonly SecretMetadataDTO[]>([]);
@@ -446,36 +453,90 @@ export function SettingsView({ radars = [], now, onLocaleChange }: SettingsViewP
   };
 
   const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>): void => {
-    if (
-      event.key === "ArrowRight" ||
-      event.key === "ArrowLeft" ||
-      event.key === "Home" ||
-      event.key === "End"
-    ) {
-      event.preventDefault();
-      const currentIdx = SETTINGS_TAB_ORDER.indexOf(activeTab);
-      const next: SettingsTab =
-        event.key === "Home"
-          ? SETTINGS_TAB_ORDER[0]!
-          : event.key === "End"
-            ? SETTINGS_TAB_ORDER[SETTINGS_TAB_ORDER.length - 1]!
-            : event.key === "ArrowRight"
-              ? SETTINGS_TAB_ORDER[(currentIdx + 1) % SETTINGS_TAB_ORDER.length]!
-              : SETTINGS_TAB_ORDER[
-                  (currentIdx - 1 + SETTINGS_TAB_ORDER.length) %
-                    SETTINGS_TAB_ORDER.length
-                ]!;
-      setActiveTab(next);
-      const refMap: Record<SettingsTab, RefObject<HTMLButtonElement | null>> = {
-        secrets: tabSecretsRef,
-        models: tabModelsRef,
-        mcp: tabMcpRef,
-        skills: tabSkillsRef,
-        preferences: tabPreferencesRef,
-      };
-      refMap[next].current?.focus();
+    const current = SETTINGS_TAB_ORDER.indexOf(activeTab);
+    const count = SETTINGS_TAB_ORDER.length;
+    let nextIndex: number;
+    // The list is vertical on a wide window and a wrapped row on a phone.
+    switch (event.key) {
+      case "ArrowDown":
+      case "ArrowRight":
+        nextIndex = (current + 1) % count;
+        break;
+      case "ArrowUp":
+      case "ArrowLeft":
+        nextIndex = (current - 1 + count) % count;
+        break;
+      case "Home":
+        nextIndex = 0;
+        break;
+      case "End":
+        nextIndex = count - 1;
+        break;
+      default:
+        return;
     }
+    event.preventDefault();
+    const next = SETTINGS_TAB_ORDER[nextIndex] ?? "general";
+    setActiveTab(next);
+    tabRefs.current[next]?.focus();
   };
+
+  const tabs: Readonly<
+    Record<SettingsTab, { readonly label: string; readonly lead: string; readonly icon: ReactNode }>
+  > = {
+    general: {
+      label: tx("Genel", "General"),
+      lead: tx("Dil ve görünüm.", "Language and appearance."),
+      icon: <SlidersIcon />,
+    },
+    preferences: {
+      label: tx("Bildirimler", "Notifications"),
+      lead: tx(
+        "Nereden haber alacağınız ve hangi değişikliklerin sizin için önemli olduğu.",
+        "Where you hear about changes, and which ones matter to you.",
+      ),
+      icon: <BellIcon />,
+    },
+    models: {
+      label: tx("Yapay zekâ", "AI models"),
+      lead: tx(
+        "Sayfaları okuyan ve özetleri yazan modeller. Bir model yanıt vermezse sıradaki denenir.",
+        "The models that read pages and write summaries. If one does not answer, the next is tried.",
+      ),
+      icon: <SparklesIcon />,
+    },
+    secrets: {
+      label: tx("Site girişleri", "Site sign-ins"),
+      lead: tx(
+        "Giriş isteyen sayfaları okumak için çerez ya da anahtar. Değerler bu bilgisayarda şifreli saklanır ve bir daha gösterilmez.",
+        "Cookies or keys for pages behind a sign-in. Values are encrypted on this computer and never shown again.",
+      ),
+      icon: <KeyIcon />,
+    },
+    mcp: {
+      label: tx("Araç bağlantıları", "Tool connections"),
+      lead: tx(
+        "Bir değişiklikten sonra önerilebilecek dış araçlar (MCP sunucuları). Siz izin vermeden hiçbiri çalışmaz.",
+        "Outside tools (MCP servers) that can be suggested after a change. None runs without your permission.",
+      ),
+      icon: <PlugIcon />,
+    },
+    skills: {
+      label: tx("Yetenekler", "Skills"),
+      lead: tx(
+        "Özet yazarken yapay zekânın uyacağı kendi talimatlarınız.",
+        "Your own instructions for the AI to follow when it writes summaries.",
+      ),
+      icon: <FileTextIcon />,
+    },
+  };
+
+  const renderPanelHead = (tab: SettingsTab): ReactNode => (
+    <header className="settings-panel-head">
+      <h2>{tabs[tab].label}</h2>
+      <p>{tabs[tab].lead}</p>
+    </header>
+  );
 
   return (
     <section
@@ -483,104 +544,53 @@ export function SettingsView({ radars = [], now, onLocaleChange }: SettingsViewP
       aria-labelledby={headingId}
       data-settings-view="true"
     >
-      <header className="page-head">
-        <div className="grow">
-          <h1 id={headingId}>{tx("Ayarlar", "Settings")}</h1>
-          <p className="settings-subtitle">
-            {tx(
-              "Şifreli kimlik bilgileri, model sırası, MCP sunucuları, yetenekler, tercihler ve Telegram bildirimleri.",
-              "Encrypted credentials, model failover order, MCP servers, skills, preferences, and Telegram alerts.",
-            )}
-          </p>
+      <div className="settings-side">
+        <h1 id={headingId}>{tx("Ayarlar", "Settings")}</h1>
+        <div
+          className="settings-nav"
+          role="tablist"
+          aria-orientation="vertical"
+          aria-label={tx("Ayar bölümleri", "Settings sections")}
+        >
+          {SETTINGS_TAB_ORDER.map((tab) => (
+            <button
+              key={tab}
+              ref={(node) => {
+                tabRefs.current[tab] = node;
+              }}
+              id={`settings-tab-${tab}`}
+              type="button"
+              role="tab"
+              className="settings-nav-item"
+              aria-selected={activeTab === tab}
+              aria-controls={`settings-panel-${tab}`}
+              tabIndex={activeTab === tab ? 0 : -1}
+              onClick={() => setActiveTab(tab)}
+              onKeyDown={handleTabKeyDown}
+            >
+              {tabs[tab].icon}
+              <span>{tabs[tab].label}</span>
+            </button>
+          ))}
         </div>
-      </header>
+      </div>
 
-      <LanguageSetting onLocaleChange={onLocaleChange} />
-
+      <div className="settings-main">
       <div
-        className="tabs tabs--settings"
-        role="tablist"
-        aria-label={tx("Ayar sekmeleri", "Settings tabs")}
+        id="settings-panel-general"
+        role="tabpanel"
+        aria-labelledby="settings-tab-general"
+        tabIndex={activeTab === "general" ? 0 : -1}
+        className="tabpanel"
+        hidden={activeTab !== "general"}
       >
-        <button
-          ref={tabSecretsRef}
-          id="settings-tab-secrets"
-          type="button"
-          role="tab"
-          className="tab"
-          aria-selected={activeTab === "secrets"}
-          aria-controls="settings-panel-secrets"
-          tabIndex={activeTab === "secrets" ? 0 : -1}
-          onClick={() => setActiveTab("secrets")}
-          onKeyDown={handleTabKeyDown}
-        >
-          <KeyIcon />
-          <span>{tx("Gizli Anahtarlar", "Secrets")}</span>
-        </button>
-
-        <button
-          ref={tabModelsRef}
-          id="settings-tab-models"
-          type="button"
-          role="tab"
-          className="tab"
-          aria-selected={activeTab === "models"}
-          aria-controls="settings-panel-models"
-          tabIndex={activeTab === "models" ? 0 : -1}
-          onClick={() => setActiveTab("models")}
-          onKeyDown={handleTabKeyDown}
-        >
-          <SlidersIcon />
-          <span>{tx("Modeller", "Models")}</span>
-        </button>
-
-        <button
-          ref={tabMcpRef}
-          id="settings-tab-mcp"
-          type="button"
-          role="tab"
-          className="tab"
-          aria-selected={activeTab === "mcp"}
-          aria-controls="settings-panel-mcp"
-          tabIndex={activeTab === "mcp" ? 0 : -1}
-          onClick={() => setActiveTab("mcp")}
-          onKeyDown={handleTabKeyDown}
-        >
-          <PlugIcon />
-          <span>{tx("MCP Sunucuları", "MCP Servers")}</span>
-        </button>
-
-        <button
-          ref={tabSkillsRef}
-          id="settings-tab-skills"
-          type="button"
-          role="tab"
-          className="tab"
-          aria-selected={activeTab === "skills"}
-          aria-controls="settings-panel-skills"
-          tabIndex={activeTab === "skills" ? 0 : -1}
-          onClick={() => setActiveTab("skills")}
-          onKeyDown={handleTabKeyDown}
-        >
-          <FileTextIcon />
-          <span>{tx("Yetenekler", "Skills")}</span>
-        </button>
-
-        <button
-          ref={tabPreferencesRef}
-          id="settings-tab-preferences"
-          type="button"
-          role="tab"
-          className="tab"
-          aria-selected={activeTab === "preferences"}
-          aria-controls="settings-panel-preferences"
-          tabIndex={activeTab === "preferences" ? 0 : -1}
-          onClick={() => setActiveTab("preferences")}
-          onKeyDown={handleTabKeyDown}
-        >
-          <BellIcon />
-          <span>{tx("Tercihler", "Preferences")}</span>
-        </button>
+        {activeTab === "general" ? (
+          <>
+            {renderPanelHead("general")}
+            <LanguageSetting onLocaleChange={onLocaleChange} />
+            <ThemeSetting />
+          </>
+        ) : null}
       </div>
 
       <div
@@ -593,15 +603,7 @@ export function SettingsView({ radars = [], now, onLocaleChange }: SettingsViewP
       >
         {activeTab === "secrets" ? (
           <div className="settings-stack" data-settings-panel="secrets">
-            <div className="xray-notice-bar" data-write-only-banner="true">
-              <ShieldCheckIcon />
-              <span>
-                {tx(
-                  "Değerler yerel olarak şifreli saklanır ve bir daha gösterilmez.",
-                  "Values are encrypted at rest locally and never shown again.",
-                )}
-              </span>
-            </div>
+            {renderPanelHead("secrets")}
 
             {secretsError !== null ? (
               <div
@@ -630,105 +632,12 @@ export function SettingsView({ radars = [], now, onLocaleChange }: SettingsViewP
               </div>
             ) : null}
 
-            <form
-              className="xray-card settings-form"
-              onSubmit={handleCreateSecret}
-              data-secret-create-form="true"
-            >
-              <header className="xray-card-head">
-                <h2>{tx("Yeni gizli anahtar", "Add secret")}</h2>
-              </header>
-
-              <div className="xray-field-grid">
-                <div className="xray-field">
-                  <label htmlFor={secretNameId}>
-                    {tx("Anahtar adı", "Secret name")}
-                  </label>
-                  <input
-                    id={secretNameId}
-                    type="text"
-                    className="xray-input"
-                    placeholder="portal_token"
-                    value={newName}
-                    onChange={(e) => setNewName(e.target.value)}
-                    required
-                  />
-                </div>
-
-                <div className="xray-field">
-                  <label htmlFor={secretKindId}>{tx("Tür", "Kind")}</label>
-                  <select
-                    id={secretKindId}
-                    className="xray-select"
-                    value={newKind}
-                    onChange={(e) => setNewKind(e.target.value as SecretKind)}
-                  >
-                    <option value="header">
-                      {getSecretKindLabel("header", locale)}
-                    </option>
-                    <option value="cookie">
-                      {getSecretKindLabel("cookie", locale)}
-                    </option>
-                    <option value="mcp_token">
-                      {getSecretKindLabel("mcp_token", locale)}
-                    </option>
-                  </select>
-                </div>
-
-                <div className="xray-field">
-                  <label htmlFor={secretDomainsId}>
-                    {tx(
-                      "İzin verilen alan adları (virgülle)",
-                      "Allowed domains (comma-separated)",
-                    )}
-                  </label>
-                  <input
-                    id={secretDomainsId}
-                    type="text"
-                    className="xray-input"
-                    placeholder="example.org, portal.example.org"
-                    value={newDomains}
-                    onChange={(e) => setNewDomains(e.target.value)}
-                    required
-                  />
-                </div>
-
-                <div className="xray-field">
-                  <label htmlFor={secretValueId}>
-                    {tx("Değer", "Secret value")}
-                  </label>
-                  <input
-                    id={secretValueId}
-                    type="password"
-                    autoComplete="new-password"
-                    className="xray-input"
-                    value={newValue}
-                    onChange={(e) => setNewValue(e.target.value)}
-                    required
-                  />
-                </div>
-              </div>
-
-              <div className="xray-editor-actions">
-                <button
-                  type="submit"
-                  className="btn primary"
-                  disabled={creatingSecret}
-                  aria-busy={creatingSecret}
-                  data-action="create-secret"
-                >
-                  <PlusIcon />
-                  <span>{tx("Gizli anahtar ekle", "Save secret")}</span>
-                </button>
-              </div>
-            </form>
-
             <section
               className="xray-card"
               aria-label={tx("Kayıtlı gizli anahtarlar", "Saved secrets")}
             >
               <header className="xray-card-head">
-                <h2>{tx("Kayıtlı anahtarlar", "Saved secrets")}</h2>
+                <h2>{tx("Kayıtlı girişler", "Saved sign-ins")}</h2>
                 <span className="xray-card-meta num">
                   {formatCount(secrets.length, locale)}
                 </span>
@@ -741,8 +650,8 @@ export function SettingsView({ radars = [], now, onLocaleChange }: SettingsViewP
               ) : secrets.length === 0 ? (
                 <p className="xray-empty">
                   {tx(
-                    "Henüz kayıtlı gizli anahtar yok.",
-                    "No secrets saved yet.",
+                    "Henüz kayıtlı giriş yok. Herkese açık sayfalar için gerekmez.",
+                    "Nothing saved yet. Public pages do not need this.",
                   )}
                 </p>
               ) : (
@@ -914,6 +823,97 @@ export function SettingsView({ radars = [], now, onLocaleChange }: SettingsViewP
                 </ul>
               )}
             </section>
+
+            <Reveal label={tx("Yeni giriş bilgisi ekle", "Add a sign-in")}>
+            <form
+              className="settings-form"
+              onSubmit={handleCreateSecret}
+              data-secret-create-form="true"
+            >
+              <div className="xray-field-grid">
+                <div className="xray-field">
+                  <label htmlFor={secretNameId}>
+                    {tx("Ad", "Name")}
+                  </label>
+                  <input
+                    id={secretNameId}
+                    type="text"
+                    className="xray-input"
+                    placeholder="portal_token"
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
+                    required
+                  />
+                </div>
+
+                <div className="xray-field">
+                  <label htmlFor={secretKindId}>{tx("Tür", "Kind")}</label>
+                  <select
+                    id={secretKindId}
+                    className="xray-select"
+                    value={newKind}
+                    onChange={(e) => setNewKind(e.target.value as SecretKind)}
+                  >
+                    <option value="header">
+                      {getSecretKindLabel("header", locale)}
+                    </option>
+                    <option value="cookie">
+                      {getSecretKindLabel("cookie", locale)}
+                    </option>
+                    <option value="mcp_token">
+                      {getSecretKindLabel("mcp_token", locale)}
+                    </option>
+                  </select>
+                </div>
+
+                <div className="xray-field">
+                  <label htmlFor={secretDomainsId}>
+                    {tx(
+                      "İzin verilen alan adları (virgülle)",
+                      "Allowed domains (comma-separated)",
+                    )}
+                  </label>
+                  <input
+                    id={secretDomainsId}
+                    type="text"
+                    className="xray-input"
+                    placeholder="example.org, portal.example.org"
+                    value={newDomains}
+                    onChange={(e) => setNewDomains(e.target.value)}
+                    required
+                  />
+                </div>
+
+                <div className="xray-field">
+                  <label htmlFor={secretValueId}>
+                    {tx("Değer", "Secret value")}
+                  </label>
+                  <input
+                    id={secretValueId}
+                    type="password"
+                    autoComplete="new-password"
+                    className="xray-input"
+                    value={newValue}
+                    onChange={(e) => setNewValue(e.target.value)}
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="xray-editor-actions">
+                <button
+                  type="submit"
+                  className="btn primary"
+                  disabled={creatingSecret}
+                  aria-busy={creatingSecret}
+                  data-action="create-secret"
+                >
+                  <PlusIcon />
+                  <span>{tx("Kaydet", "Save")}</span>
+                </button>
+              </div>
+            </form>
+            </Reveal>
           </div>
         ) : null}
       </div>
@@ -928,6 +928,7 @@ export function SettingsView({ radars = [], now, onLocaleChange }: SettingsViewP
       >
         {activeTab === "models" ? (
           <div className="settings-stack" data-settings-panel="models">
+            {renderPanelHead("models")}
             {modelConfigs !== null ? (
               <div
                 className="xray-notice-bar"
@@ -952,48 +953,6 @@ export function SettingsView({ radars = [], now, onLocaleChange }: SettingsViewP
                       )}
                 </span>
               </div>
-            ) : null}
-
-            {workspaceUsage !== null ? (
-              <section
-                className="xray-card"
-                aria-label={tx("Çalışma alanı kullanımı", "Workspace usage")}
-                data-workspace-usage="true"
-              >
-                <header className="xray-card-head">
-                  <h2>{tx("Çalışma alanı token kullanımı", "Workspace token usage")}</h2>
-                </header>
-                <div className="xray-kpi-row">
-                  <div className="xray-kpi">
-                    <span className="xray-kpi-label">
-                      {tx("Son 7 gün", "Last 7 days")}
-                    </span>
-                    <strong className="xray-kpi-value num">
-                      {formatCount(workspaceUsage.total_tokens_7d, locale)}{" "}
-                      {tx("token", "tokens")}
-                    </strong>
-                  </div>
-                  <div className="xray-kpi">
-                    <span className="xray-kpi-label">
-                      {tx("Son 30 gün", "Last 30 days")}
-                    </span>
-                    <strong className="xray-kpi-value num">
-                      {formatCount(workspaceUsage.total_tokens_30d, locale)}{" "}
-                      {tx("token", "tokens")}
-                    </strong>
-                  </div>
-                  <div className="xray-kpi">
-                    <span className="xray-kpi-label">
-                      {tx("$0 otomatik oran (30g)", "$0 steady-state ratio (30d)")}
-                    </span>
-                    <strong className="xray-kpi-value num">
-                      {locale === "en"
-                        ? `${Math.round(workspaceUsage.steady_state_zero_cost_ratio * 100)}%`
-                        : `%${Math.round(workspaceUsage.steady_state_zero_cost_ratio * 100)}`}
-                    </strong>
-                  </div>
-                </div>
-              </section>
             ) : null}
 
             {modelsError !== null ? (
@@ -1028,10 +987,10 @@ export function SettingsView({ radars = [], now, onLocaleChange }: SettingsViewP
               aria-label={tx("Rol model yapılandırması", "Role model configuration")}
             >
               <header className="xray-card-head">
-                <h2>{tx("Rol yedekleme zinciri", "Role failover chain")}</h2>
+                <h2>{tx("Model sırası", "Model order")}</h2>
                 <div className="settings-role-picker">
-                  <label htmlFor={roleSelectId} className="sr-only">
-                    {tx("Rol seçin", "Select role")}
+                  <label htmlFor={roleSelectId}>
+                    {tx("Hangi iş için?", "For which job?")}
                   </label>
                   <select
                     id={roleSelectId}
@@ -1062,45 +1021,21 @@ export function SettingsView({ radars = [], now, onLocaleChange }: SettingsViewP
                       className="settings-target-card"
                       data-model-target={index}
                     >
-                      <div className="xray-field-grid">
+                      <div className="xray-field-grid model-row">
                         <div className="xray-field">
-                          <label htmlFor={`mt-${selectedRole}-${index}-name`}>
-                            {tx("Hedef adı", "Target name")}
+                          <label htmlFor={`mt-${selectedRole}-${index}-model`}>
+                            {tx("Model kimliği", "Model ID")}
                           </label>
                           <input
-                            id={`mt-${selectedRole}-${index}-name`}
+                            id={`mt-${selectedRole}-${index}-model`}
                             type="text"
                             className="xray-input"
-                            value={target.target_name}
+                            value={target.model}
                             onChange={(e) =>
                               handleUpdateTargetField(
                                 index,
-                                "target_name",
+                                "model",
                                 e.target.value,
-                              )
-                            }
-                          />
-                        </div>
-
-                        <div className="xray-field">
-                          <label htmlFor={`mt-${selectedRole}-${index}-prio`}>
-                            {tx("Öncelik", "Priority")}
-                          </label>
-                          <input
-                            id={`mt-${selectedRole}-${index}-prio`}
-                            type="number"
-                            min={1}
-                            max={1000}
-                            className="xray-input num"
-                            value={target.priority}
-                            onChange={(e) =>
-                              handleUpdateTargetField(
-                                index,
-                                "priority",
-                                Math.max(
-                                  1,
-                                  Number.parseInt(e.target.value, 10) || 1,
-                                ),
                               )
                             }
                           />
@@ -1128,18 +1063,62 @@ export function SettingsView({ radars = [], now, onLocaleChange }: SettingsViewP
                         </div>
 
                         <div className="xray-field">
-                          <label htmlFor={`mt-${selectedRole}-${index}-model`}>
-                            {tx("Model kimliği", "Model ID")}
+                          <label htmlFor={`mt-${selectedRole}-${index}-prio`}>
+                            {tx("Sıra", "Order")}
                           </label>
                           <input
-                            id={`mt-${selectedRole}-${index}-model`}
-                            type="text"
-                            className="xray-input"
-                            value={target.model}
+                            id={`mt-${selectedRole}-${index}-prio`}
+                            type="number"
+                            min={1}
+                            max={1000}
+                            className="xray-input num"
+                            value={target.priority}
                             onChange={(e) =>
                               handleUpdateTargetField(
                                 index,
-                                "model",
+                                "priority",
+                                Math.max(
+                                  1,
+                                  Number.parseInt(e.target.value, 10) || 1,
+                                ),
+                              )
+                            }
+                          />
+                        </div>
+
+                        <div className="xray-field xray-field--checkbox">
+                          <label className="xray-checkbox-label">
+                            <input
+                              type="checkbox"
+                              checked={target.enabled ?? true}
+                              onChange={(e) =>
+                                handleUpdateTargetField(
+                                  index,
+                                  "enabled",
+                                  e.target.checked,
+                                )
+                              }
+                            />
+                            <span>{tx("Etkin", "Enabled")}</span>
+                          </label>
+                        </div>
+                      </div>
+
+                      <Reveal kind="more" label={tx("Gelişmiş", "Advanced")}>
+                      <div className="xray-field-grid">
+                        <div className="xray-field">
+                          <label htmlFor={`mt-${selectedRole}-${index}-name`}>
+                            {tx("Kısa ad", "Short name")}
+                          </label>
+                          <input
+                            id={`mt-${selectedRole}-${index}-name`}
+                            type="text"
+                            className="xray-input"
+                            value={target.target_name}
+                            onChange={(e) =>
+                              handleUpdateTargetField(
+                                index,
+                                "target_name",
                                 e.target.value,
                               )
                             }
@@ -1221,24 +1200,8 @@ export function SettingsView({ radars = [], now, onLocaleChange }: SettingsViewP
                             }
                           />
                         </div>
-
-                        <div className="xray-field xray-field--checkbox">
-                          <label className="xray-checkbox-label">
-                            <input
-                              type="checkbox"
-                              checked={target.enabled ?? true}
-                              onChange={(e) =>
-                                handleUpdateTargetField(
-                                  index,
-                                  "enabled",
-                                  e.target.checked,
-                                )
-                              }
-                            />
-                            <span>{tx("Etkin", "Enabled")}</span>
-                          </label>
-                        </div>
                       </div>
+                      </Reveal>
 
                       {draftTargets.length > 1 ? (
                         <div className="xray-spec-actions">
@@ -1247,7 +1210,7 @@ export function SettingsView({ radars = [], now, onLocaleChange }: SettingsViewP
                             className="btn quiet"
                             onClick={() => handleRemoveTarget(index)}
                           >
-                            {tx("Hedefi kaldır", "Remove target")}
+                            {tx("Modeli kaldır", "Remove model")}
                           </button>
                         </div>
                       ) : null}
@@ -1261,7 +1224,7 @@ export function SettingsView({ radars = [], now, onLocaleChange }: SettingsViewP
                       onClick={handleAddTarget}
                     >
                       <PlusIcon />
-                      <span>{tx("Yedek model ekle", "Add failover target")}</span>
+                      <span>{tx("Yedek model ekle", "Add a backup model")}</span>
                     </button>
 
                     <button
@@ -1279,6 +1242,48 @@ export function SettingsView({ radars = [], now, onLocaleChange }: SettingsViewP
                 </div>
               )}
             </section>
+
+            {workspaceUsage !== null ? (
+              <section
+                className="xray-card"
+                aria-label={tx("Çalışma alanı kullanımı", "Workspace usage")}
+                data-workspace-usage="true"
+              >
+                <header className="xray-card-head">
+                  <h2>{tx("Kullanım", "Usage")}</h2>
+                </header>
+                <div className="xray-kpi-row">
+                  <div className="xray-kpi">
+                    <span className="xray-kpi-label">
+                      {tx("Son 7 gün", "Last 7 days")}
+                    </span>
+                    <strong className="xray-kpi-value num">
+                      {formatCount(workspaceUsage.total_tokens_7d, locale)}{" "}
+                      {tx("token", "tokens")}
+                    </strong>
+                  </div>
+                  <div className="xray-kpi">
+                    <span className="xray-kpi-label">
+                      {tx("Son 30 gün", "Last 30 days")}
+                    </span>
+                    <strong className="xray-kpi-value num">
+                      {formatCount(workspaceUsage.total_tokens_30d, locale)}{" "}
+                      {tx("token", "tokens")}
+                    </strong>
+                  </div>
+                  <div className="xray-kpi">
+                    <span className="xray-kpi-label">
+                      {tx("Yapay zekâsız kontrol (30 gün)", "Checks without AI (30 days)")}
+                    </span>
+                    <strong className="xray-kpi-value num">
+                      {locale === "en"
+                        ? `${Math.round(workspaceUsage.steady_state_zero_cost_ratio * 100)}%`
+                        : `%${Math.round(workspaceUsage.steady_state_zero_cost_ratio * 100)}`}
+                    </strong>
+                  </div>
+                </div>
+              </section>
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -1292,11 +1297,14 @@ export function SettingsView({ radars = [], now, onLocaleChange }: SettingsViewP
         hidden={activeTab !== "mcp"}
       >
         {activeTab === "mcp" ? (
-          <McpServersTab
-            secrets={secrets}
-            onSecretsMutated={loadSecrets}
-            now={now}
-          />
+          <>
+            {renderPanelHead("mcp")}
+            <McpServersTab
+              secrets={secrets}
+              onSecretsMutated={loadSecrets}
+              now={now}
+            />
+          </>
         ) : null}
       </div>
 
@@ -1309,7 +1317,10 @@ export function SettingsView({ radars = [], now, onLocaleChange }: SettingsViewP
         hidden={activeTab !== "skills"}
       >
         {activeTab === "skills" ? (
-          <SkillsTab radars={radars} now={now} />
+          <>
+            {renderPanelHead("skills")}
+            <SkillsTab radars={radars} now={now} />
+          </>
         ) : null}
       </div>
 
@@ -1322,8 +1333,12 @@ export function SettingsView({ radars = [], now, onLocaleChange }: SettingsViewP
         hidden={activeTab !== "preferences"}
       >
         {activeTab === "preferences" ? (
-          <PreferencesTab radars={radars} now={now} />
+          <>
+            {renderPanelHead("preferences")}
+            <PreferencesTab radars={radars} now={now} />
+          </>
         ) : null}
+      </div>
       </div>
     </section>
   );

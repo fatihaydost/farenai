@@ -295,7 +295,7 @@ function renderOperationalHealthBanner(
                       Verifying {detail.probation_verified_runs}/
                       {detail.probation_required_runs}
                     </span>{" "}
-                    finishes, it returns to Auto ($0) mode.
+                    finishes, checks run without AI ($0) again.
                   </>
                 ) : (
                   <>
@@ -309,7 +309,7 @@ function renderOperationalHealthBanner(
                       Doğrulama {detail.probation_verified_runs}/
                       {detail.probation_required_runs}
                     </span>{" "}
-                    bitince Otomatik ($0) moda geçer.
+                    bitince yeniden yapay zekâsız ($0) çalışır.
                   </>
                 )
               ) : locale === "en" ? (
@@ -321,7 +321,7 @@ function renderOperationalHealthBanner(
                     Verifying {detail.probation_verified_runs}/
                     {detail.probation_required_runs}
                   </span>{" "}
-                  finishes, it returns to Auto ($0) mode.
+                  finishes, checks run without AI ($0) again.
                 </>
               ) : (
                 <>
@@ -331,7 +331,7 @@ function renderOperationalHealthBanner(
                     Doğrulama {detail.probation_verified_runs}/
                     {detail.probation_required_runs}
                   </span>{" "}
-                  bitince Otomatik ($0) moda geçer.
+                  bitince yeniden yapay zekâsız ($0) çalışır.
                 </>
               )}
             </p>
@@ -1013,9 +1013,8 @@ export function StateBanner({
                   Verifying {detail.probation_verified_runs}/
                   {detail.probation_required_runs}:
                 </strong>{" "}
-                Independent verification in progress. Once two distinct record
-                sets are verified, this source moves to zero-LLM Auto ($0) mode;
-                unchanged checks use no LLM calls.
+                FarenAI is still making sure it reads this page correctly. After
+                two different lists, checks run without AI and cost nothing.
               </>
             ) : (
               <>
@@ -1023,9 +1022,9 @@ export function StateBanner({
                   Doğrulama {detail.probation_verified_runs}/
                   {detail.probation_required_runs}:
                 </strong>{" "}
-                Bağımsız doğrulama aşamasında. İki farklı kayıt kümesi
-                doğrulandığında kaynak sıfır LLM maliyetiyle otomatik ($0) moda
-                geçer; değişiklik olmayan kontrollerde LLM çağrılmaz.
+                FarenAI bu sayfayı doğru okuduğundan emin oluyor. İki farklı
+                listeden sonra kontroller yapay zekâ kullanmadan, ücretsiz
+                sürer.
               </>
             )}
           </p>

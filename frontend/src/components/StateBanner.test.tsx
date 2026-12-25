@@ -439,7 +439,7 @@ describe("SourceHeader", () => {
     expect(container.querySelector(".st.ok")).toHaveTextContent("Sağlıklı");
   });
 
-  it("renders Otomatik ($0) strictly when scripted AND extractor_kind === 'code' (D2)", () => {
+  it("renders Yapay zekâsız ($0) strictly when scripted AND extractor_kind === 'code' (D2)", () => {
     const codeScripted = makeSourceDetail({
       extractor_kind: "code",
       graduation_state: "scripted",
@@ -458,7 +458,7 @@ describe("SourceHeader", () => {
     const badge = container.querySelector('[data-graduation-badge="scripted"]');
     expect(badge).not.toBeNull();
     expect(badge?.querySelector("svg.i")).not.toBeNull();
-    expect(badge).toHaveTextContent("Otomatik ($0)");
+    expect(badge).toHaveTextContent("Yapay zekâsız ($0)");
     expect(container.querySelector(".st.ok")).toHaveTextContent("Sağlıklı");
 
     const builtinScripted = makeSourceDetail({
@@ -476,7 +476,7 @@ describe("SourceHeader", () => {
     );
 
     expect(container.querySelector("[data-graduation-badge]")).toBeNull();
-    expect(container.textContent).not.toContain("Otomatik ($0)");
+    expect(container.textContent).not.toContain("Yapay zekâsız ($0)");
   });
 
   it("hides Şimdi kontrol et across ALL exploring sub-states (C5) and shows localized graduation badges", () => {
@@ -1059,7 +1059,7 @@ describe("StateBanner", () => {
     expect(banner).toHaveAttribute("aria-live", "polite");
     expect(banner?.querySelector("svg.i")).not.toBeNull();
     expect(banner).toHaveTextContent(
-      "Doğrulama 1/2: Bağımsız doğrulama aşamasında. İki farklı kayıt kümesi doğrulandığında kaynak sıfır LLM maliyetiyle otomatik ($0) moda geçer; değişiklik olmayan kontrollerde LLM çağrılmaz.",
+      "Doğrulama 1/2: FarenAI bu sayfayı doğru okuduğundan emin oluyor. İki farklı listeden sonra kontroller yapay zekâ kullanmadan, ücretsiz sürer.",
     );
 
     const scriptedDetail = makeSourceDetail({
@@ -1450,7 +1450,7 @@ describe("StateBanner", () => {
       "Çıkarıcı otomatik onarıldı (sürüm v2).",
     );
     expect(repairProbBanner).toHaveTextContent("Doğrulama 0/2");
-    expect(repairProbBanner).toHaveTextContent("Otomatik ($0)");
+    expect(repairProbBanner).toHaveTextContent("yapay zekâsız ($0)");
     expect(container.querySelector('[data-banner="probation"]')).toBeNull();
     expect(repairProbBanner?.textContent).not.toContain("patch_succeeded_internal");
 

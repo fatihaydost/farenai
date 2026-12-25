@@ -63,7 +63,7 @@ const SAMPLE_TEMPLATES: readonly TemplateCardDTO[] = [
 const SAMPLE_RADARS: readonly RadarSummaryDTO[] = [
   {
     radar_id: "rad_1",
-    name: "Grants Radar",
+    name: "Grants Group",
     description: "Scholarships & grants",
     status: "active",
     enabled: true,
@@ -274,7 +274,7 @@ describe("M7 Starter Template Gallery, Preference Rules & Telegram Settings UI",
       </LocaleProvider>,
     );
 
-    fireEvent.click(screen.getByRole("tab", { name: /Preferences/i }));
+    fireEvent.click(screen.getByRole("tab", { name: "Notifications" }));
     await waitFor(() => {
       expect(screen.getByText("newsletter")).toBeInTheDocument();
       expect(screen.getByText("*****3456")).toBeInTheDocument();

@@ -29,6 +29,7 @@ import {
   SparklesIcon,
   XIcon,
 } from "./Icons";
+import { Reveal } from "./Reveal";
 
 type RadarSummaryDTO = components["schemas"]["RadarSummaryDTO"];
 type RuleKind = PreferenceRuleDTO["kind"];
@@ -340,12 +341,12 @@ export function PreferencesTab({ radars = [], now }: PreferencesTabProps) {
           <div>
             <h2 className="telegram-card-title">
               <BellIcon />
-              <span>{tx("Telegram Bildirimleri", "Telegram Alerts")}</span>
+              <span>{tx("Telegram", "Telegram")}</span>
             </h2>
             <p className="xray-muted">
               {tx(
-                "Onaylı değişiklikleri yalnızca doğrulanmış bağlantılar ve tek tık 👍/👎 düğmeleriyle düz metin olarak Telegram'a iletin.",
-                "Forward confirmed updates to Telegram as plain text with verified links and one-tap 👍/👎 feedback buttons.",
+                "Doğrulanan değişiklikler telefonunuza da gelir; mesajdan önemli ya da önemsiz diye işaretleyebilirsiniz.",
+                "Confirmed changes also reach your phone, and you can mark them as useful or not from the message.",
               )}
             </p>
           </div>
@@ -441,12 +442,12 @@ export function PreferencesTab({ radars = [], now }: PreferencesTabProps) {
         <div className="pref-section-head">
           <div>
             <h2 className="pref-section-title">
-              {tx("Tercihler ve Bildirimler", "Preferences & Alerts")}
+              {tx("Önem kuralları", "What matters")}
             </h2>
             <p className="xray-muted">
               {tx(
-                "Sessize alma ve anahtar kelime kuralları değişikliği $0 maliyetle eler; öne çıkarma kuralları önemli kayıtları üste taşır.",
-                "Mute and keyword rules filter noise at $0 cost; boost rules elevate important updates deterministically.",
+                "Bir ifadeyi geçen değişiklikleri susturun ya da öne çıkarın.",
+                "Mute changes that contain a phrase, or bring them to the front.",
               )}
             </p>
           </div>
@@ -481,116 +482,6 @@ export function PreferencesTab({ radars = [], now }: PreferencesTabProps) {
           </div>
         ) : null}
 
-        <form className="pref-form" onSubmit={handleCreateRule}>
-          <div className="pref-form-grid">
-            <div className="xray-field">
-              <label className="xray-field-label" htmlFor={kindId}>
-                {tx("Kural türü", "Rule type")}
-              </label>
-              <select
-                id={kindId}
-                className="xray-select"
-                value={newKind}
-                onChange={(e) => setNewKind(e.target.value as RuleKind)}
-                disabled={creatingRule}
-              >
-                <option value="mute">
-                  {tx("Sessize al ($0)", "Mute ($0)")}
-                </option>
-                <option value="boost">
-                  {tx("Öne çıkar", "Boost priority")}
-                </option>
-                <option value="keyword_filter">
-                  {tx("Anahtar kelime filtresi ($0)", "Keyword filter ($0)")}
-                </option>
-              </select>
-            </div>
-
-            <div className="xray-field">
-              <label className="xray-field-label" htmlFor={patternId}>
-                {tx("Eşleşecek ifade", "Match text")}
-              </label>
-              <input
-                id={patternId}
-                type="text"
-                className="xray-input"
-                maxLength={160}
-                value={newPattern}
-                onChange={(e) => setNewPattern(e.target.value)}
-                placeholder={tx("Örn: doktora bursu", "e.g. fellowship")}
-                disabled={creatingRule}
-              />
-            </div>
-
-            <div className="xray-field">
-              <label className="xray-field-label" htmlFor={fieldId}>
-                {tx("Alan (isteğe bağlı)", "Field (optional)")}
-              </label>
-              <input
-                id={fieldId}
-                type="text"
-                className="xray-input"
-                maxLength={64}
-                value={newField}
-                onChange={(e) => setNewField(e.target.value)}
-                placeholder={tx("Tüm alanlar", "All fields")}
-                disabled={creatingRule}
-              />
-            </div>
-
-            {newKind === "boost" ? (
-              <div className="xray-field">
-                <label className="xray-field-label" htmlFor={weightId}>
-                  {tx("Ağırlık (0,05–1,00)", "Boost weight (0.05–1.00)")}
-                </label>
-                <input
-                  id={weightId}
-                  type="number"
-                  step="0.05"
-                  min="0.05"
-                  max="1"
-                  className="xray-input"
-                  value={newWeight}
-                  onChange={(e) => setNewWeight(e.target.value)}
-                  disabled={creatingRule}
-                />
-              </div>
-            ) : null}
-
-            <div className="xray-field">
-              <label className="xray-field-label" htmlFor={scopeId}>
-                {tx("Kapsam", "Scope")}
-              </label>
-              <select
-                id={scopeId}
-                className="xray-select"
-                value={newScopeRadarId}
-                onChange={(e) => setNewScopeRadarId(e.target.value)}
-                disabled={creatingRule}
-              >
-                <option value="">{tx("Tüm çalışma alanı", "All workspace")}</option>
-                {radars.map((radar) => (
-                  <option key={radar.radar_id} value={radar.radar_id}>
-                    {radar.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="pref-form-actions">
-            <button
-              type="submit"
-              className="btn primary"
-              disabled={creatingRule}
-              aria-busy={creatingRule}
-            >
-              <PlusIcon />
-              <span>{tx("Kural ekle", "Add rule")}</span>
-            </button>
-          </div>
-        </form>
-
         {rulesLoading ? (
           <p className="xray-muted">
             {tx("Kurallar yükleniyor…", "Loading rules…")}
@@ -598,8 +489,8 @@ export function PreferencesTab({ radars = [], now }: PreferencesTabProps) {
         ) : rules.length === 0 ? (
           <p className="xray-muted">
             {tx(
-              "Henüz tercih kuralı yok. Yukarıdan ekleyin veya geri bildirimlerden çıkarın.",
-              "No preference rules yet. Add one above or distill from your feedback.",
+              "Henüz kural yok.",
+              "No rules yet.",
             )}
           </p>
         ) : (
@@ -690,6 +581,118 @@ export function PreferencesTab({ radars = [], now }: PreferencesTabProps) {
             })}
           </div>
         )}
+
+        <Reveal label={tx("Yeni kural", "New rule")}>
+        <form className="pref-form" onSubmit={handleCreateRule}>
+          <div className="pref-form-grid">
+            <div className="xray-field">
+              <label className="xray-field-label" htmlFor={kindId}>
+                {tx("Kural türü", "Rule type")}
+              </label>
+              <select
+                id={kindId}
+                className="xray-select"
+                value={newKind}
+                onChange={(e) => setNewKind(e.target.value as RuleKind)}
+                disabled={creatingRule}
+              >
+                <option value="mute">
+                  {tx("Sessize al", "Mute")}
+                </option>
+                <option value="boost">
+                  {tx("Öne çıkar", "Boost priority")}
+                </option>
+                <option value="keyword_filter">
+                  {tx("Yalnız bunu geçenler", "Only with this phrase")}
+                </option>
+              </select>
+            </div>
+
+            <div className="xray-field">
+              <label className="xray-field-label" htmlFor={patternId}>
+                {tx("Eşleşecek ifade", "Match text")}
+              </label>
+              <input
+                id={patternId}
+                type="text"
+                className="xray-input"
+                maxLength={160}
+                value={newPattern}
+                onChange={(e) => setNewPattern(e.target.value)}
+                placeholder={tx("Örn: doktora bursu", "e.g. fellowship")}
+                disabled={creatingRule}
+              />
+            </div>
+
+            <div className="xray-field">
+              <label className="xray-field-label" htmlFor={fieldId}>
+                {tx("Alan (isteğe bağlı)", "Field (optional)")}
+              </label>
+              <input
+                id={fieldId}
+                type="text"
+                className="xray-input"
+                maxLength={64}
+                value={newField}
+                onChange={(e) => setNewField(e.target.value)}
+                placeholder={tx("Tüm alanlar", "All fields")}
+                disabled={creatingRule}
+              />
+            </div>
+
+            {newKind === "boost" ? (
+              <div className="xray-field">
+                <label className="xray-field-label" htmlFor={weightId}>
+                  {tx("Ağırlık (0,05–1,00)", "Boost weight (0.05–1.00)")}
+                </label>
+                <input
+                  id={weightId}
+                  type="number"
+                  step="0.05"
+                  min="0.05"
+                  max="1"
+                  className="xray-input"
+                  value={newWeight}
+                  onChange={(e) => setNewWeight(e.target.value)}
+                  disabled={creatingRule}
+                />
+              </div>
+            ) : null}
+
+            <div className="xray-field">
+              <label className="xray-field-label" htmlFor={scopeId}>
+                {tx("Kapsam", "Scope")}
+              </label>
+              <select
+                id={scopeId}
+                className="xray-select"
+                value={newScopeRadarId}
+                onChange={(e) => setNewScopeRadarId(e.target.value)}
+                disabled={creatingRule}
+              >
+                <option value="">{tx("Tüm çalışma alanı", "All workspace")}</option>
+                {radars.map((radar) => (
+                  <option key={radar.radar_id} value={radar.radar_id}>
+                    {radar.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="pref-form-actions">
+            <button
+              type="submit"
+              className="btn primary"
+              disabled={creatingRule}
+              aria-busy={creatingRule}
+            >
+              <PlusIcon />
+              <span>{tx("Kural ekle", "Add rule")}</span>
+            </button>
+          </div>
+        </form>
+        </Reveal>
       </section>
     </div>
   );

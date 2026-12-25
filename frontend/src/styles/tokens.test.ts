@@ -301,13 +301,13 @@ describe("tokens.css Set A dual-theme and accessibility contract", () => {
     }
   });
 
-  it("keeps every surface square and reserves rounding for real dots", async () => {
+  it("rounds corners from one small scale, never with a literal", async () => {
     const { fs, tokensCssPath, appCssPath } = await loadTestFs();
     const tokens = stripCssComments(fs.readFileSync(tokensCssPath, "utf8"));
     const root = parseDeclarations(findBlockAfterSelector(tokens, /(?:^|\n)\s*:root\s*\{/) ?? "");
-    for (const name of ["--radius-sm", "--radius-md", "--radius-lg", "--radius-pill"]) {
-      expect(root.get(name), name).toBe("0");
-    }
+    expect(
+      ["--radius-sm", "--radius-md", "--radius-lg", "--radius-pill"].map((name) => root.get(name)),
+    ).toEqual(["5px", "8px", "10px", "999px"]);
     const app = stripCssComments(fs.readFileSync(appCssPath, "utf8"));
     const literal = (app.match(/border-radius:[^;]+;/g) ?? []).filter(
       (rule) => !/^border-radius:\s*(?:var\(--radius-[a-z]+\)|0|\s)+;$/.test(rule),

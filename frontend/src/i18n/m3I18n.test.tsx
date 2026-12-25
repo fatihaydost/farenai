@@ -274,7 +274,7 @@ describe("M3 views in English", () => {
     );
 
     expect(
-      screen.getByRole("region", { name: "Schedule and radar settings" }),
+      screen.getByRole("region", { name: "Schedule and group settings" }),
     ).toBeInTheDocument();
     expect(screen.getByLabelText("Automatic checks")).toBeChecked();
     const intervalSelect = screen.getByLabelText("Check interval");
@@ -288,8 +288,8 @@ describe("M3 views in English", () => {
       screen.getByLabelText("Notify when records disappear"),
     ).toBeInTheDocument();
     expect(
-      within(screen.getByLabelText("Radar")).getByRole("option", {
-        name: "No radar",
+      within(screen.getByLabelText("Group")).getByRole("option", {
+        name: "No group",
       }),
     ).toBeInTheDocument();
     expect(screen.getByText("Next check: in 15 min")).toBeInTheDocument();
@@ -349,7 +349,7 @@ describe("M3 views in English", () => {
       />,
     );
 
-    expect(screen.getByText("Radar summary")).toBeInTheDocument();
+    expect(screen.getByText("Group summary")).toBeInTheDocument();
     expect(screen.getByText("AI summary")).toBeInTheDocument();
     expect(
       screen.getByRole("list", { name: "Top changes" }),
@@ -417,7 +417,7 @@ describe("M3 views in English", () => {
     );
 
     expect(
-      screen.getByRole("heading", { name: "Web Alerts" }),
+      screen.getByRole("heading", { name: "Alerts" }),
     ).toBeInTheDocument();
     expect(screen.getByText("1 unread")).toBeInTheDocument();
     expect(
@@ -434,12 +434,12 @@ describe("M3 views in English", () => {
       within(filterGroup).getByRole("button", { name: "Unread" }),
     ).toBeInTheDocument();
     expect(
-      within(screen.getByLabelText("Radar filter")).getByRole("option", {
-        name: "All radars",
+      within(screen.getByLabelText("Group filter")).getByRole("option", {
+        name: "All groups",
       }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("list", { name: "Web alerts list" }),
+      screen.getByRole("list", { name: "Alert list" }),
     ).toBeInTheDocument();
     expect(screen.getByText("New")).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Open source" })).toHaveLength(
@@ -448,7 +448,6 @@ describe("M3 views in English", () => {
     expect(
       screen.getByRole("button", { name: "Mark as read" }),
     ).toBeInTheDocument();
-    expect(screen.getByText("Read")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Load more" })).toBeInTheDocument();
     assertNoTurkishCopy(container);
   });
@@ -510,9 +509,9 @@ describe("M3 views in English", () => {
     );
 
     expect(
-      screen.getByRole("heading", { name: "Create a new radar" }),
+      screen.getByRole("heading", { name: "Create a new group" }),
     ).toBeInTheDocument();
-    expect(screen.getByLabelText("Radar name")).toHaveAttribute(
+    expect(screen.getByLabelText("Group name")).toHaveAttribute(
       "placeholder",
       "E.g. Graduate scholarships",
     );
@@ -520,13 +519,13 @@ describe("M3 views in English", () => {
       screen.getByLabelText("Short description (optional)"),
     ).toBeInTheDocument();
     expect(screen.getByText("Linked sources (optional)")).toBeInTheDocument();
-    expect(screen.getByText("In another radar")).toBeInTheDocument();
+    expect(screen.getByText("In another group")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
     assertNoTurkishCopy(container);
 
-    fireEvent.click(screen.getByRole("button", { name: "Create radar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create group" }));
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "Radar name can't be empty.",
+      "Group name can't be empty.",
     );
     expect(onCreate).not.toHaveBeenCalled();
     assertNoTurkishCopy(container);
@@ -563,21 +562,21 @@ describe("M3 views in English", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Healthy")).toBeInTheDocument();
     expect(screen.getByText("Needs attention")).toBeInTheDocument();
-    expect(screen.getByText("Auto ($0)")).toBeInTheDocument();
+    expect(screen.getByText("No AI ($0)")).toBeInTheDocument();
     expect(screen.getByText("Verifying 1/2")).toBeInTheDocument();
     expect(screen.getByText("Every 30 minutes")).toBeInTheDocument();
     expect(screen.getByText("Every 1 hour")).toBeInTheDocument();
     expect(screen.getByText("14 records")).toBeInTheDocument();
     expect(screen.getByText("1 record")).toBeInTheDocument();
     expect(
-      screen.getByRole("heading", { name: "Radar summaries" }),
+      screen.getByRole("heading", { name: "Group summaries" }),
     ).toBeInTheDocument();
-    expect(screen.getAllByText("Radar summary").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Group summary").length).toBeGreaterThan(0);
     assertNoTurkishCopy(container);
 
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    const editRegion = screen.getByRole("region", { name: "Edit radar" });
-    expect(within(editRegion).getByLabelText("Radar name")).toHaveValue(
+    const editRegion = screen.getByRole("region", { name: "Edit grup" });
+    expect(within(editRegion).getByLabelText("Group name")).toHaveValue(
       "Grants Watch",
     );
     expect(within(editRegion).getByText("Linked sources")).toBeInTheDocument();
@@ -588,13 +587,13 @@ describe("M3 views in English", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     const confirmRegion = screen.getByRole("region", {
-      name: "Confirm radar deletion",
+      name: "Confirm group deletion",
     });
     expect(
-      within(confirmRegion).getByRole("button", { name: "Delete radar" }),
+      within(confirmRegion).getByRole("button", { name: "Delete group" }),
     ).toBeInTheDocument();
     expect(confirmRegion).toHaveTextContent(
-      "This deletes the radar along with its summaries and alerts.",
+      "This deletes the group along with its summaries and alerts.",
     );
     assertNoTurkishCopy(container);
   });
@@ -625,12 +624,12 @@ describe("M3 views in English", () => {
     expect(screen.getByRole("button", { name: "Resume" })).toBeDisabled();
     expect(
       screen.getByText(
-        "No sources are linked to this radar yet. Use Edit to add existing sources.",
+        "No sources are linked to this group yet. Use Edit to add existing sources.",
       ),
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "No change summaries for this radar yet. The AI model isn't called unless a linked source changes ($0).",
+        "No change summaries for this group yet. The AI model isn't called unless a linked source changes ($0).",
       ),
     ).toBeInTheDocument();
     assertNoTurkishCopy(container);
@@ -638,7 +637,7 @@ describe("M3 views in English", () => {
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     expect(
       screen.getByText(
-        "Radar settings can't be changed while a check is running.",
+        "Group settings can't be changed while a check is running.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("No sources added yet.")).toBeInTheDocument();
@@ -659,7 +658,7 @@ describe("M3 views in English", () => {
       />,
     );
     expect(
-      screen.getByRole("heading", { name: "Web Alerts" }),
+      screen.getByRole("heading", { name: "Alerts" }),
     ).toBeInTheDocument();
     expect(screen.getByText("4 unread")).toBeInTheDocument();
 
@@ -667,7 +666,7 @@ describe("M3 views in English", () => {
       setActiveLocale("tr", { persist: false });
     });
     expect(
-      screen.getByRole("heading", { name: "Web Uyarıları" }),
+      screen.getByRole("heading", { name: "Uyarılar" }),
     ).toBeInTheDocument();
     expect(screen.getByText("4 okunmamış")).toBeInTheDocument();
   });

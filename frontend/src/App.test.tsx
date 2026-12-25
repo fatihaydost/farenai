@@ -1241,7 +1241,8 @@ describe("App M1b integration", () => {
       name: /Değişiklikler/,
     });
     expect(recordsTab).toHaveAttribute("aria-selected", "true");
-    expect(recordsTab).toHaveTextContent("4");
+    // The count is what is on the page now; the record that left is not part of it.
+    expect(recordsTab).toHaveTextContent("3");
     expect(changesTab).toHaveAttribute("aria-selected", "false");
     expect(changesTab).toHaveTextContent("3");
 
@@ -1341,13 +1342,14 @@ describe("App M1b integration", () => {
     expect(recordsTab).toHaveAttribute("aria-selected", "true");
     expect(document.activeElement).toBe(recordsTab);
 
-    // End jumps to Değişiklikler and focuses it
+    // End jumps to the check settings and focuses the tab
+    const settingsTab = screen.getByRole("tab", { name: /Kontrol ayarları/ });
     fireEvent.keyDown(recordsTab, { key: "End" });
-    expect(changesTab).toHaveAttribute("aria-selected", "true");
-    expect(document.activeElement).toBe(changesTab);
+    expect(settingsTab).toHaveAttribute("aria-selected", "true");
+    expect(document.activeElement).toBe(settingsTab);
 
     // Home jumps back to Kayıtlar and focuses it
-    fireEvent.keyDown(changesTab, { key: "Home" });
+    fireEvent.keyDown(settingsTab, { key: "Home" });
     expect(recordsTab).toHaveAttribute("aria-selected", "true");
     expect(document.activeElement).toBe(recordsTab);
 
@@ -1365,6 +1367,8 @@ describe("App M1b integration", () => {
       total_count: 5,
       next_cursor: "rec_page_2",
     };
+    // One of the four current records is still on the next page.
+    bursState.detail = { ...bursState.detail, active_record_count: 4 };
     bursState.recordsByCursor = {
       rec_page_2: {
         source_id: "src_burs",
@@ -2019,7 +2023,7 @@ describe("App M1b integration", () => {
     fireEvent.click(screen.getByRole("tab", { name: /Değişiklikler/ }));
     // The feed renders after the tab switch; wait for it instead of racing the render.
     expect(
-      await screen.findByText("Dönem listesi yenilendi"),
+      await screen.findByText("Liste baştan yenilendi"),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Kayıtları gör" }));
     const bulkRecordsTab = screen.getByRole("tab", { name: /Kayıtlar/ });
@@ -2208,7 +2212,7 @@ describe("App M2c Explore & Graduation integration", () => {
     };
   }
 
-  it("runs full M2c flow: + Kaynak ekle -> explore.updated (running -> awaiting_approval) -> Onayla -> Doğrulama 0/2 -> 1/2 -> Otomatik ($0)", async () => {
+  it("runs full M2c flow: + Kaynak ekle -> explore.updated (running -> awaiting_approval) -> Onayla -> Doğrulama 0/2 -> 1/2 -> Yapay zekâsız ($0)", async () => {
     const startRequests: unknown[] = [];
     const approveRequests: string[] = [];
 
@@ -2476,7 +2480,7 @@ describe("App M2c Explore & Graduation integration", () => {
     fireEvent.change(screen.getByLabelText("Kaynak adı"), {
       target: { value: "Üniversite Burs Duyuruları" },
     });
-    fireEvent.change(screen.getByLabelText("Sayfa URL'si"), {
+    fireEvent.change(screen.getByLabelText("Sayfa adresi"), {
       target: { value: "https://burs.example.edu.tr/duyurular" },
     });
     fireEvent.change(screen.getByLabelText("Ne takip edilsin? (isteğe bağlı)"), {
@@ -2647,7 +2651,7 @@ describe("App M2c Explore & Graduation integration", () => {
       ).toHaveTextContent("Doğrulama 1/2");
     });
 
-    // Step 7: Live graduation.changed -> scripted + code -> Otomatik ($0) & probation banner removed
+    // Step 7: Live graduation.changed -> scripted + code -> Yapay zekâsız ($0) & probation banner removed
     harness.setSources([existingSummary, scriptedCodeSummary]);
     harness.setSourceState("src_new_burs", {
       detail: scriptedCodeDetail,
@@ -2687,12 +2691,12 @@ describe("App M2c Explore & Graduation integration", () => {
     await waitFor(() => {
       expect(
         container.querySelector('[data-graduation-badge="scripted"]'),
-      ).toHaveTextContent("Otomatik ($0)");
+      ).toHaveTextContent("Yapay zekâsız ($0)");
       expect(container.querySelector('[data-banner="probation"]')).toBeNull();
     });
   });
 
-  it("enforces strict D2: builtin scripted source does NOT render Otomatik ($0)", async () => {
+  it("enforces strict D2: builtin scripted source does NOT render Yapay zekâsız ($0)", async () => {
     const builtinSummary = makeSummary({
       source_id: "src_builtin",
       name: "Yerleşik kaynak",
@@ -2733,7 +2737,7 @@ describe("App M2c Explore & Graduation integration", () => {
     });
 
     expect(container.querySelector("[data-graduation-badge]")).toBeNull();
-    expect(container.textContent).not.toContain("Otomatik ($0)");
+    expect(container.textContent).not.toContain("Yapay zekâsız ($0)");
     expect(container.querySelector('[data-banner="probation"]')).toBeNull();
   });
 
@@ -3193,7 +3197,7 @@ describe("App M2c Explore & Graduation integration", () => {
     fireEvent.change(screen.getByLabelText("Kaynak adı"), {
       target: { value: "Çakışan kaynak" },
     });
-    fireEvent.change(screen.getByLabelText("Sayfa URL'si"), {
+    fireEvent.change(screen.getByLabelText("Sayfa adresi"), {
       target: { value: "https://example.edu.tr/list" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Sayfayı incele" }));
@@ -3277,7 +3281,7 @@ describe("App M3 Radars, Analyst Briefs, Web Alerts, Schedule & Feedback integra
     };
   }
 
-  it("executes full M3 end-to-end flow: create Radar -> assign source -> 202 batch -> live analyst.completed SSE -> BriefCard & Uyarılar -> ScheduleBar -> Feedback submit/note/delete -> zero English jargon", async () => {
+  it("executes full M3 end-to-end flow: create Grup -> assign source -> 202 batch -> live analyst.completed SSE -> BriefCard & Uyarılar -> ScheduleBar -> Feedback submit/note/delete -> zero English jargon", async () => {
     const fixture = buildStandardV2Fixture();
     const createdRadars: RadarSummaryDTO[] = [];
     const schedulePatches: Array<{ sourceId: string; body: unknown }> = [];
@@ -3496,19 +3500,19 @@ describe("App M3 Radars, Analyst Briefs, Web Alerts, Schedule & Feedback integra
 
     // Step 1: Open + Radar ekle in sidebar -> create Radar assigning src_burs
     const sidebar = screen.getByRole("complementary", { name: "Gezinme" });
-    fireEvent.click(within(sidebar).getByRole("button", { name: "Radar ekle" }));
+    fireEvent.click(within(sidebar).getByRole("button", { name: "Grup ekle" }));
 
     expect(
-      screen.getByRole("heading", { level: 1, name: "Yeni radar oluştur" }),
+      screen.getByRole("heading", { level: 1, name: "Yeni grup oluştur" }),
     ).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Radar adı"), {
+    fireEvent.change(screen.getByLabelText("Grup adı"), {
       target: { value: "Burs Radarı" },
     });
     fireEvent.change(screen.getByLabelText("Kısa açıklama (isteğe bağlı)"), {
       target: { value: "Önemli lisansüstü burs değişiklikleri" },
     });
     fireEvent.click(screen.getByLabelText("Burs duyuruları"));
-    fireEvent.click(screen.getByRole("button", { name: "Radarı oluştur" }));
+    fireEvent.click(screen.getByRole("button", { name: "Grubu oluştur" }));
 
     await waitFor(() => {
       expect(
@@ -3590,7 +3594,7 @@ describe("App M3 Radars, Analyst Briefs, Web Alerts, Schedule & Feedback integra
     fireEvent.click(alertsTopBtn);
     await waitFor(() => {
       expect(
-        screen.getByRole("heading", { level: 1, name: "Web Uyarıları" }),
+        screen.getByRole("heading", { level: 1, name: "Uyarılar" }),
       ).toBeInTheDocument();
     });
 
@@ -3630,7 +3634,8 @@ describe("App M3 Radars, Analyst Briefs, Web Alerts, Schedule & Feedback integra
       ).toBeInTheDocument();
     });
 
-    // Step 5: Source view renders ScheduleBar + latest BriefCard + brief history toggle
+    // Step 5: automatic checks are switched on in the source's own settings tab
+    fireEvent.click(screen.getByRole("tab", { name: /Kontrol ayarları/ }));
     const scheduleCheckbox = screen.getByLabelText("Otomatik kontrol");
     expect(scheduleCheckbox).not.toBeChecked();
     fireEvent.click(scheduleCheckbox);
@@ -3642,15 +3647,7 @@ describe("App M3 Radars, Analyst Briefs, Web Alerts, Schedule & Feedback integra
       expect(screen.getByLabelText("Otomatik kontrol")).toBeChecked();
     });
 
-    // Latest brief shown with history toggle for older brief
-    expect(screen.getByText("Değişiklik Özeti")).toBeInTheDocument();
-    expect(screen.getByText("Model özeti")).toBeInTheDocument();
-    expect(screen.queryByText("Önceki kontrol özeti")).not.toBeInTheDocument();
-    fireEvent.click(
-      screen.getByRole("button", { name: "Önceki özetleri göster (1)" }),
-    );
-    expect(screen.getByText("Önceki kontrol özeti")).toBeInTheDocument();
-    expect(screen.getByText("Otomatik özet")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: /Kayıtlar/ }));
 
     // Step 6: Submit 👍 İlgili + optional note on BriefCard, then toggle off on ChangeFeed via DELETE /api/feedback/{id}
     // The reason and feedback sit under the changed record itself, not in a second list.
@@ -3691,6 +3688,8 @@ describe("App M3 Radars, Analyst Briefs, Web Alerts, Schedule & Feedback integra
 
     // Switch to Değişiklikler tab -> same record shows active 👍 İlgili on ChangeFeed card, click toggles off via DELETE
     fireEvent.click(screen.getByRole("tab", { name: /Değişiklikler/ }));
+    // The summary is told once, with the check it was written for.
+    expect(container.querySelectorAll('[data-run-id="run_v2"] [data-brief-id="brf_01"]')).toHaveLength(1);
     const feedItem = container.querySelector<HTMLElement>(
       '[data-event-id="evt_new_07"]',
     )!;
@@ -3715,7 +3714,7 @@ describe("App M3 Radars, Analyst Briefs, Web Alerts, Schedule & Feedback integra
     expect(
       screen.getByText(/Bağlı kaynaklar ve kayıtlar korunur/),
     ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Radarı sil" }));
+    fireEvent.click(screen.getByRole("button", { name: "Grubu sil" }));
     await waitFor(() => {
       expect(
         screen.getByRole("heading", { level: 1, name: "Burs duyuruları" }),
@@ -3732,8 +3731,8 @@ describe("App M3 Radars, Analyst Briefs, Web Alerts, Schedule & Feedback integra
     const fixture = buildStandardV2Fixture();
     const radarSummary: RadarSummaryDTO = {
       radar_id: "rad_del",
-      name: "Silinecek Radar",
-      description: "Geçici radar",
+      name: "Silinecek Grup",
+      description: "Geçici grup",
       status: "active",
       enabled: true,
       batch_running: false,
@@ -3794,21 +3793,21 @@ describe("App M3 Radars, Analyst Briefs, Web Alerts, Schedule & Feedback integra
     const sidebar = screen.getByRole("complementary", { name: "Gezinme" });
     await waitFor(() => {
       expect(
-        within(sidebar).getByRole("button", { name: /Silinecek Radar/ }),
+        within(sidebar).getByRole("button", { name: /Silinecek Grup/ }),
       ).toBeInTheDocument();
     });
 
     fireEvent.click(
-      within(sidebar).getByRole("button", { name: /Silinecek Radar/ }),
+      within(sidebar).getByRole("button", { name: /Silinecek Grup/ }),
     );
     await waitFor(() => {
       expect(
-        screen.getByRole("heading", { level: 1, name: "Silinecek Radar" }),
+        screen.getByRole("heading", { level: 1, name: "Silinecek Grup" }),
       ).toBeInTheDocument();
     });
 
     fireEvent.click(screen.getByRole("button", { name: "Sil" }));
-    fireEvent.click(screen.getByRole("button", { name: "Radarı sil" }));
+    fireEvent.click(screen.getByRole("button", { name: "Grubu sil" }));
 
     // While post-delete refresh promises are STILL unresolved, App must transition cleanly
     // to source view and NEVER render data-empty="radar-missing"
@@ -3836,7 +3835,7 @@ describe("App M3 Radars, Analyst Briefs, Web Alerts, Schedule & Feedback integra
     ).toBeInTheDocument();
   });
 
-  it("clears stale feedbackError across Radar/Source navigation and resets Radar alerts filter when leaving Uyarılar", async () => {
+  it("clears stale feedbackError across Grup/Source navigation and resets Grup alerts filter when leaving Uyarılar", async () => {
     const fixture = buildStandardV2Fixture();
     const radarA: RadarSummaryDTO = {
       radar_id: "rad_a",
@@ -3854,7 +3853,7 @@ describe("App M3 Radars, Analyst Briefs, Web Alerts, Schedule & Feedback integra
     };
     const radarB: RadarSummaryDTO = {
       radar_id: "rad_b",
-      name: "Sessiz Radar",
+      name: "Sessiz Grup",
       description: "Uyarı yok",
       status: "active",
       enabled: true,
@@ -3912,7 +3911,7 @@ describe("App M3 Radars, Analyst Briefs, Web Alerts, Schedule & Feedback integra
         within(inboxNav).getByRole("button", { name: "Uyarılar, 2 okunmamış" }),
       ).toBeInTheDocument();
       expect(
-        container.querySelector('[data-brief-id="brf_01"]'),
+        container.querySelector(".tbl tr .feedback-controls"),
       ).not.toBeNull();
     });
 
@@ -3962,11 +3961,11 @@ describe("App M3 Radars, Analyst Briefs, Web Alerts, Schedule & Feedback integra
     );
     await waitFor(() => {
       expect(
-        screen.getByRole("heading", { level: 1, name: "Web Uyarıları" }),
+        screen.getByRole("heading", { level: 1, name: "Uyarılar" }),
       ).toBeInTheDocument();
     });
 
-    fireEvent.change(screen.getByLabelText("Radar filtresi"), {
+    fireEvent.change(screen.getByLabelText("Grup filtresi"), {
       target: { value: "rad_b" },
     });
     await waitFor(() => {
@@ -3975,7 +3974,9 @@ describe("App M3 Radars, Analyst Briefs, Web Alerts, Schedule & Feedback integra
       ).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Kapat" }));
+    fireEvent.click(
+      within(sidebar).getByRole("button", { name: /Burs duyuruları/ }),
+    );
     await waitFor(() => {
       expect(
         screen.getByRole("heading", { level: 1, name: "Burs duyuruları" }),
@@ -3984,7 +3985,7 @@ describe("App M3 Radars, Analyst Briefs, Web Alerts, Schedule & Feedback integra
         within(inboxNav).getByRole("button", { name: "Uyarılar, 2 okunmamış" }),
       ).toBeInTheDocument();
       expect(
-        container.querySelector('[data-brief-id="brf_01"]'),
+        container.querySelector(".tbl tr .feedback-controls"),
       ).not.toBeNull();
     });
   });
@@ -4640,7 +4641,7 @@ describe("Static CSS & Component Hygiene Audit", () => {
     expect(css).toContain(".brief-card");
     expect(css).toContain(".feedback-controls");
     expect(css).toContain(".alerts-panel");
-    expect(css).toContain(".alert-card--unread");
+    expect(css).toContain(".alert-card");
     expect(css).toContain(".radar-workspace");
     expect(css).toContain(".radar-create-panel");
     expect(css).toContain(".state-banner-inline-actions");

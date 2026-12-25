@@ -238,7 +238,7 @@ describe("ExploreCreatePanel", () => {
     expect(section).toHaveAttribute("aria-labelledby", heading.id);
 
     const nameInput = screen.getByLabelText("Kaynak adı") as HTMLInputElement;
-    const urlInput = screen.getByLabelText("Sayfa URL'si") as HTMLInputElement;
+    const urlInput = screen.getByLabelText("Sayfa adresi") as HTMLInputElement;
     const goalInput = screen.getByLabelText(
       "Ne takip edilsin? (isteğe bağlı)",
     ) as HTMLTextAreaElement;
@@ -272,7 +272,7 @@ describe("ExploreCreatePanel", () => {
     );
 
     const nameInput = screen.getByLabelText("Kaynak adı");
-    const urlInput = screen.getByLabelText("Sayfa URL'si");
+    const urlInput = screen.getByLabelText("Sayfa adresi");
     const goalInput = screen.getByLabelText("Ne takip edilsin? (isteğe bağlı)");
     const submitBtn = screen.getByRole("button", { name: "Sayfayı incele" });
 
@@ -324,6 +324,20 @@ describe("ExploreCreatePanel", () => {
     assertNoForbiddenEnglishTerms(container);
   });
 
+  it("suggests the site as the name without replacing a typed one", () => {
+    render(<ExploreCreatePanel onSubmit={vi.fn()} onCancel={vi.fn()} />);
+    const url = screen.getByLabelText("Sayfa adresi");
+    const name = screen.getByLabelText("Kaynak adı");
+    fireEvent.change(url, { target: { value: "www.example.org/duyurular" } });
+    fireEvent.blur(url);
+    expect(name).toHaveValue("example.org");
+
+    fireEvent.change(name, { target: { value: "Burslar" } });
+    fireEvent.change(url, { target: { value: "example.com" } });
+    fireEvent.blur(url);
+    expect(name).toHaveValue("Burslar");
+  });
+
   it("submits trimmed payload (allowing @ in path) and sends goal: null when blank", async () => {
     const onSubmit = vi.fn(async () => ({ ok: true }));
     render(<ExploreCreatePanel onSubmit={onSubmit} onCancel={vi.fn()} />);
@@ -331,7 +345,7 @@ describe("ExploreCreatePanel", () => {
     fireEvent.change(screen.getByLabelText("Kaynak adı"), {
       target: { value: "  Burs Duyuruları  " },
     });
-    fireEvent.change(screen.getByLabelText("Sayfa URL'si"), {
+    fireEvent.change(screen.getByLabelText("Sayfa adresi"), {
       target: { value: "  https://ornek.edu.tr/@bolum/duyurular?q=a@b  " },
     });
     fireEvent.change(screen.getByLabelText("Ne takip edilsin? (isteğe bağlı)"), {
@@ -362,7 +376,7 @@ describe("ExploreCreatePanel", () => {
     render(<ExploreCreatePanel onSubmit={onSubmit} onCancel={vi.fn()} />);
 
     const nameInput = screen.getByLabelText("Kaynak adı") as HTMLInputElement;
-    const urlInput = screen.getByLabelText("Sayfa URL'si") as HTMLInputElement;
+    const urlInput = screen.getByLabelText("Sayfa adresi") as HTMLInputElement;
     const goalInput = screen.getByLabelText(
       "Ne takip edilsin? (isteğe bağlı)",
     ) as HTMLTextAreaElement;
@@ -414,7 +428,7 @@ describe("ExploreCreatePanel", () => {
     fireEvent.change(screen.getByLabelText("Kaynak adı"), {
       target: { value: "Burslar" },
     });
-    fireEvent.change(screen.getByLabelText("Sayfa URL'si"), {
+    fireEvent.change(screen.getByLabelText("Sayfa adresi"), {
       target: { value: "https://ornek.edu.tr/duyurular" },
     });
 
@@ -458,7 +472,7 @@ describe("ExploreCreatePanel", () => {
     fireEvent.change(screen.getByLabelText("Kaynak adı"), {
       target: { value: "Çift Gönderim Testi" },
     });
-    fireEvent.change(screen.getByLabelText("Sayfa URL'si"), {
+    fireEvent.change(screen.getByLabelText("Sayfa adresi"), {
       target: { value: "https://ornek.edu.tr/duyurular" },
     });
 
@@ -487,7 +501,7 @@ describe("ExploreCreatePanel", () => {
     fireEvent.change(screen.getByLabelText("Kaynak adı"), {
       target: { value: "Ayrılma Testi" },
     });
-    fireEvent.change(screen.getByLabelText("Sayfa URL'si"), {
+    fireEvent.change(screen.getByLabelText("Sayfa adresi"), {
       target: { value: "https://ornek.edu.tr/duyurular" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Sayfayı incele" }));

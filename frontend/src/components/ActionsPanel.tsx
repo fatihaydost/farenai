@@ -18,7 +18,6 @@ import {
   ClockIcon,
   PlayIcon,
   RefreshIcon,
-  ShieldCheckIcon,
   XIcon,
 } from "./Icons";
 
@@ -303,11 +302,11 @@ export function ActionsPanel({
     >
       <div className="page-head">
         <div>
-          <h1 id={headingId}>{tx("Eylem Onay Kuyruğu", "Action Approval Queue")}</h1>
+          <h1 id={headingId}>{tx("Onaylar", "Approvals")}</h1>
           <p className="page-sub">
             {tx(
-              "Önerilen MCP araç çağrılarını çalıştırılmadan önce inceleyin, parametrelerini düzenleyin veya reddedin.",
-              "Inspect proposed MCP tool calls, edit arguments, or reject them before anything executes.",
+              "Bir değişiklikten sonra dış araçlara yaptırılması önerilen işler. Siz onaylamadan hiçbiri çalışmaz.",
+              "Work suggested for outside tools after a change. Nothing runs until you approve it.",
             )}
           </p>
         </div>
@@ -328,19 +327,6 @@ export function ActionsPanel({
             </button>
           ) : null}
         </div>
-      </div>
-
-      <div
-        className="state-banner state-banner--info"
-        data-actions-hitl-banner="true"
-      >
-        <ShieldCheckIcon />
-        <p className="state-banner-text">
-          {tx(
-            "Önerilen dış eylemler asla otomatik çalışmaz; yalnızca siz parametreleri inceleyip onayladıktan sonra yürütülür.",
-            "Proposed external actions never run automatically; they execute only after you inspect arguments and approve.",
-          )}
-        </p>
       </div>
 
       <div className="actions-filter-bar" role="group" aria-label={tx("Durum filtresi", "Status filter")}>
@@ -380,18 +366,18 @@ export function ActionsPanel({
 
       {loading && actions.length === 0 ? (
         <p className="xray-muted">
-          {tx("Eylem kuyruğu yükleniyor…", "Loading action queue…")}
+          {tx("Yükleniyor…", "Loading…")}
         </p>
       ) : actions.length === 0 ? (
-        <div className="xray-card actions-empty" data-actions-empty="true">
-          <p className="xray-muted">
+        <div className="empty-state" data-actions-empty="true">
+          <p className="empty-state-body">
             {filterMode === "pending"
               ? tx(
-                  "Şu anda onay bekleyen dış eylem yok. Etkin bir MCP aracını Ayarlar > MCP Sunucuları bölümünde 'Onay gerektirir' olarak ayarladığınızda yeni değişiklik önerileri burada görünür.",
-                  "No external actions are waiting for approval right now. When an enabled MCP tool is set to 'Requires approval' in Settings > MCP Servers, proposed follow-ups will appear here.",
+                  "Onayınızı bekleyen bir şey yok. Dış araç kullanmak isterseniz Ayarlar > Araç bağlantıları bölümünden ekleyebilirsiniz.",
+                  "Nothing is waiting for your approval. To use outside tools, add one in Settings > Tool connections.",
                 )
               : tx(
-                  "Bu filtre için kayıtlı eylem bulunamadı.",
+                  "Bu filtrede kayıt yok.",
                   "No actions match this filter.",
                 )}
           </p>
@@ -414,7 +400,7 @@ export function ActionsPanel({
             return (
               <article
                 key={action.action_id}
-                className="xray-card action-card"
+                className="list-item action-card"
                 data-action-id={action.action_id}
                 data-action-status={action.status}
               >

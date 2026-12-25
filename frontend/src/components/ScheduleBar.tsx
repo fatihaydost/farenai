@@ -160,109 +160,143 @@ export function ScheduleBar({
   return (
     <section
       className="schedule-bar"
-      aria-label={t("Zamanlama ve radar ayarları", "Schedule and radar settings")}
+      aria-label={t("Zamanlama ve grup ayarları", "Schedule and group settings")}
       data-source-id={source.source_id}
     >
-      <div className="schedule-controls">
-        <label className="schedule-check" htmlFor={enabledInputId}>
-          <input
-            id={enabledInputId}
-            name="schedule-enabled"
-            type="checkbox"
-            checked={source.schedule_enabled}
-            disabled={busy}
-            onChange={(event) => {
-              invokeCallbackSafely(
-                onUpdateSchedule(source.source_id, {
-                  schedule_enabled: event.target.checked,
-                }),
-              );
-            }}
-          />
-          <span>{t("Otomatik kontrol", "Automatic checks")}</span>
+      <div className="setting-row">
+        <label className="setting-text" htmlFor={enabledInputId}>
+          <span className="setting-name">{t("Otomatik kontrol", "Automatic checks")}</span>
+          <span className="setting-hint">
+            {t(
+              "Kapalıyken yalnız “Şimdi kontrol et” dediğinizde bakılır.",
+              "When off, the page is read only when you choose “Check now”.",
+            )}
+          </span>
         </label>
+        <input
+          id={enabledInputId}
+          name="schedule-enabled"
+          type="checkbox"
+          className="switch-input"
+          aria-label={t("Otomatik kontrol", "Automatic checks")}
+          checked={source.schedule_enabled}
+          disabled={busy}
+          onChange={(event) => {
+            invokeCallbackSafely(
+              onUpdateSchedule(source.source_id, {
+                schedule_enabled: event.target.checked,
+              }),
+            );
+          }}
+        />
+      </div>
 
-        <div className="schedule-field">
-          <label className="schedule-label" htmlFor={intervalSelectId}>
-            {t("Kontrol aralığı", "Check interval")}
-          </label>
-          <select
-            id={intervalSelectId}
-            name="schedule-interval"
-            className="schedule-select"
-            value={String(source.schedule_interval_s)}
-            disabled={busy}
-            onChange={(event) => {
-              const parsed = Number(event.target.value);
-              if (!Number.isSafeInteger(parsed) || parsed <= 0) {
-                return;
-              }
-              invokeCallbackSafely(
-                onUpdateSchedule(source.source_id, {
-                  schedule_interval_s: parsed,
-                }),
-              );
-            }}
-          >
-            {intervalOptions.map((seconds) => (
-              <option key={seconds} value={String(seconds)}>
-                {t(
-                  `Her ${formatScheduleInterval(seconds, locale)}`,
-                  `Every ${formatScheduleInterval(seconds, locale)}`,
-                )}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <label className="schedule-check" htmlFor={notifyGoneInputId}>
-          <input
-            id={notifyGoneInputId}
-            name="notify-on-gone"
-            type="checkbox"
-            checked={source.notify_on_gone}
-            disabled={busy}
-            onChange={(event) => {
-              invokeCallbackSafely(
-                onUpdateSchedule(source.source_id, {
-                  notify_on_gone: event.target.checked,
-                }),
-              );
-            }}
-          />
-          <span>{t("Kaldırılan kayıtları bildir", "Notify when records disappear")}</span>
+      <div className="setting-row">
+        <label className="setting-text" htmlFor={intervalSelectId}>
+          <span className="setting-name">{t("Kontrol aralığı", "Check interval")}</span>
+          <span className="setting-hint">
+            {t(
+              "Otomatik kontrol açıkken geçerlidir.",
+              "Applies while automatic checks are on.",
+            )}
+          </span>
         </label>
+        <select
+          id={intervalSelectId}
+          name="schedule-interval"
+          className="schedule-select"
+          aria-label={t("Kontrol aralığı", "Check interval")}
+          value={String(source.schedule_interval_s)}
+          disabled={busy}
+          onChange={(event) => {
+            const parsed = Number(event.target.value);
+            if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+              return;
+            }
+            invokeCallbackSafely(
+              onUpdateSchedule(source.source_id, {
+                schedule_interval_s: parsed,
+              }),
+            );
+          }}
+        >
+          {intervalOptions.map((seconds) => (
+            <option key={seconds} value={String(seconds)}>
+              {t(
+                `Her ${formatScheduleInterval(seconds, locale)}`,
+                `Every ${formatScheduleInterval(seconds, locale)}`,
+              )}
+            </option>
+          ))}
+        </select>
+      </div>
 
-        <div className="schedule-field">
-          <label className="schedule-label" htmlFor={radarSelectId}>
-            Radar
-          </label>
-          <select
-            id={radarSelectId}
-            name="source-radar"
-            className="schedule-select"
-            value={source.radar_id ?? ""}
-            disabled={busy}
-            onChange={(event) => {
-              const rawValue = event.target.value.trim();
-              invokeCallbackSafely(
-                onUpdateSchedule(source.source_id, {
-                  radar_id: rawValue.length > 0 ? rawValue : null,
-                }),
-              );
-            }}
-          >
-            <option value="">{t("Bağımsız kaynak", "No radar")}</option>
-            {hasUnlistedRadar && source.radar_id !== null && source.radar_id !== undefined ? (
-              <option value={source.radar_id}>{t("Seçili radar", "Selected radar")}</option>
-            ) : null}
-            {radars.map((radar) => (
-              <option key={radar.radar_id} value={radar.radar_id}>
-                {radar.name}
-              </option>
-            ))}
-          </select>
-        </div>
+      <div className="setting-row">
+        <label className="setting-text" htmlFor={notifyGoneInputId}>
+          <span className="setting-name">
+            {t("Kaldırılan kayıtları bildir", "Notify when records disappear")}
+          </span>
+          <span className="setting-hint">
+            {t(
+              "Bir kayıt sayfadan silindiğinde de uyarı gelir.",
+              "You are also alerted when a record leaves the page.",
+            )}
+          </span>
+        </label>
+        <input
+          id={notifyGoneInputId}
+          name="notify-on-gone"
+          type="checkbox"
+          className="switch-input"
+          aria-label={t("Kaldırılan kayıtları bildir", "Notify when records disappear")}
+          checked={source.notify_on_gone}
+          disabled={busy}
+          onChange={(event) => {
+            invokeCallbackSafely(
+              onUpdateSchedule(source.source_id, {
+                notify_on_gone: event.target.checked,
+              }),
+            );
+          }}
+        />
+      </div>
+
+      <div className="setting-row">
+        <label className="setting-text" htmlFor={radarSelectId}>
+          <span className="setting-name">{t("Grup", "Group")}</span>
+          <span className="setting-hint">
+            {t(
+              "Aynı konudaki kaynaklar birlikte özetlenir.",
+              "Sources on the same topic are summarized together.",
+            )}
+          </span>
+        </label>
+        <select
+          id={radarSelectId}
+          name="source-radar"
+          className="schedule-select"
+          aria-label="Group"
+          value={source.radar_id ?? ""}
+          disabled={busy}
+          onChange={(event) => {
+            const rawValue = event.target.value.trim();
+            invokeCallbackSafely(
+              onUpdateSchedule(source.source_id, {
+                radar_id: rawValue.length > 0 ? rawValue : null,
+              }),
+            );
+          }}
+        >
+          <option value="">{t("Bağımsız kaynak", "No group")}</option>
+          {hasUnlistedRadar && source.radar_id !== null && source.radar_id !== undefined ? (
+            <option value={source.radar_id}>{t("Seçili grup", "Selected group")}</option>
+          ) : null}
+          {radars.map((radar) => (
+            <option key={radar.radar_id} value={radar.radar_id}>
+              {radar.name}
+            </option>
+          ))}
+        </select>
       </div>
 
       <div className="schedule-meta">

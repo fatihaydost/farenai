@@ -317,7 +317,7 @@ describe("M4b ExploreCreatePanel acquisition mode selector (D5)", () => {
     fireEvent.change(screen.getByLabelText("Kaynak adı"), {
       target: { value: "SPA Duyurular" },
     });
-    fireEvent.change(screen.getByLabelText("Sayfa URL'si"), {
+    fireEvent.change(screen.getByLabelText("Sayfa adresi"), {
       target: { value: "https://example.org/spa" },
     });
     fireEvent.change(select, { target: { value: "browser" } });
@@ -376,7 +376,7 @@ describe("M4b ExploreCreatePanel acquisition mode selector (D5)", () => {
     fireEvent.change(screen.getByLabelText("Kaynak adı"), {
       target: { value: "SPA" },
     });
-    fireEvent.change(screen.getByLabelText("Sayfa URL'si"), {
+    fireEvent.change(screen.getByLabelText("Sayfa adresi"), {
       target: { value: "https://example.org/spa" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Sayfayı incele" }));

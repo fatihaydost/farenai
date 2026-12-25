@@ -181,7 +181,7 @@ export function BriefCard({
     (brief.radar_id !== null &&
     brief.radar_id !== undefined &&
     isMissingSourceId
-      ? tx("Radar Özeti", "Radar summary")
+      ? tx("Grup Özeti", "Group summary")
       : tx("Değişiklik Özeti", "Change summary"));
 
   const listedItems =

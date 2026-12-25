@@ -422,9 +422,9 @@ describe("ChangeFeed", () => {
     const kindEl = bulkItem?.querySelector(".feed-kind--bulk");
     expect(kindEl).toHaveTextContent("Toplu");
     expect(kindEl?.querySelector("svg.i")).not.toBeNull();
-    expect(bulkItem).toHaveTextContent("Dönem listesi yenilendi");
+    expect(bulkItem).toHaveTextContent("Liste baştan yenilendi");
     expect(bulkItem).toHaveTextContent(
-      "6 kayıt kaldırıldı, 6 yeni kayıt geldi. Tek değişiklik olarak bildirildi.",
+      "6 kayıt kaldırıldı, 6 yeni kayıt geldi.",
     );
     expect(bulkItem?.textContent).not.toContain("kayıt değişti");
 
@@ -460,7 +460,7 @@ describe("ChangeFeed", () => {
 
     const updatedBulkItem = container.querySelector('[data-event-id="evt_bulk_2"]');
     expect(updatedBulkItem).toHaveTextContent(
-      "5 kayıt kaldırıldı, 8 yeni kayıt geldi, 2 kayıt değişti. Tek değişiklik olarak bildirildi.",
+      "5 kayıt kaldırıldı, 8 yeni kayıt geldi, 2 kayıt değişti.",
     );
   });
 

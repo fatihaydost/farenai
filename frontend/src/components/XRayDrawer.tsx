@@ -151,7 +151,7 @@ function extractEventMetaSummary(
   const newState = payload["new_state"];
   if (typeof newState === "string" && newState.length > 0) {
     if (newState === "scripted") {
-      parts.push(locale === "en" ? "Auto ($0)" : "Otomatik ($0)");
+      parts.push(locale === "en" ? "No AI ($0)" : "Yapay zekâsız ($0)");
     } else if (newState === "probation") {
       parts.push(locale === "en" ? "Verifying" : "Doğrulama");
     } else if (newState === "healthy") {
@@ -712,7 +712,7 @@ export function XRayDrawer({
                       }
                     >
                       <CheckCircleIcon />
-                      <span>{tx("Otomatik ($0)", "Auto ($0)")}</span>
+                      <span>{tx("Yapay zekâsız ($0)", "No AI ($0)")}</span>
                     </li>
                   </ol>
 

@@ -216,7 +216,7 @@ function createMockClient(
     } satisfies RadarsListResponse),
     createRadar: vi
       .fn<RadarsAndAlertsClient["createRadar"]>()
-      .mockResolvedValue(makeRadarDetail({ radar_id: "rad_new", name: "Yeni Radar" })),
+      .mockResolvedValue(makeRadarDetail({ radar_id: "rad_new", name: "Yeni Grup" })),
     fetchRadarDetail: vi
       .fn<RadarsAndAlertsClient["fetchRadarDetail"]>()
       .mockResolvedValue(makeRadarDetail()),
@@ -513,7 +513,7 @@ describe("useRadarsAndAlerts", () => {
     expect(result.current.unreadAlertCount).toBe(3);
   });
 
-  it("handles Radar create, update, delete, 202 batch run, and 409 batch-running conflict", async () => {
+  it("handles Group create, update, delete, 202 batch run, and 409 batch-running conflict", async () => {
     const triggerRadarRun = vi
       .fn<RadarsAndAlertsClient["triggerRadarRun"]>()
       .mockResolvedValueOnce({
@@ -540,7 +540,7 @@ describe("useRadarsAndAlerts", () => {
     let created: RadarDetailDTO | null = null;
     await act(async () => {
       created = await result.current.createRadarAction({
-        name: "Yeni Radar",
+        name: "Yeni Grup",
         description: "Açıklama",
         source_ids: ["src_alpha"],
       });
@@ -549,7 +549,7 @@ describe("useRadarsAndAlerts", () => {
 
     expect(created).not.toBeNull();
     expect(result.current.selectedRadarId).toBe("rad_new");
-    expect(result.current.radarDetail?.name).toBe("Yeni Radar");
+    expect(result.current.radarDetail?.name).toBe("Yeni Grup");
     expect(onRadarMembershipChanged).toHaveBeenCalledTimes(1);
 
     // Update Radar
@@ -955,7 +955,7 @@ describe("useRadarsAndAlerts", () => {
     expect(client.fetchRadarDetail).toHaveBeenCalledTimes(3);
   });
 
-  it("handles updateRadarAction 409, deleteRadarAction 409 (with refreshRadars), and empty radar run notice", async () => {
+  it("handles updateRadarAction 409, deleteRadarAction 409 (with refreshRadars), and empty group run notice", async () => {
     const updateRadar = vi
       .fn<RadarsAndAlertsClient["updateRadar"]>()
       .mockRejectedValueOnce(new ApiError(409, "Batch in progress"));
@@ -1019,7 +1019,7 @@ describe("useRadarsAndAlerts", () => {
       await flushMicrotasks();
     });
     expect(result.current.radarActionNotice).toBe(
-      "Bu radarda henüz bağlı kaynak yok",
+      "Bu grupta henüz bağlı kaynak yok",
     );
   });
 
@@ -1053,7 +1053,7 @@ describe("useRadarsAndAlerts", () => {
       await flushMicrotasks();
     });
 
-    expect(result.current.radarDetailError).toBe("Seçili radar bulunamadı.");
+    expect(result.current.radarDetailError).toBe("Seçili grup bulunamadı.");
     expect(result.current.radarDetailError).not.toMatch(/not found|rad_missing/i);
 
     await act(async () => {
@@ -1070,7 +1070,7 @@ describe("useRadarsAndAlerts", () => {
 
     await act(async () => {
       await result.current.createRadarAction({
-        name: "Yeni Radar",
+        name: "Yeni Grup",
         description: "Test",
         source_ids: ["src_1"],
       });

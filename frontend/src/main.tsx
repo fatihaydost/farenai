@@ -5,8 +5,10 @@ import "./styles/tokens.css";
 import "./styles/app.css";
 import { App } from "./App";
 import { detectInitialLocale, setActiveLocale } from "./i18n";
+import { applyTheme, readStoredTheme } from "./lib/theme";
 
 setActiveLocale(detectInitialLocale(), { persist: false });
+applyTheme(readStoredTheme());
 
 const rootElement = document.getElementById("root");
 if (rootElement === null) {

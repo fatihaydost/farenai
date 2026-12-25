@@ -24,7 +24,7 @@ import type { SSEEvent } from "./api/sseClient";
 import { ActionsPanel } from "./components/ActionsPanel";
 import { AlertsPanel } from "./components/AlertsPanel";
 import { AppShell, type AppShellView } from "./components/AppShell";
-import { BriefCard, BriefItemNote } from "./components/BriefCard";
+import { BriefItemNote } from "./components/BriefCard";
 import { ChangeFeed } from "./components/ChangeFeed";
 import { DeleteSourceControl } from "./components/DeleteSourceControl";
 import { ExploreCreatePanel } from "./components/ExploreCreatePanel";
@@ -67,10 +67,12 @@ import {
   deriveLatestRunDiffs,
   deriveSourceOperationalState,
   filterRecords,
+  formatScheduleInterval,
   type RecordsFilterMode,
 } from "./lib/recordView";
 
-type WorkspaceTab = "records" | "changes";
+type WorkspaceTab = "records" | "changes" | "settings";
+const WORKSPACE_TABS: readonly WorkspaceTab[] = ["records", "changes", "settings"];
 type ActiveView =
   | "source"
   | "radar"
@@ -302,7 +304,6 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("records");
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<RecordsFilterMode>("all");
-  const [showBriefHistory, setShowBriefHistory] = useState(false);
   const [isXRayOpen, setIsXRayOpen] = useState(false);
 
   const effectiveView: ActiveView =
@@ -312,8 +313,7 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
   const prevEffectiveViewRef = useRef<ActiveView>(effectiveView);
   const prevSelectedSourceIdRef = useRef<string | null>(selectedSourceId);
   const prevLocaleRef = useRef<Locale>(locale);
-  const recordsTabRef = useRef<HTMLButtonElement | null>(null);
-  const changesTabRef = useRef<HTMLButtonElement | null>(null);
+  const tabRefs = useRef<Partial<Record<WorkspaceTab, HTMLButtonElement | null>>>({});
   const xRayButtonRef = useRef<HTMLButtonElement | null>(null);
 
   // Hydrate locale from server preferences ONLY when neither ?lang= nor localStorage is set (I4)
@@ -393,14 +393,6 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
     setActionsRefreshSeq((seq) => seq + 1);
   }, [effectiveView, selectedRadarId]);
 
-  const handleCloseActions = useCallback((): void => {
-    setActiveView(
-      returnViewRef.current === "radar" && selectedRadarId !== null
-        ? "radar"
-        : "source",
-    );
-  }, [selectedRadarId]);
-
   const handleOpenXRay = useCallback((): void => {
     setIsXRayOpen(true);
   }, []);
@@ -434,7 +426,6 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
       setQuery("");
       setFilter("all");
       setActiveTab("records");
-      setShowBriefHistory(false);
       setIsXRayOpen(false);
       clearScheduleError();
       clearFeedbackError();
@@ -461,7 +452,6 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
         setQuery("");
         setFilter("all");
         setActiveTab("records");
-        setShowBriefHistory(false);
         clearScheduleError();
         clearFeedbackError();
         clearRebaselineFeedback();
@@ -650,14 +640,6 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
     void refreshAlerts();
   }, [effectiveView, selectedRadarId, refreshAlerts]);
 
-  const handleCloseAlerts = useCallback((): void => {
-    setActiveView(
-      returnViewRef.current === "radar" && selectedRadarId !== null
-        ? "radar"
-        : "source",
-    );
-  }, [selectedRadarId]);
-
   const handleUpdateSchedule = useCallback(
     async (sourceId: string, patch: SourceScheduleUpdateRequest) => {
       const updated = await updateSourceScheduleAction(sourceId, patch);
@@ -740,14 +722,6 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
     void loadMoreEvents();
   }, [loadMoreEvents]);
 
-  const handleOpenChanges = useCallback((): void => {
-    setActiveTab("changes");
-  }, []);
-
-  const handleOpenRecords = useCallback((): void => {
-    setActiveTab("records");
-  }, []);
-
   const handleClearFilters = useCallback((): void => {
     setQuery("");
     setFilter("all");
@@ -755,11 +729,7 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
 
   const activateTabWithFocus = useCallback((nextTab: WorkspaceTab): void => {
     setActiveTab(nextTab);
-    if (nextTab === "records") {
-      recordsTabRef.current?.focus();
-    } else {
-      changesTabRef.current?.focus();
-    }
+    tabRefs.current[nextTab]?.focus();
   }, []);
 
   const handleJumpToChanges = useCallback((): void => {
@@ -771,27 +741,27 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
   }, [activateTabWithFocus]);
 
   const handleTabKeyDown = useCallback(
-    (event: KeyboardEvent<HTMLButtonElement>): void => {
+    (event: KeyboardEvent<HTMLButtonElement>, tabs: readonly WorkspaceTab[]): void => {
+      const current = tabs.indexOf(activeTab);
+      let next: number;
       switch (event.key) {
         case "ArrowLeft":
-        case "ArrowRight": {
-          event.preventDefault();
-          activateTabWithFocus(
-            activeTab === "records" ? "changes" : "records",
-          );
+          next = (current - 1 + tabs.length) % tabs.length;
           break;
-        }
-        case "Home": {
-          event.preventDefault();
-          activateTabWithFocus("records");
+        case "ArrowRight":
+          next = (current + 1) % tabs.length;
           break;
-        }
-        case "End": {
-          event.preventDefault();
-          activateTabWithFocus("changes");
+        case "Home":
+          next = 0;
           break;
-        }
+        case "End":
+          next = tabs.length - 1;
+          break;
+        default:
+          return;
       }
+      event.preventDefault();
+      activateTabWithFocus(tabs[next] ?? "records");
     },
     [activeTab, activateTabWithFocus],
   );
@@ -829,6 +799,14 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
       }),
     [records, query, filter, latestRunDiffs, detail?.record_schema],
   );
+
+  // Records are paged with removed ones last, so "All" is complete before the pages run out.
+  const hasMoreShown =
+    recordsNextCursor !== null &&
+    (filter !== "all" ||
+      detail === null ||
+      records.filter((record) => record.status !== "gone").length <
+        detail.active_record_count);
 
   const hasActiveFilter = query.trim().length > 0 || filter !== "all";
 
@@ -878,7 +856,6 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
     submitFeedbackAction,
     deleteFeedbackAction,
   ]);
-  const annotatedKeys = useMemo(() => new Set(Object.keys(annotations)), [annotations]);
 
   const sourceNamesById = useMemo<Readonly<Record<string, string>>>(() => {
     const map: Record<string, string> = {};
@@ -1025,7 +1002,6 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
           <ActionsPanel
             refreshSignal={actionsRefreshSeq}
             onPendingCountChange={setPendingActionCount}
-            onClose={handleCloseActions}
             now={now}
           />
         </>
@@ -1054,7 +1030,6 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
             onLoadMore={loadMoreAlerts}
             onOpenSource={handleSelectSource}
             onOpenRadar={handleSelectRadar}
-            onClose={handleCloseAlerts}
             now={now}
           />
         </>
@@ -1098,7 +1073,7 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
             {renderFallbackBanners({ includeApiError: false })}
             <div className="workspace-status" role="status" aria-busy="true">
               <RefreshIcon className="spin" />
-              <span>{tx("Radar yükleniyor…", "Loading radar…", locale)}</span>
+              <span>{tx("Grup yükleniyor…", "Loading group…", locale)}</span>
             </div>
           </>
         );
@@ -1146,13 +1121,13 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
             <p className="empty-state-body">
               {locale === "en" ? (
                 <>
-                  <strong>Selected radar not found.</strong> Choose another
-                  radar or source from the sidebar.
+                  <strong>Selected group not found.</strong> Choose another
+                  group or source from the sidebar.
                 </>
               ) : (
                 <>
-                  <strong>Seçili radar bulunamadı.</strong> Kenar çubuğundan
-                  başka bir radar ya da kaynak seçebilirsiniz.
+                  <strong>Seçili grup bulunamadı.</strong> Kenar çubuğundan
+                  başka bir grup ya da kaynak seçebilirsiniz.
                 </>
               )}
             </p>
@@ -1179,14 +1154,28 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
         !operationalState.isPreFirstRun ||
         records.length > 0 ||
         hasActiveFilter;
-      const latestBrief = sourceBriefs[0] ?? null;
-      const olderBriefs = sourceBriefs.slice(1);
       const headline = buildStageHeadline(
         latestRunDiffs,
-        currentBrief === latestBrief ? currentBrief : null,
+        currentBrief === (sourceBriefs[0] ?? null) ? currentBrief : null,
         locale,
       );
-      const showStage = !isExploring && radarMarks.length > 0;
+      // An unapproved source has nothing to schedule yet.
+      const tabs = isExploring
+        ? WORKSPACE_TABS.filter((tab) => tab !== "settings")
+        : WORKSPACE_TABS;
+      const shownTab = tabs.includes(activeTab) ? activeTab : "records";
+      const tabLabels: Readonly<Record<WorkspaceTab, string>> = {
+        records: tx("Kayıtlar", "Records", locale),
+        changes: tx("Değişiklikler", "Changes", locale),
+        settings: tx("Kontrol ayarları", "Check settings", locale),
+      };
+      const tabHints: Readonly<Record<WorkspaceTab, string>> = {
+        records: formatCount(detail.active_record_count, locale),
+        changes: formatCount(eventsTotalCount, locale),
+        settings: detail.schedule_enabled
+          ? formatScheduleInterval(detail.schedule_interval_s, locale)
+          : tx("otomatik kapalı", "manual", locale),
+      };
 
       return (
         <>
@@ -1222,89 +1211,6 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
             repairNotice={repairNotice}
             onDismissRepairFeedback={clearRepairFeedback}
           />
-
-          {!isExploring ? (
-            <ScheduleBar
-              source={detail}
-              radars={radars}
-              busy={isUpdatingSchedule}
-              error={scheduleError}
-              onUpdateSchedule={handleUpdateSchedule}
-              now={now}
-            />
-          ) : null}
-
-          {!isExploring && latestBrief !== null ? (
-            <section
-              className="source-brief-section"
-              aria-label={tx(
-                "Son değişiklik özeti",
-                "Latest change summary",
-                locale,
-              )}
-            >
-              <h2 className="sr-only">
-                {tx("Son değişiklik özeti", "Latest change summary", locale)}
-              </h2>
-              <BriefCard
-                brief={latestBrief}
-                hideHeadline={showStage && headline !== null}
-                omitRecordKeys={latestBrief === currentBrief ? annotatedKeys : undefined}
-                heading={tx("Değişiklik Özeti", "Change Summary", locale)}
-                sourceNamesById={sourceNamesById}
-                feedbackByKey={feedbackByKey}
-                feedbackBusy={isMutatingFeedback}
-                onSubmitFeedback={submitFeedbackAction}
-                onDeleteFeedback={deleteFeedbackAction}
-                onSelectSource={handleSelectSource}
-                now={now}
-              />
-
-              {olderBriefs.length > 0 ? (
-                <div className="source-brief-history-wrap">
-                  <button
-                    type="button"
-                    className="btn quiet brief-history-toggle"
-                    aria-expanded={showBriefHistory}
-                    onClick={() => setShowBriefHistory((prev) => !prev)}
-                  >
-                    {showBriefHistory
-                      ? tx(
-                          "Önceki özetleri gizle",
-                          "Hide previous summaries",
-                          locale,
-                        )
-                      : locale === "en"
-                        ? `Show previous summaries (${formatCount(olderBriefs.length, locale)})`
-                        : `Önceki özetleri göster (${formatCount(olderBriefs.length, locale)})`}
-                  </button>
-
-                  {showBriefHistory ? (
-                    <div className="source-brief-history">
-                      {olderBriefs.map((brief) => (
-                        <BriefCard
-                          key={brief.brief_id}
-                          brief={brief}
-                          heading={tx(
-                            "Değişiklik Özeti",
-                            "Change Summary",
-                            locale,
-                          )}
-                          sourceNamesById={sourceNamesById}
-                          feedbackByKey={feedbackByKey}
-                          feedbackBusy={isMutatingFeedback}
-                          onSubmitFeedback={submitFeedbackAction}
-                          onDeleteFeedback={deleteFeedbackAction}
-                          onSelectSource={handleSelectSource}
-                          now={now}
-                        />
-                      ))}
-                    </div>
-                  ) : null}
-                </div>
-              ) : null}
-            </section>
-          ) : null}
 
           {normalizedFeedbackError !== null ? (
             <div className="state-banners">
@@ -1347,45 +1253,30 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
           {showRecordTabs ? (
             <>
               <div
-                className="tabs"
+                className="tabs tabs--page"
                 role="tablist"
                 aria-label={tx("Kaynak görünümleri", "Source views", locale)}
               >
-                <button
-                  ref={recordsTabRef}
-                  id="tab-records"
-                  type="button"
-                  role="tab"
-                  className="tab"
-                  aria-selected={activeTab === "records"}
-                  aria-controls="panel-records"
-                  tabIndex={activeTab === "records" ? 0 : -1}
-                  onClick={handleOpenRecords}
-                  onKeyDown={handleTabKeyDown}
-                >
-                  <span>{tx("Kayıtlar", "Records", locale)}</span>
-                  <span className="tab-count num">
-                    {formatCount(recordsTotalCount, locale)}
-                  </span>
-                </button>
-
-                <button
-                  ref={changesTabRef}
-                  id="tab-changes"
-                  type="button"
-                  role="tab"
-                  className="tab"
-                  aria-selected={activeTab === "changes"}
-                  aria-controls="panel-changes"
-                  tabIndex={activeTab === "changes" ? 0 : -1}
-                  onClick={handleOpenChanges}
-                  onKeyDown={handleTabKeyDown}
-                >
-                  <span>{tx("Değişiklikler", "Changes", locale)}</span>
-                  <span className="tab-count num">
-                    {formatCount(eventsTotalCount, locale)}
-                  </span>
-                </button>
+                {tabs.map((tab) => (
+                  <button
+                    key={tab}
+                    ref={(node) => {
+                      tabRefs.current[tab] = node;
+                    }}
+                    id={`tab-${tab}`}
+                    type="button"
+                    role="tab"
+                    className="tab"
+                    aria-selected={shownTab === tab}
+                    aria-controls={`panel-${tab}`}
+                    tabIndex={shownTab === tab ? 0 : -1}
+                    onClick={() => setActiveTab(tab)}
+                    onKeyDown={(event) => handleTabKeyDown(event, tabs)}
+                  >
+                    <span>{tabLabels[tab]}</span>
+                    <span className="tab-count num">{tabHints[tab]}</span>
+                  </button>
+                ))}
               </div>
 
               <div
@@ -1393,10 +1284,10 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
                 role="tabpanel"
                 aria-labelledby="tab-records"
                 className="tabpanel"
-                tabIndex={activeTab === "records" ? 0 : -1}
-                hidden={activeTab !== "records"}
+                tabIndex={shownTab === "records" ? 0 : -1}
+                hidden={shownTab !== "records"}
               >
-                {activeTab === "records" ? (
+                {shownTab === "records" ? (
                   <>
                     {showToolbar ? (
                       <RecordsToolbar
@@ -1408,6 +1299,7 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
                         latestRunDiffs={latestRunDiffs}
                         onOpenChanges={handleJumpToChanges}
                         hasMoreRecords={recordsNextCursor !== null}
+                        isListComplete={!hasMoreShown}
                         loadedCount={records.length}
                         totalCount={recordsTotalCount}
                         now={now}
@@ -1424,7 +1316,7 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
                       filterMode={filter}
                       searchQuery={query}
                       onClearFilters={handleClearFilters}
-                      hasMore={recordsNextCursor !== null}
+                      hasMore={hasMoreShown}
                       isLoadingMore={isLoadingMoreRecords}
                       onLoadMore={handleLoadMoreRecords}
                       isRunning={isRunning}
@@ -1441,10 +1333,10 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
                 role="tabpanel"
                 aria-labelledby="tab-changes"
                 className="tabpanel"
-                tabIndex={activeTab === "changes" ? 0 : -1}
-                hidden={activeTab !== "changes"}
+                tabIndex={shownTab === "changes" ? 0 : -1}
+                hidden={shownTab !== "changes"}
               >
-                {activeTab === "changes" ? (
+                {shownTab === "changes" ? (
                   <ChangeFeed
                     detail={detail}
                     events={changeEvents}
@@ -1458,20 +1350,42 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
                     feedbackBusy={isMutatingFeedback}
                     onSubmitFeedback={submitFeedbackAction}
                     onDeleteFeedback={deleteFeedbackAction}
+                    briefs={sourceBriefs}
                     now={now}
                   />
                 ) : null}
               </div>
-            </>
-          ) : null}
 
-          {!isExploring ? (
-            <DeleteSourceControl
-              sourceId={detail.source_id}
-              sourceName={detail.name}
-              busy={isRunning || isMutatingExplore}
-              onDelete={handleDeleteApprovedSource}
-            />
+              {!isExploring ? (
+                <div
+                  id="panel-settings"
+                  role="tabpanel"
+                  aria-labelledby="tab-settings"
+                  className="tabpanel"
+                  tabIndex={shownTab === "settings" ? 0 : -1}
+                  hidden={shownTab !== "settings"}
+                >
+                  {shownTab === "settings" ? (
+                    <>
+                      <ScheduleBar
+                        source={detail}
+                        radars={radars}
+                        busy={isUpdatingSchedule}
+                        error={scheduleError}
+                        onUpdateSchedule={handleUpdateSchedule}
+                        now={now}
+                      />
+                      <DeleteSourceControl
+                        sourceId={detail.source_id}
+                        sourceName={detail.name}
+                        busy={isRunning || isMutatingExplore}
+                        onDelete={handleDeleteApprovedSource}
+                      />
+                    </>
+                  ) : null}
+                </div>
+              ) : null}
+            </>
           ) : null}
         </>
       );

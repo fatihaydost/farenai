@@ -173,8 +173,8 @@
   --banner-warn-border: var(--bi-warning-200);
   --banner-danger-bg: var(--bi-danger-50);
   --banner-danger-border: var(--bi-danger-200);
-  --banner-info-bg: var(--bi-info-50);
-  --banner-info-border: var(--bi-info-200);
+  --banner-info-bg: var(--bi-primary-50);
+  --banner-info-border: var(--bi-primary-100);
   --drawer-backdrop: color-mix(in srgb, var(--bi-neutral-950) 48%, transparent);
   --drawer-shadow: -12px 0 32px color-mix(in srgb, var(--bi-neutral-950) 16%, transparent);
 
@@ -183,14 +183,12 @@
   --font-text: "Saira", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-sans: var(--font-text);
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-  /* Square by design: only real dots are round. */
-  --radius-sm: 0;
-  --radius-md: 0;
-  --radius-lg: 0;
-  --radius-pill: 0;
+  /* One small curve for controls, a slightly larger one for panels; switches and badges are full. */
+  --radius-sm: 5px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-pill: 999px;
   --radius-dot: 50%;
-  /* Solid buttons lose two corners instead of rounding four. */
-  --cut: 9px;
 
   /* M0 Compatibility Aliases (mapped to Set A semantic tokens) */
   --color-bg: var(--bg);
@@ -272,8 +270,8 @@
   --banner-warn-border: var(--bi-warning-800);
   --banner-danger-bg: var(--bi-danger-950);
   --banner-danger-border: var(--bi-danger-800);
-  --banner-info-bg: var(--bi-info-950);
-  --banner-info-border: var(--bi-info-800);
+  --banner-info-bg: var(--bi-primary-950);
+  --banner-info-border: var(--bi-primary-950);
 
   --color-bg: var(--bg);
   --color-surface: var(--surface);
@@ -355,8 +353,8 @@
     --banner-warn-border: var(--bi-warning-800);
     --banner-danger-bg: var(--bi-danger-950);
     --banner-danger-border: var(--bi-danger-800);
-    --banner-info-bg: var(--bi-info-950);
-    --banner-info-border: var(--bi-info-800);
+    --banner-info-bg: var(--bi-primary-950);
+    --banner-info-border: var(--bi-primary-950);
 
     --color-bg: var(--bg);
     --color-surface: var(--surface);
