@@ -202,3 +202,8 @@ async def test_known_records_move_to_their_new_addresses(tmp_path: Path) -> None
     *_, records = await _run(tmp_path, _ReadingLLM(_page_records(html)), broken_html=html)
     assert {r.record_key for r in records} == {r["id"] for r in _page_records(html)}
     assert all("/calls/x-" in r.data["url"] for r in records)
+
+
+async def test_the_page_that_was_read_counts_as_one_verified_run(tmp_path: Path) -> None:
+    source, *_ = await _run(tmp_path, _ReadingLLM(_page_records()))
+    assert (source.probation_verified_runs, source.probation_required_runs) == (1, 2)

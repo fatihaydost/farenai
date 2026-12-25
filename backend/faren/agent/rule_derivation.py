@@ -7,7 +7,7 @@ then the reading covers only a part of the list.
 
 from __future__ import annotations
 
-import json
+import pprint
 import re
 import time
 from collections import Counter
@@ -53,20 +53,22 @@ def rule_fields(schema: RecordSchema) -> Fields:
 
 
 def extractor_source(rules: Rules, fields: Fields) -> str:
-    """A self-contained extractor: the text of ``page_rules`` followed by the rules as data."""
+    """A self-contained extractor: the rules on top, then the text of ``page_rules``."""
     runtime = Path(page_rules.__file__).read_text(encoding="utf-8")
+    runtime = runtime.split("from __future__ import annotations\n", 1)[1]
+    shown_rules = pprint.pformat(rules, width=96, sort_dicts=False)
+    shown_fields = pprint.pformat(fields, width=96, sort_dicts=False)
     return (
+        '"""Rules derived from the page. Only RULES differs between sites; the code below\n'
+        "reads them: P is a tag path, C a class, H a heading above the entry, #0 the first match.\n"
+        '"""\n\n'
+        f"RULES = {shown_rules}\n\n"
+        f"FIELDS = {shown_fields}\n"
         f"{runtime}\n\n"
-        "# Derived from the page; change the rules here, not the functions above.\n"
-        f"FIELDS = {json.dumps(json.dumps(fields, ensure_ascii=False), ensure_ascii=False)}\n"
-        f"RULES = {json.dumps(json.dumps(rules, ensure_ascii=False), ensure_ascii=False)}\n\n\n"
-        "def extract(reader: Any, log: Any) -> list[dict[str, Any]]:\n"
-        "    import json\n\n"
+        "def extract(reader, log):\n"
         "    doc = reader.bundle.documents[0]\n"
         "    raw = reader.read_bytes(doc)\n"
-        "    return extract_with(\n"
-        "        json.loads(RULES), json.loads(FIELDS), raw, doc.content_type, doc.url\n"
-        "    )\n"
+        "    return extract_with(RULES, FIELDS, raw, doc.content_type, doc.url)\n"
     )
 
 

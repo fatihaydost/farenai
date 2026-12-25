@@ -101,11 +101,14 @@ from faren.sources.patch import (
     UpdateFetchPlanOp,
     apply_patch_operations,
 )
+from faren.sources.probation import compute_record_set_fingerprint
 from faren.storage.db import Database
 from faren.storage.repositories import (
     AppSettingsRepository,
     ChangeEventRepository,
     ExploreSessionRepository,
+    ProbationVerificationRepository,
+    ProbationVerificationRow,
     RecordRepository,
     RepairAttemptRepository,
     RepairAttemptRow,
@@ -1365,6 +1368,16 @@ class RepairerAgent:
             return None
         if page is None:
             return None
+
+        async def _copied_exactly(answer: ReadingResponse) -> None:
+            """One mistyped address would make the whole reading useless; let the model fix it."""
+            _, problem = check_reading(answer.records, page, spec.record_schema)
+            if problem and shows_every_field(answer.records, spec.record_schema):
+                raise ModelCorrectableError(
+                    f"A record cannot be used: {problem}. Copy every value and link address "
+                    "exactly as the page shows it."
+                )
+
         try:
             answer = await self._llm.complete_structured(
                 role="repairer",
@@ -1373,6 +1386,7 @@ class RepairerAgent:
                 budget_key=f"source:{source_id}",
                 max_tokens=reading_token_limit(page),
                 call_deadline_s=min(PAGE_READING_DEADLINE_S, deadline_s),
+                validator=_copied_exactly,
             )
         except (LLMRouterError, TimeoutError) as exc:
             attempts = getattr(exc, "attempts", ())
@@ -1389,8 +1403,8 @@ class RepairerAgent:
             records=records,
             detail=problem,
             model=answer.model,
-            llm_calls=1,
-            total_tokens=answer.total_tokens,
+            llm_calls=max(1, _count_network_attempts(answer.attempts)),
+            total_tokens=max(answer.total_tokens, _sum_attempts_tokens(answer.attempts)),
             schema=spec.record_schema,
             applies=shows_every_field(answer.parsed.records, spec.record_schema),
         )
@@ -1586,6 +1600,7 @@ class RepairerAgent:
         The result is a ``replace_extractor_code`` patch on the old spec, so schema, record key,
         expectations and fetch plan never change here.
         """
+        read_note = ""
         if reading is not None:
             from_reading = await self._repair_from_reading(
                 reading,
@@ -1597,6 +1612,11 @@ class RepairerAgent:
             )
             if from_reading is not None:
                 return from_reading
+            read_note = (
+                f"no_rules_for_reading ({len(reading.records)} records); "
+                if reading.records is not None
+                else f"no_usable_reading ({reading.detail}); "
+            )
         elif len(healthy_active_keys) < MIN_REGENERATION_STORED_RECORDS:
             # Key and field gates need stored records; without them nothing checks new code.
             return RepairAttemptOutcome(
@@ -1662,7 +1682,7 @@ class RepairerAgent:
             reason = explored.failure_reason or ""
             return _outcome(
                 "failed",
-                f"regeneration_failed: {reason}",
+                f"{read_note}regeneration_failed: {reason}",
                 sandbox_unavailable=reason.startswith("Sandbox unavailable"),
             )
         patch = SourceSpecPatch(
@@ -2997,6 +3017,10 @@ class RepairerService:
                     )
 
                 new_version = candidate_spec.version
+                # At least one later record set still has to pass the regular check.
+                verified_runs = (
+                    min(1, latest_source.probation_required_runs - 1) if outcome.read_records else 0
+                )
                 if outcome.shadow_bundle is not None:
                     # C7: Persist winning shadow bundle in snapshots table ONLY at atomic commit!
                     SnapshotRepository.insert(conn, outcome.shadow_bundle, pinned=False)
@@ -3014,6 +3038,26 @@ class RepairerService:
                     )
                     if moved:
                         RecordRepository.upsert_many(conn, latest_source.source_id, moved)
+                    # The model has read this whole page; the same records need no second check.
+                    ProbationVerificationRepository.insert(
+                        conn,
+                        ProbationVerificationRow(
+                            verification_id=_new_ulid_for(finished_at),
+                            source_id=latest_source.source_id,
+                            spec_version=new_version,
+                            run_id=None,
+                            bundle_id=ctx.broken_bundle.bundle_id,
+                            record_set_fingerprint=compute_record_set_fingerprint(
+                                outcome.read_records, candidate_spec.record_schema
+                            ),
+                            outcome="verified",
+                            overlap_score=1.0,
+                            grounded_canary_count=len(outcome.read_records),
+                            canary_model=outcome.model,
+                            detail="Equals what the model read on the redesigned page",
+                            created_at=finished_at,
+                        ),
+                    )
                 prev_health = latest_source.health_state
                 prev_grad = latest_source.graduation_state
                 # C3 & C7: commit sets graduation='probation' AND health='probation',
@@ -3022,7 +3066,7 @@ class RepairerService:
                     update={
                         "active_spec_version": new_version,
                         "graduation_state": "probation",
-                        "probation_verified_runs": 0,
+                        "probation_verified_runs": verified_runs,
                         "health_state": "probation",
                         "updated_at": max(
                             finished_at, latest_source.created_at, latest_source.updated_at
@@ -3061,7 +3105,7 @@ class RepairerService:
                             updated_source.source_id,
                             previous_state=prev_grad,
                             new_state="probation",
-                            probation_verified_runs=0,
+                            probation_verified_runs=verified_runs,
                             probation_required_runs=updated_source.probation_required_runs,
                             reason=f"repair_v{updated_source.active_spec_version}",
                             run_id=ctx.attempt.run_id,
