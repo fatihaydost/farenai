@@ -1074,3 +1074,172 @@ async def test_health_canary_truncated_dom_refuses_count_ok_and_empty_ok_but_all
     )
     res_drift = await _evaluate(_canary(llm_drift, db), html_text=large_html, extracted=0)
     assert res_drift.outcome == "confirmed_drift"
+
+
+# ---------------------------------------------------------------------------
+# Deterministic layout check against the last healthy page
+# ---------------------------------------------------------------------------
+
+_SITE_CHROME = (
+    '<header class="top"><nav class="menu"><ul class="links"><li class="item">'
+    '<a class="nav">Home</a></li></ul></nav></header>'
+)
+_CARDS_HTML = (
+    f'<html><body>{_SITE_CHROME}<main class="content"><h1 class="title">Grants</h1>'
+    '<ul class="cards"><li class="card"><a class="card-link">Graduate Robotics Fellowship</a>'
+    "</li></ul></main></body></html>"
+)
+_CARDS_EMPTY_HTML = (
+    f'<html><body>{_SITE_CHROME}<main class="content"><h1 class="title">Grants</h1>'
+    '<p class="none">There are currently no open calls. Please check back later.</p>'
+    "</main></body></html>"
+)
+_NEW_LAYOUT_HTML = (
+    '<html><body><div class="shell"><section class="grid"><table class="data">'
+    + '<tr class="row"><td class="name"><a class="t">Robotics Fellowship</a></td></tr>' * 4
+    + "</table></section></div></body></html>"
+)
+
+
+def _empty_result() -> RouterResult[HealthCanaryVerdict]:
+    return _router_result(
+        _verdict(
+            items_present=False,
+            estimated=0,
+            evidence=["There are currently no open calls."],
+        )
+    )
+
+
+async def _evaluate_with_baseline(
+    canary: HealthCanary, *, html_text: str, baseline: SnapshotReader | None
+) -> HealthCanaryResult:
+    return await canary.evaluate(
+        source_id=_SOURCE_ID,
+        spec_version=_SPEC_VERSION,
+        reader=_make_reader(html_text),
+        schema=_schema(),
+        expectations=_expectations(),
+        extracted_count=0,
+        baseline_reader=baseline,
+    )
+
+
+async def test_layout_changed_short_circuits_llm(db: Database) -> None:
+    result = await _evaluate_with_baseline(
+        _canary(ForbiddenLLM(), db),
+        html_text=_NEW_LAYOUT_HTML,
+        baseline=_make_reader(_CARDS_HTML, bundle_id="bnd_base"),
+    )
+    assert result.outcome == "confirmed_drift"
+    assert result.detail.startswith("layout_changed")
+    assert (result.llm_calls, result.total_tokens, result.persist_check) == (0, 0, True)
+
+
+async def test_layout_change_overrides_a_cached_empty_verdict(db: Database) -> None:
+    fingerprint = _fingerprint_of(_NEW_LAYOUT_HTML)
+    await _seed_check(
+        db,
+        check_id="hc_old",
+        outcome="empty_ok",
+        extracted=0,
+        checked_at=_NOW - timedelta(hours=1),
+        fingerprint=fingerprint,
+    )
+    result = await _evaluate_with_baseline(
+        _canary(ForbiddenLLM(), db),
+        html_text=_NEW_LAYOUT_HTML,
+        baseline=_make_reader(_CARDS_HTML, bundle_id="bnd_base"),
+    )
+    assert result.outcome == "confirmed_drift"
+
+
+async def test_similar_layout_falls_through_to_llm(db: Database) -> None:
+    llm = _StubLLM([_empty_result()])
+    result = await _evaluate_with_baseline(
+        _canary(llm, db),
+        html_text=_CARDS_EMPTY_HTML,
+        baseline=_make_reader(_CARDS_HTML, bundle_id="bnd_base"),
+    )
+    assert len(llm.calls) == 1
+    assert result.outcome == "empty_ok"
+
+
+async def test_missing_or_unreadable_baseline_falls_through_to_llm(db: Database) -> None:
+    good = _make_reader(_CARDS_HTML, bundle_id="bnd_gone")
+    unreadable = SnapshotReader.from_mapping(good.bundle, {})
+    for baseline in (None, unreadable):
+        llm = _StubLLM([_empty_result()])
+        await _evaluate_with_baseline(
+            _canary(llm, db), html_text=_NEW_LAYOUT_HTML, baseline=baseline
+        )
+        assert len(llm.calls) == 1
+
+
+# ---------------------------------------------------------------------------
+# Stored records that the page still shows
+# ---------------------------------------------------------------------------
+
+_CODES = [f"CALL-{i:03d}" for i in range(10)]
+_OLD_PAST = "<section><h2>Past</h2><p>CALL-900</p><p>CALL-901</p></section>"
+
+
+def _calls_page(codes: Sequence[str], *, tag: str, note: str = "", past: str = "") -> str:
+    items = "".join(f"<{tag}>{code}</{tag}>" for code in codes)
+    return f"<html><body><main><h1>Calls</h1>{note}<div>{items}</div>{past}</main></body></html>"
+
+
+async def _evaluate_with_stored(
+    canary: HealthCanary, html_text: str, *, extracted: Sequence[str] = ()
+) -> HealthCanaryResult:
+    return await canary.evaluate(
+        source_id=_SOURCE_ID,
+        spec_version=_SPEC_VERSION,
+        reader=_make_reader(html_text),
+        schema=_schema(),
+        expectations=_expectations(),
+        extracted_count=len(extracted),
+        baseline_reader=_make_reader(
+            _calls_page(_CODES, tag="b", past=_OLD_PAST), bundle_id="bnd_base"
+        ),
+        stored_keys=frozenset(_CODES),
+        extracted_keys=frozenset(extracted),
+        record_key=["code"],
+    )
+
+
+async def test_a_page_that_still_shows_the_stored_records_is_not_empty(db: Database) -> None:
+    page = _calls_page(_CODES[:2], tag="i", past=_OLD_PAST)
+    result = await _evaluate_with_stored(_canary(ForbiddenLLM(), db), page)
+    assert result.outcome == "confirmed_drift"
+    assert result.detail == "stored_records_visible: the page still shows 2 of 10 stored records"
+    assert (result.llm_calls, result.persist_check) == (0, True)
+
+
+@pytest.mark.parametrize(
+    "html_text",
+    [
+        _calls_page(_CODES[:1], tag="i"),  # one known record proves nothing
+        _calls_page(_CODES[:5], tag="i", note="<p>There are no open calls.</p>"),
+        f"<html><body><main><h1>Calls</h1></main><aside>{' '.join(_CODES)}</aside></body></html>",
+        # Eight calls closed and moved to the section for past calls: the source is healthy.
+        _calls_page(
+            _CODES[:2],
+            tag="b",
+            past="<section><h2>Past</h2>"
+            + "".join(f"<p>{code}</p>" for code in _CODES[2:])
+            + "</section>",
+        ),
+    ],
+)
+async def test_weak_evidence_still_asks_the_llm(db: Database, html_text: str) -> None:
+    llm = _StubLLM([_empty_result()])
+    await _evaluate_with_stored(_canary(llm, db), html_text)
+    assert len(llm.calls) == 1
+
+
+async def test_records_the_extractor_already_returned_are_no_sign_of_drift(db: Database) -> None:
+    llm = _StubLLM([_empty_result()])
+    page = _calls_page(_CODES[:5], tag="i")
+    await _evaluate_with_stored(_canary(llm, db), page, extracted=_CODES[:4])
+    assert len(llm.calls) == 1

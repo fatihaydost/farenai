@@ -93,6 +93,12 @@ from faren.testing.fixture_app import (
 from faren.testing.forbidden_llm import ForbiddenLLM
 from faren.testing.local_runner import LocalTestRunner, LogCallback
 
+
+@pytest.fixture(autouse=True)
+def _pages_without_a_reading(unreadable_pages: None) -> None:
+    """These tests cover sources the model cannot read (PDF, JSON, paged): stored records decide."""
+
+
 _V1_KEYS: list[str] = [f"SCH-2026-0{i}" for i in range(1, 7)]
 _V2_ACTIVE_KEYS: list[str] = [
     "SCH-2026-01",

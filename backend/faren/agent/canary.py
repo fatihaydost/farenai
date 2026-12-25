@@ -1414,7 +1414,16 @@ def _build_canary_user_message(
     cleaned_dom: CleanedDomResult,
     secrets: Sequence[str],
     xhr_context: str | None = None,
+    goal: str | None = None,
 ) -> str:
+    # Without the goal a small model samples whatever fits the fields, menus included.
+    wish = " ".join((goal or "").split())
+    goal_line = (
+        f"What the user watches: {escape_untrusted_delimiters(redact_secrets(wish, secrets))} "
+        "(no menu or side links)\n"
+        if wish
+        else ""
+    )
     safe_url = escape_untrusted_delimiters(redact_secrets(base_url, secrets))
     safe_schema_json = escape_untrusted_delimiters(
         redact_secrets(schema.model_dump_json(), secrets)
@@ -1432,6 +1441,7 @@ def _build_canary_user_message(
         f"Base URL: {safe_url}\n"
         f"RecordSchema: {safe_schema_json}\n"
         f"record_key: {safe_key_json}\n"
+        f"{goal_line}"
         f"Extract up to {CANARY_SAMPLE_LIMIT} records as JSON "
         '{"records": [...]} from the cleaned content below.\n\n'
         f"{framed_dom}"
@@ -1857,6 +1867,7 @@ class CanaryVerifier:
         budget_key: str,
         explorer_model: str | None = None,
         call_deadline_s: float = DEFAULT_CANARY_CALL_DEADLINE_S,
+        goal: str | None = None,
     ) -> CanaryVerificationResult:
         """Independently verify extractor output against the cleaned primary DOM subtree."""
         _require_non_blank(source_id, "source_id")
@@ -1956,6 +1967,7 @@ class CanaryVerifier:
                     cleaned_dom=cleaned_dom,
                     secrets=self._secrets,
                     xhr_context=xhr_context,
+                    goal=goal,
                 ),
             },
         ]

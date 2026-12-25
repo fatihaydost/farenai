@@ -28,7 +28,7 @@ FarenAI web sayfalarını canlı tablolara çevirir ve sayfada gerçekten bir ş
 2. **Ajan sayfayı okur.** Explorer ajanı sayfaya bakar, bir Python çıkarıcı yazar, onu ağsız bir sandbox'ta dener ve size örnek kayıtları gösterir.
 3. **Bir kez onaylarsınız.** Onay, alanları ve kayıt kimliğini kilitler. Ardından iki bağımsız kontrol çıkarıcıyı canlı sayfayla karşılaştırır. Bundan sonra olağan kontroller hiç yapay zekâ çağrısı yapmaz.
 4. **Değişiklikler özete dönüşür.** Kayıtlar değişince Analist ajanı bağlantılı kısa bir özet yazar. Değişmeyen kontroller sessiz kalır. İlgili sayfaları bir **Radar** altında toplarsanız hepsi için tek özet alırsınız.
-5. **Bozulma kendiliğinden onarılır.** Sayfanın düzeni değişirse Health Canary gerçek bir tasarım değişikliğini boş ya da gerçekten kısalmış bir sayfadan ayırır, Repairer da çıkarıcıyı düzeltir. Onarım doğrulanana kadar son sağlıklı kayıtlar görünür kalır.
+5. **Bozulma kendiliğinden onarılır.** Sayfanın düzeni değişirse Health Canary gerçek bir tasarım değişikliğini boş ya da gerçekten kısalmış bir sayfadan ayırır. Model yeni sayfayı bir kez okuyup kayıtları listeler, çıkarma kurallarını bu listeden bir algoritma türetir. Kural çıkmazsa model kod yazar. İkisi de ancak modelin okuduğu kayıtların aynısını verirse canlıya geçer; vermezse karar size kalır. PDF, JSON ve çok sayfalı kaynaklarda onarım, sayfada hâlâ görünen bilinen kayıtlarla denetlenir. Onarım doğrulanana kadar son sağlıklı kayıtlar görünür kalır.
 
 ## Özellikler
 

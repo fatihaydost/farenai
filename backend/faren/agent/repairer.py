@@ -12,10 +12,12 @@ import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal, assert_never
+from urllib.parse import urljoin
 
+from bs4 import BeautifulSoup
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from faren.agent.dom_inspector import (
@@ -33,9 +35,19 @@ from faren.agent.dom_inspector import (
     load_and_clean_primary_document,
     wrap_untrusted_snapshot,
 )
-from faren.agent.explorer import StructuredLLMClient
+from faren.agent.explorer import ExplorerAgent, StructuredLLMClient
+from faren.agent.layout_signature import has_new_layout
 from faren.agent.memorization import LiteralMemorizationError, check_literal_memorization
-from faren.agent.models import sanitize_agent_feedback
+from faren.agent.models import MAX_USER_NOTE_CHARS, sanitize_agent_feedback
+from faren.agent.page_reading import (
+    PageReading,
+    ReadingResponse,
+    build_messages,
+    check_reading,
+    load_readable_page,
+    reading_token_limit,
+    shows_every_field,
+)
 from faren.agent.pdf_preview import (
     DEFAULT_PDF_PREVIEW_TIMEOUT_S,
     PdfPreviewCache,
@@ -43,6 +55,14 @@ from faren.agent.pdf_preview import (
     PdfSandboxUnavailableError,
     inspect_pdf_text_range,
     inspect_pdf_via_sandbox,
+)
+from faren.agent.rule_derivation import derive_rules, extractor_source, rule_fields
+from faren.agent.witnesses import (
+    MIN_EXACT_WITNESSES,
+    MIN_WITNESSES,
+    Gap,
+    PageEvidence,
+    find_evidence,
 )
 from faren.errors import ModelCorrectableError
 from faren.events import (
@@ -63,6 +83,7 @@ from faren.llm.models import AttemptRecord, LLMRouterError
 from faren.llm.redaction import redact_secrets
 from faren.radar.models import ChangeEvent
 from faren.records.models import RecordSchema, validate_record_batch
+from faren.records.realign import realign_records
 from faren.sandbox.base import (
     DEFAULT_TIMEOUT_S,
     SandboxConfigurationError,
@@ -80,10 +101,14 @@ from faren.sources.patch import (
     UpdateFetchPlanOp,
     apply_patch_operations,
 )
+from faren.sources.probation import compute_record_set_fingerprint
 from faren.storage.db import Database
 from faren.storage.repositories import (
     AppSettingsRepository,
     ChangeEventRepository,
+    ExploreSessionRepository,
+    ProbationVerificationRepository,
+    ProbationVerificationRow,
     RecordRepository,
     RepairAttemptRepository,
     RepairAttemptRow,
@@ -104,13 +129,34 @@ MAX_DAILY_REPAIR_ATTEMPTS: int = 4
 MAX_REPAIR_TURNS: int = 6
 MAX_REPAIR_ATTEMPT_TOKENS: int = 60_000
 MAX_REPAIR_ATTEMPT_DEADLINE_S: float = 120.0
-MAX_REPAIR_JOB_DEADLINE_S: float = 240.0
+MAX_REPAIR_JOB_DEADLINE_S: float = 400.0
+MAX_REGENERATION_TURNS: int = 8
+MAX_REGENERATION_TOKENS: int = 60_000
+MAX_REGENERATION_DEADLINE_S: float = 150.0
+MIN_REGENERATION_STORED_RECORDS: int = 2
+MIN_REGENERATION_KNOWN_SHARE: float = 0.5
+MIN_REGENERATION_LIST_SHARE: float = 0.5
+MIN_READING_KNOWN_SHARE: float = 0.5
+"""On 74 real page pairs the right output held at least 0.7 of the known records on the page."""
 MAX_REPAIR_SHADOW_FETCHES_PER_ATTEMPT: int = 2
+PAGE_READING_DEADLINE_S: float = 110.0
 DEFAULT_REPAIR_TURN_DEADLINE_S: float = 45.0
 MIN_SHADOW_FILL_RATE: float = 0.8
 DEFAULT_MIN_KEY_OVERLAP: float = 0.6
+MIN_SHADOW_FIELD_AGREEMENT: float = 0.9
+MIN_SHADOW_SINGLE_FIELD_AGREEMENT: float = 0.5
+MERGED_FIELD_MIN_SHARE: float = 0.5
+MERGED_FIELD_MIN_CHARS: int = 12
+REPLACED_FIELD_MIN_RECORDS: int = 3
+CHANGED_FIELD_MIN_RECORDS: int = 3
+CHANGED_FIELD_MAX_SHARE: float = 0.5
+"""On 21 real page pairs only one site changed a field in more than half of its known records."""
+SHIFTED_FIELD_MIN_RECORDS: int = 2
+SHIFTED_FIELD_MIN_SHARE: float = 0.25
 
 _MAX_DETAIL_CHARS: int = 300
+_MISDECODED_RE: re.Pattern[str] = re.compile(r"[\x80-\x9f\ufffd]")
+_WORD_RE: re.Pattern[str] = re.compile(r"[^\W\d_]{3,}")
 _MIN_REMAINING_RETRY_WINDOW_S: float = 2.0
 _HOST_PATH_RE: re.Pattern[str] = re.compile(
     r"(?P<url>https?://[^\s'\"<>]+)"
@@ -196,15 +242,22 @@ class RepairActionEnvelope(BaseModel):
 
 @dataclass(frozen=True, slots=True)
 class ShadowRunEvaluation:
-    """Outcome of executing a candidate patched extractor inside SandboxRunner."""
+    """Outcome of executing a candidate patched extractor inside SandboxRunner.
+
+    ``unverifiable`` code broke no rule, but the new page shows too little to prove it right.
+    It comes with feedback only if another try could prove more.
+    """
 
     passed: bool
+    unverifiable: bool = False
     sandbox_unavailable: bool = False
     shadow_record_count: int | None = None
     shadow_fill_rate: float | None = None
     shadow_overlap_score: float | None = None
+    shadow_field_agreement: float | None = None
     feedback: str = ""
     detail: str = ""
+    read_records: tuple[tuple[str, dict[str, Any]], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,6 +277,73 @@ class RepairAttemptOutcome:
     total_tokens: int = 0
     duration_ms: float = 0.0
     sandbox_unavailable: bool = False
+    held_spec: SourceSpec | None = None
+    held_patch: SourceSpecPatch | None = None
+    final: bool = False
+    """True when a patch or another attempt could not do better."""
+    read_records: tuple[tuple[str, dict[str, Any]], ...] = ()
+    """The records of the new page, once its output equals what the model read there."""
+
+
+def _first_known[T](*values: T | None) -> T | None:
+    return next((value for value in values if value is not None), None)
+
+
+def combine_outcomes(
+    regeneration: RepairAttemptOutcome, patch: RepairAttemptOutcome
+) -> RepairAttemptOutcome:
+    """One attempt row covers a regeneration that did not go live and the patch tried after it."""
+    detail = patch.detail
+    if patch.status != "succeeded":
+        detail = f"{patch.detail} | {regeneration.detail}"[:_MAX_DETAIL_CHARS]
+    held = regeneration if regeneration.held_spec is not None else patch
+    return replace(
+        patch,
+        detail=detail,
+        model=patch.model or regeneration.model,
+        shadow_overlap_score=_first_known(
+            patch.shadow_overlap_score, regeneration.shadow_overlap_score
+        ),
+        shadow_fill_rate=_first_known(patch.shadow_fill_rate, regeneration.shadow_fill_rate),
+        shadow_record_count=_first_known(
+            patch.shadow_record_count, regeneration.shadow_record_count
+        ),
+        llm_calls=patch.llm_calls + regeneration.llm_calls,
+        total_tokens=patch.total_tokens + regeneration.total_tokens,
+        duration_ms=patch.duration_ms + regeneration.duration_ms,
+        held_spec=held.held_spec,
+        held_patch=held.held_patch,
+    )
+
+
+_VERSION_NOTES: dict[str, dict[str, str]] = {
+    "rules": {
+        "en": "Page layout changed: rules derived from the records the model read on the new page",
+        "tr": "Sayfa düzeni değişti: kurallar, modelin yeni sayfada okuduğu kayıtlardan türetildi",
+    },
+    "code": {
+        "en": "Page layout changed: the model wrote a new extractor",
+        "tr": "Sayfa düzeni değişti: model yeni bir çıkarıcı yazdı",
+    },
+}
+
+
+def _version_note(kind: str, ui_locale: str | None) -> str:
+    """What the version history shows; the host writes it, so it follows the interface language."""
+    notes = _VERSION_NOTES[kind]
+    return notes.get(ui_locale or "", notes["en"])
+
+
+def _same_documents(a: SnapshotBundle, b: SnapshotBundle) -> bool:
+    return [d.sha256 for d in a.documents] == [d.sha256 for d in b.documents]
+
+
+def with_reachable_minimum(spec: SourceSpec, record_count: int) -> SourceSpec:
+    """A redesigned list may be shorter for good; every check would then look like a failure."""
+    if record_count >= spec.expectations.min_records:
+        return spec
+    lowered = spec.expectations.model_copy(update={"min_records": max(1, record_count // 2)})
+    return spec.model_copy(update={"expectations": lowered})
 
 
 def sanitize_repair_detail(
@@ -254,6 +374,301 @@ def compute_key_overlap(
     if not healthy_active_keys:
         return 1.0
     return len(candidate_keys & healthy_active_keys) / len(healthy_active_keys)
+
+
+def _comparable_field_value(value: Any, field_type: str) -> Any:
+    """Normalize a field value so formatting noise never counts as a disagreement."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        text = " ".join(value.split()).casefold()
+        return text.rstrip("/") if field_type == "url" else text
+    return value
+
+
+def compute_field_agreement(
+    candidate: Mapping[str, Mapping[str, Any]],
+    healthy: Mapping[str, Mapping[str, Any]],
+    schema: RecordSchema,
+) -> tuple[float | None, tuple[str, ...]]:
+    """Share of equal field values over shared keys, plus fields below the agreement floor.
+
+    Returns ``(None, ())`` with fewer than two shared keys: one record proves nothing.
+    """
+    shared = candidate.keys() & healthy.keys()
+    if len(shared) < 2 or not schema.fields:
+        return None, ()
+    rates: dict[str, float] = {}
+    for field in schema.fields:
+        cells = [
+            (
+                _comparable_field_value(candidate[key].get(field.name), field.type),
+                _comparable_field_value(healthy[key].get(field.name), field.type),
+            )
+            for key in shared
+        ]
+        if not field.required:
+            # A patch for the new layout need not find optional values on the old page.
+            cells = [(new, old) for new, old in cells if new != ""]
+        if cells:
+            rates[field.name] = sum(new == old for new, old in cells) / len(cells)
+    if not rates:
+        return None, ()
+    low = tuple(name for name, rate in rates.items() if rate < MIN_SHADOW_FIELD_AGREEMENT)
+    return sum(rates.values()) / len(rates), low
+
+
+def _field_agreement_too_low(
+    agreement: float,
+    candidate: Mapping[str, Mapping[str, Any]],
+    healthy: Mapping[str, Mapping[str, Any]],
+    schema: RecordSchema,
+) -> bool:
+    """Overall gate plus a per-field floor, so one wrong field cannot hide in a wide schema."""
+    if agreement < MIN_SHADOW_FIELD_AGREEMENT:
+        return True
+    return any(
+        (rate := compute_field_agreement(candidate, healthy, RecordSchema(fields=[field]))[0])
+        is not None
+        and rate < MIN_SHADOW_SINGLE_FIELD_AGREEMENT
+        for field in schema.fields
+    )
+
+
+def _is_text_part(part: str, whole: str) -> bool:
+    """True when a phrase (not a short label) reappears whole inside a longer text."""
+    return len(part) >= MERGED_FIELD_MIN_CHARS and (
+        re.search(rf"(?<!\w){re.escape(part)}(?!\w)", whole) is not None
+    )
+
+
+def find_merged_text_fields(
+    candidate: Mapping[str, Mapping[str, Any]],
+    healthy: Mapping[str, Mapping[str, Any]],
+    schema: RecordSchema,
+) -> tuple[str, ...]:
+    """Text fields whose new values systematically wrap, or are cut out of, the stored values.
+
+    Used on the redesigned page itself, where values may have changed legitimately. A changed
+    value is not flagged; a stored title that reappears inside a longer one, in at least half of
+    the shared records, means the patch merged or split fields.
+    """
+    shared = candidate.keys() & healthy.keys()
+    if len(shared) < 2:
+        return ()
+    flagged: list[str] = []
+    for field in schema.fields:
+        if field.type != "str":
+            continue
+        contained = 0
+        for key in shared:
+            new = _comparable_field_value(candidate[key].get(field.name), field.type)
+            old = _comparable_field_value(healthy[key].get(field.name), field.type)
+            if isinstance(new, str) and isinstance(old, str) and new and old and new != old:
+                # A value copied from another field ("title" now holds the code) is as wrong.
+                copied = any(
+                    other.name != field.name
+                    and new == _comparable_field_value(healthy[key].get(other.name), other.type)
+                    for other in schema.fields
+                )
+                contained += copied or _is_text_part(old, new) or _is_text_part(new, old)
+        if contained / len(shared) >= MERGED_FIELD_MIN_SHARE:
+            flagged.append(field.name)
+    return tuple(flagged)
+
+
+def find_replaced_fields(
+    candidate: Mapping[str, Mapping[str, Any]],
+    healthy: Mapping[str, Mapping[str, Any]],
+    schema: RecordSchema,
+) -> tuple[str, ...]:
+    """Text fields that lost every trace of the stored values in all shared records.
+
+    Single values change between checks; the same records do not all get unrelated titles at once.
+    Numbers, short labels and dates are left out, since they can change together: one real site
+    shifted the dates of all its press releases in a redesign.
+    """
+    shared = candidate.keys() & healthy.keys()
+    flagged: list[str] = []
+    for field in schema.fields:
+        if field.type != "str":
+            continue
+        kept: list[bool] = []
+        for key in shared:
+            new = _comparable_field_value(candidate[key].get(field.name), field.type)
+            old = _comparable_field_value(healthy[key].get(field.name), field.type)
+            if not isinstance(new, str) or not isinstance(old, str) or not new:
+                continue
+            # Digits do not count: "1,000 TRY" and "Call number 1" share no word.
+            old_words = set(_WORD_RE.findall(old)) if len(old) >= MERGED_FIELD_MIN_CHARS else set()
+            if old_words:
+                kept.append(not old_words.isdisjoint(_WORD_RE.findall(new)))
+        if len(kept) >= REPLACED_FIELD_MIN_RECORDS and not any(kept):
+            flagged.append(field.name)
+    return tuple(flagged)
+
+
+def find_shifted_fields(
+    candidate: Mapping[str, Mapping[str, Any]],
+    healthy: Mapping[str, Mapping[str, Any]],
+    schema: RecordSchema,
+) -> tuple[str, ...]:
+    """Text and URL fields that hold the stored value of a *different* record.
+
+    A title may be reworded, but it does not become the title of the neighbouring entry. Values
+    that several stored records share say nothing and are left out.
+    """
+    shared = candidate.keys() & healthy.keys()
+    flagged: list[str] = []
+    for field in schema.fields:
+        if field.type not in ("str", "url"):
+            continue
+        owners: dict[Any, set[str]] = {}
+        for key, record in healthy.items():
+            value = _comparable_field_value(record.get(field.name), field.type)
+            owners.setdefault(value, set()).add(key)
+        foreign = 0
+        for key in shared:
+            new = _comparable_field_value(candidate[key].get(field.name), field.type)
+            owner = owners.get(new, set())
+            # Row numbers, ranks and short labels wander from record to record by themselves.
+            telling = isinstance(new, str) and len(new) >= MERGED_FIELD_MIN_CHARS
+            foreign += (
+                telling
+                and _WORD_RE.search(new) is not None
+                and len(owner) == 1
+                and key not in owner
+            )
+        if foreign >= max(SHIFTED_FIELD_MIN_RECORDS, SHIFTED_FIELD_MIN_SHARE * len(shared)):
+            flagged.append(field.name)
+    return tuple(flagged)
+
+
+def find_misdecoded_fields(
+    candidate: Mapping[str, Mapping[str, Any]],
+    healthy: Mapping[str, Mapping[str, Any]],
+    schema: RecordSchema,
+) -> tuple[str, ...]:
+    """Text fields with characters left by a wrong charset, unless the stored text had them too."""
+
+    def _is_broken(records: Mapping[str, Mapping[str, Any]], name: str) -> bool:
+        return any(
+            _MISDECODED_RE.search(str(record.get(name) or "")) for record in records.values()
+        )
+
+    return tuple(
+        field.name
+        for field in schema.fields
+        if field.type == "str"
+        and _is_broken(candidate, field.name)
+        and not _is_broken(healthy, field.name)
+    )
+
+
+def _is_related(new: Any, old: Any, field_type: str) -> bool:
+    """Equal, or for texts mostly the same words: a cut title, "3 hours ago" against "9 hours"."""
+    if new == old or field_type != "str":
+        return bool(new == old)
+    new_words, old_words = set(_WORD_RE.findall(new)), set(_WORD_RE.findall(old))
+    smaller = min(len(new_words), len(old_words))
+    return smaller > 0 and 2 * len(new_words & old_words) >= smaller
+
+
+def find_changed_fields(
+    candidate: Mapping[str, Mapping[str, Any]],
+    healthy: Mapping[str, Mapping[str, Any]],
+    schema: RecordSchema,
+) -> tuple[str, ...]:
+    """Fields that differ from the stored value in more than half of the known records.
+
+    Numbers are left out: prices and counters may all move between two checks.
+    """
+    shared = candidate.keys() & healthy.keys()
+    flagged: list[str] = []
+    for field in schema.fields:
+        if field.type not in ("str", "url", "date"):
+            continue
+        pairs = [
+            (
+                _comparable_field_value(candidate[key].get(field.name), field.type),
+                _comparable_field_value(healthy[key].get(field.name), field.type),
+            )
+            for key in shared
+        ]
+        filled = [(new, old) for new, old in pairs if new != "" and old != ""]
+        changed = sum(not _is_related(new, old, field.type) for new, old in filled)
+        if len(filled) >= CHANGED_FIELD_MIN_RECORDS and (
+            changed > CHANGED_FIELD_MAX_SHARE * len(filled)
+        ):
+            flagged.append(field.name)
+    return tuple(flagged)
+
+
+def _reproduces_stored_fields(
+    candidate: Mapping[str, Mapping[str, Any]],
+    healthy: Mapping[str, Mapping[str, Any]],
+    keys: AbstractSet[str],
+    schema: RecordSchema,
+) -> bool:
+    return all(
+        _comparable_field_value(candidate[key].get(field.name), field.type)
+        == _comparable_field_value(healthy[key].get(field.name), field.type)
+        for key in keys & candidate.keys() & healthy.keys()
+        for field in schema.fields
+    )
+
+
+def find_misjoined_url_fields(
+    candidate: Mapping[str, Mapping[str, Any]],
+    healthy: Mapping[str, Mapping[str, Any]],
+    schema: RecordSchema,
+    *,
+    page_url: str,
+    page_links: AbstractSet[str] | None,
+) -> tuple[str, ...]:
+    """URL fields built by gluing a link onto the page URL instead of resolving it.
+
+    ``page_links`` holds the page's own resolved links: a section that really moved under the
+    page's path produces the same pattern, but the page then links to those addresses.
+    """
+    shared = candidate.keys() & healthy.keys()
+    if len(shared) < 2:
+        return ()
+    flagged: list[str] = []
+    for field in schema.fields:
+        if field.type != "url":
+            continue
+        glued = 0
+        for key in shared:
+            new, old = candidate[key].get(field.name), healthy[key].get(field.name)
+            if not isinstance(new, str) or not isinstance(old, str) or new == old:
+                continue
+            tail = new.removeprefix(page_url)
+            glued += (
+                tail not in (new, "")
+                and urljoin(page_url, tail) == old
+                and (page_links is None or new not in page_links)
+            )
+        if glued / len(shared) >= MERGED_FIELD_MIN_SHARE:
+            flagged.append(field.name)
+    return tuple(flagged)
+
+
+def _resolved_page_links(reader: SnapshotReader) -> frozenset[str]:
+    """Absolute targets of every ``href`` in the snapshot (PDF documents have none)."""
+    links: set[str] = set()
+    for doc in reader.bundle.documents:
+        if is_pdf_document(doc):
+            continue
+        soup = BeautifulSoup(reader.read_text(doc), "lxml")
+        base_tag = soup.select_one("base[href]")
+        base = urljoin(doc.url, str(base_tag["href"])) if base_tag is not None else doc.url
+        for tag in soup.select("[href]"):
+            try:
+                links.add(urljoin(base, str(tag["href"]).strip()))
+            except ValueError:
+                continue
+    return frozenset(links)
 
 
 def _attempt_tokens(attempt: AttemptRecord) -> int:
@@ -367,6 +782,7 @@ def _build_repair_initial_user_prompt(
     xhr_summary: str | None = None,
     has_script_tags: bool = False,
     ui_locale: str | None = None,
+    location_hint: str = "",
 ) -> str:
     if not isinstance(spec.extractor, ExtractorCode):
         raise RuntimeError(
@@ -403,6 +819,8 @@ def _build_repair_initial_user_prompt(
             f"min_key_overlap={spec.expectations.min_key_overlap:.2f}"
         ),
     ]
+    if location_hint:
+        parts.append(location_hint)
     if broken_error_detail:
         parts.append(
             "Diagnostic summary (untrusted stderr/detail):\n"
@@ -488,6 +906,10 @@ class RepairerAgent:
         broken_extracted_count: int,
         last_healthy_bundle: SnapshotBundle | None,
         healthy_active_keys: frozenset[str],
+        healthy_active_records: Mapping[str, Mapping[str, Any]] | None = None,
+        require_known_records: bool = False,
+        reading: PageReading | None = None,
+        code_by_model: bool = True,
     ) -> ShadowRunEvaluation:
         if not isinstance(candidate_spec.extractor, ExtractorCode):
             raise RuntimeError(
@@ -547,8 +969,19 @@ class RepairerAgent:
                 detail=f"shadow_validation_error: {joined}",
             )
 
-        effective_min_records = max(1, candidate_spec.expectations.min_records)
         record_count = len(validated)
+        if reading is not None and record_count > 0:
+            still_shown = await self._find_evidence(
+                candidate_spec, broken_bundle, last_healthy_bundle, healthy_active_keys
+            )
+            return self._compare_with_reading(
+                reading,
+                candidate_code if code_by_model else None,
+                validated,
+                healthy_active_keys,
+                still_shown.witnesses if still_shown is not None else frozenset(),
+            )
+        effective_min_records = max(1, candidate_spec.expectations.min_records)
         if record_count < effective_min_records:
             return ShadowRunEvaluation(
                 passed=False,
@@ -627,14 +1060,27 @@ class RepairerAgent:
         min_overlap = candidate_spec.expectations.min_key_overlap
         broken_keys = frozenset(key for key, _ in validated)
         overlap_score: float | None = None
+        field_agreement: float | None = None
+        healthy_records = healthy_active_records or {}
+        lh_records: dict[str, Mapping[str, Any]] | None = None
+        unproven = ""
+        gap: Gap | None = None
 
         if len(healthy_active_keys) >= 2:
+            replayed_old_page = False
+            evidence: PageEvidence | None = None
             if trigger_reason == "key_drift":
                 overlap_score = compute_key_overlap(broken_keys, healthy_active_keys)
             else:
                 # extract_error/empty_drift/manual (p3): check last_healthy_bundle compatibility.
                 used_healthy_snapshot = False
-                if last_healthy_bundle is not None:
+                evidence = await self._find_evidence(
+                    candidate_spec, broken_bundle, last_healthy_bundle, healthy_active_keys
+                )
+                # Code written for the new page alone owes nothing to the old one, unless the new
+                # page cannot be used as evidence.
+                replay_old_page = not require_known_records or evidence is None
+                if last_healthy_bundle is not None and replay_old_page:
                     try:
                         lh_result = await self._sandbox_runner.run(
                             SandboxRequest(
@@ -675,13 +1121,33 @@ class RepairerAgent:
                                 lh_keys = frozenset(key for key, _ in lh_validated)
                                 overlap_score = compute_key_overlap(lh_keys, healthy_active_keys)
                                 used_healthy_snapshot = True
+                                lh_records = dict(lh_validated)
 
-                if not used_healthy_snapshot:
+                replayed_old_page = used_healthy_snapshot
+                if not used_healthy_snapshot and evidence is None:
                     overlap_score = compute_key_overlap(broken_keys, healthy_active_keys)
+
+                # Records the new page still shows must be in the output, whoever wrote the code.
+                if evidence is not None:
+                    witnesses = evidence.witnesses
+                    coverage = compute_key_overlap(broken_keys, witnesses) if witnesses else 0.0
+                    gap = evidence.gap(broken_keys)
+                    if gap is not None and not gap.may_be_an_odd_entry:
+                        return ShadowRunEvaluation(
+                            passed=False,
+                            shadow_record_count=record_count,
+                            shadow_fill_rate=effective_fill,
+                            shadow_overlap_score=coverage,
+                            feedback=gap.feedback,
+                            detail=f"shadow_{gap}",
+                        )
+                    if overlap_score is None:
+                        overlap_score = coverage
 
             if overlap_score is None:
                 raise RuntimeError("overlap_score must be computed when healthy_active_keys >= 2")
-            if overlap_score < min_overlap:
+            judged_by_witnesses = evidence is not None and not replayed_old_page
+            if overlap_score < min_overlap and not judged_by_witnesses:
                 return ShadowRunEvaluation(
                     passed=False,
                     shadow_record_count=record_count,
@@ -698,12 +1164,625 @@ class RepairerAgent:
                     ),
                 )
 
+            # Code written from scratch carries nothing over from the old extractor, so a good
+            # replay of the old page says little about which list it reads on the new one.
+            if evidence is not None and (require_known_records or not replayed_old_page):
+                unproven = await self._missing_proof(
+                    dict(validated),
+                    healthy_records,
+                    evidence,
+                    candidate_spec.record_schema,
+                    healthy_active_keys,
+                    broken_bundle=broken_bundle,
+                    last_healthy_bundle=last_healthy_bundle,
+                )
+            elif require_known_records:
+                known = len(broken_keys & healthy_active_keys)
+                new_overlap = compute_key_overlap(broken_keys, healthy_active_keys)
+                known_share = known / len(broken_keys)
+                problem = ""
+                if new_overlap < min_overlap:
+                    problem = f"shadow_low_new_page_overlap ({new_overlap:.2f} < {min_overlap:.2f})"
+                elif known_share < MIN_REGENERATION_KNOWN_SHARE:
+                    problem = (
+                        f"shadow_too_many_unknown_records ({known_share:.2f} < "
+                        f"{MIN_REGENERATION_KNOWN_SHARE:.2f})"
+                    )
+                if problem:
+                    return ShadowRunEvaluation(
+                        passed=False,
+                        shadow_record_count=record_count,
+                        shadow_fill_rate=effective_fill,
+                        shadow_overlap_score=min(overlap_score, new_overlap),
+                        feedback="The new page yields too few of the records known before.",
+                        detail=problem,
+                    )
+
+            # 4. Field values: a patch may keep every key and still merge two fields into one.
+            if lh_records is not None:
+                field_agreement, low_fields = compute_field_agreement(
+                    lh_records, healthy_records, candidate_spec.record_schema
+                )
+                if field_agreement is not None and _field_agreement_too_low(
+                    field_agreement, lh_records, healthy_records, candidate_spec.record_schema
+                ):
+                    names = ", ".join(low_fields)
+                    return ShadowRunEvaluation(
+                        passed=False,
+                        shadow_record_count=record_count,
+                        shadow_fill_rate=effective_fill,
+                        shadow_overlap_score=overlap_score,
+                        shadow_field_agreement=field_agreement,
+                        feedback=(
+                            "Field values on the last healthy snapshot disagree with stored "
+                            f"records for: {names} (agreement {field_agreement:.2f}, required "
+                            f"{MIN_SHADOW_FIELD_AGREEMENT:.2f}). Keep each field's meaning; do "
+                            "not merge or split fields."
+                        ),
+                        detail=(
+                            f"shadow_low_field_agreement ({field_agreement:.2f}, fields={names})"
+                        ),
+                    )
+            # The new page needs its own check: a patch can be right on the old layout only.
+            if trigger_reason != "key_drift":
+                merged_fields = find_merged_text_fields(
+                    dict(validated), healthy_records, candidate_spec.record_schema
+                )
+                if merged_fields:
+                    names = ", ".join(merged_fields)
+                    return ShadowRunEvaluation(
+                        passed=False,
+                        shadow_record_count=record_count,
+                        shadow_fill_rate=effective_fill,
+                        shadow_overlap_score=overlap_score,
+                        shadow_field_agreement=field_agreement,
+                        feedback=(
+                            f"Values of these fields contain, are cut out of, or come from "
+                            f"another field than the stored values: {names}. The page now shows "
+                            "several fields together; extract each field on its own, with the "
+                            "same meaning as before the redesign."
+                        ),
+                        detail=f"shadow_merged_field_values (fields={names})",
+                    )
+                misdecoded = find_misdecoded_fields(
+                    dict(validated), healthy_records, candidate_spec.record_schema
+                )
+                if misdecoded:
+                    names = ", ".join(misdecoded)
+                    return ShadowRunEvaluation(
+                        passed=False,
+                        shadow_record_count=record_count,
+                        shadow_fill_rate=effective_fill,
+                        shadow_overlap_score=overlap_score,
+                        shadow_field_agreement=field_agreement,
+                        feedback=(
+                            f"These fields hold broken characters from a wrong charset: {names}. "
+                            "Decode the page with its declared charset; for Latin-1 pages use "
+                            "`cp1252`."
+                        ),
+                        detail=f"shadow_misdecoded_text (fields={names})",
+                    )
+                misjoined = await self._find_misjoined_urls(
+                    dict(validated), healthy_records, candidate_spec.record_schema, broken_bundle
+                )
+                if misjoined:
+                    names = ", ".join(misjoined)
+                    return ShadowRunEvaluation(
+                        passed=False,
+                        shadow_record_count=record_count,
+                        shadow_fill_rate=effective_fill,
+                        shadow_overlap_score=overlap_score,
+                        shadow_field_agreement=field_agreement,
+                        feedback=(
+                            f"Links were glued onto the page URL in: {names}. Resolve every link "
+                            "with `urljoin` instead of string concatenation."
+                        ),
+                        detail=f"shadow_misjoined_urls (fields={names})",
+                    )
+                shifted = find_shifted_fields(
+                    dict(validated), healthy_records, candidate_spec.record_schema
+                )
+                if shifted:
+                    names = ", ".join(shifted)
+                    return ShadowRunEvaluation(
+                        passed=False,
+                        shadow_record_count=record_count,
+                        shadow_fill_rate=effective_fill,
+                        shadow_overlap_score=overlap_score,
+                        shadow_field_agreement=field_agreement,
+                        feedback=(
+                            f"These fields hold values that belong to another record: {names}. "
+                            "Read every field from inside the entry of its own record."
+                        ),
+                        detail=f"shadow_shifted_field_values (fields={names})",
+                    )
+                replaced = find_replaced_fields(
+                    dict(validated), healthy_records, candidate_spec.record_schema
+                )
+                if replaced:
+                    names = ", ".join(replaced)
+                    return ShadowRunEvaluation(
+                        passed=False,
+                        shadow_record_count=record_count,
+                        shadow_fill_rate=effective_fill,
+                        shadow_overlap_score=overlap_score,
+                        shadow_field_agreement=field_agreement,
+                        feedback=(
+                            f"Values of these fields have nothing in common with the stored ones: "
+                            f"{names}. The page probably moved or reordered its columns; read each "
+                            "field from its new place."
+                        ),
+                        detail=f"shadow_replaced_field_values (fields={names})",
+                    )
+
+                changed = find_changed_fields(
+                    dict(validated), healthy_records, candidate_spec.record_schema
+                )
+                if changed and not unproven:
+                    unproven = f"field_changed_almost_everywhere ({', '.join(changed)})"
+
+        if gap is not None:
+            unproven = str(gap)
+        if unproven:
+            return ShadowRunEvaluation(
+                passed=False,
+                unverifiable=True,
+                shadow_record_count=record_count,
+                shadow_fill_rate=effective_fill,
+                shadow_overlap_score=overlap_score,
+                shadow_field_agreement=field_agreement,
+                feedback=gap.feedback if gap is not None else "",
+                detail=f"unverifiable: {unproven}",
+            )
         return ShadowRunEvaluation(
             passed=True,
             shadow_record_count=record_count,
             shadow_fill_rate=effective_fill,
             shadow_overlap_score=overlap_score,
+            shadow_field_agreement=field_agreement,
             detail="shadow_passed",
+        )
+
+    def _compare_with_reading(
+        self,
+        reading: PageReading,
+        model_code: str | None,
+        validated: Sequence[tuple[str, dict[str, Any]]],
+        healthy_active_keys: frozenset[str],
+        visible_known: frozenset[str],
+    ) -> ShadowRunEvaluation:
+        """Code goes live only if it returns what the model read on the same page.
+
+        Model and code could agree on the wrong block, so most of the known records that the
+        page still shows have to be among them.
+        """
+        records = [data for _, data in validated]
+        overlap = (
+            compute_key_overlap(frozenset(key for key, _ in validated), healthy_active_keys)
+            if healthy_active_keys
+            else None
+        )
+        if model_code is not None:
+            try:
+                check_literal_memorization(model_code, validated, check_short_record_keys=True)
+            except LiteralMemorizationError as exc:
+                return ShadowRunEvaluation(
+                    passed=False,
+                    shadow_record_count=len(records),
+                    shadow_overlap_score=overlap,
+                    feedback=(
+                        "Candidate extractor rejected by literal-memorization guard: parse all "
+                        "record keys and field values dynamically from the snapshot."
+                    ),
+                    detail=sanitize_repair_detail(str(exc), secrets=self._secrets),
+                )
+        difference = reading.differs_from(records)
+        kept = len(visible_known & {key for key, _ in validated})
+        if (
+            not difference
+            and len(visible_known) >= MIN_EXACT_WITNESSES
+            and kept < MIN_READING_KNOWN_SHARE * len(visible_known)
+        ):
+            difference = f"reading_misses_known_records ({kept} of {len(visible_known)})"
+        return ShadowRunEvaluation(
+            passed=not difference,
+            unverifiable=bool(difference),
+            shadow_record_count=len(records),
+            shadow_fill_rate=1.0,
+            shadow_overlap_score=overlap,
+            detail=f"unverifiable: {difference}" if difference else "equals_reading",
+            read_records=() if difference else tuple(validated),
+        )
+
+    async def read_page(
+        self,
+        *,
+        source_id: str,
+        spec: SourceSpec,
+        goal: str | None,
+        reader: SnapshotReader,
+        notes: Sequence[str] = (),
+        deadline_s: float = PAGE_READING_DEADLINE_S,
+    ) -> PageReading | None:
+        """Let the model list the records of the page. None if the page cannot be read this way."""
+        try:
+            page = await asyncio.to_thread(load_readable_page, reader)
+        except (OSError, ValueError, RecursionError):
+            return None
+        if page is None:
+            return None
+
+        async def _copied_exactly(answer: ReadingResponse) -> None:
+            """One mistyped address would make the whole reading useless; let the model fix it."""
+            _, problem = check_reading(answer.records, page, spec.record_schema)
+            if problem and shows_every_field(answer.records, spec.record_schema):
+                raise ModelCorrectableError(
+                    f"A record cannot be used: {problem}. Copy every value and link address "
+                    "exactly as the page shows it."
+                )
+
+        try:
+            answer = await self._llm.complete_structured(
+                role="repairer",
+                messages=build_messages(page, spec.record_schema, goal, notes),
+                response_model=ReadingResponse,
+                budget_key=f"source:{source_id}",
+                max_tokens=reading_token_limit(page),
+                call_deadline_s=min(PAGE_READING_DEADLINE_S, deadline_s),
+                validator=_copied_exactly,
+            )
+        except (LLMRouterError, TimeoutError) as exc:
+            attempts = getattr(exc, "attempts", ())
+            return PageReading(
+                page=page,
+                records=None,
+                detail=type(exc).__name__,
+                llm_calls=_count_network_attempts(attempts),
+                total_tokens=_sum_attempts_tokens(attempts),
+            )
+        records, problem = check_reading(answer.parsed.records, page, spec.record_schema)
+        return PageReading(
+            page=page,
+            records=records,
+            detail=problem,
+            model=answer.model,
+            llm_calls=max(1, _count_network_attempts(answer.attempts)),
+            total_tokens=max(answer.total_tokens, _sum_attempts_tokens(answer.attempts)),
+            schema=spec.record_schema,
+            applies=shows_every_field(answer.parsed.records, spec.record_schema),
+        )
+
+    async def _repair_from_reading(
+        self,
+        reading: PageReading,
+        *,
+        source_id: str,
+        spec: SourceSpec,
+        trigger_reason: RepairTriggerReason,
+        broken_bundle: SnapshotBundle,
+        last_healthy_bundle: SnapshotBundle | None,
+        healthy_active_keys: frozenset[str],
+    ) -> RepairAttemptOutcome | None:
+        """Rules that reproduce the reading, run in the sandbox; None if there are none."""
+        started = self._clock()
+
+        def _outcome(
+            status: Literal["succeeded", "rejected_shadow", "failed"], detail: str, **extra: Any
+        ) -> RepairAttemptOutcome:
+            return RepairAttemptOutcome(
+                status=status,
+                detail=detail,
+                model=reading.model,
+                llm_calls=reading.llm_calls,
+                total_tokens=reading.total_tokens,
+                duration_ms=max(0.0, (self._clock() - started) * 1000.0),
+                **extra,
+            )
+
+        if reading.says_empty:
+            # Whatever new code returns from this page would contradict the model's own reading.
+            return _outcome("failed", "reading_found_no_records")
+        if not reading.records:
+            return None
+        fields = rule_fields(spec.record_schema)
+        rules = await asyncio.to_thread(derive_rules, reading.page.html, fields, reading.records)
+        if rules is None:
+            return None
+        patch = SourceSpecPatch(
+            summary=_version_note("rules", self._ui_locale),
+            operations=[ReplaceExtractorCodeOp(code=extractor_source(rules, fields))],
+        )
+        candidate = with_reachable_minimum(
+            apply_patch_operations(spec, patch, author="repair"), len(reading.records)
+        )
+        shadow = await self._evaluate_candidate_shadow(
+            source_id=source_id,
+            attempt_prefix=f"read-{uuid.uuid4().hex[:10]}",
+            turn_no=1,
+            candidate_spec=candidate,
+            trigger_reason=trigger_reason,
+            broken_bundle=broken_bundle,
+            broken_extracted_count=0,
+            last_healthy_bundle=last_healthy_bundle,
+            healthy_active_keys=healthy_active_keys,
+            reading=reading,
+            code_by_model=False,
+        )
+        if shadow.sandbox_unavailable:
+            return _outcome("failed", shadow.detail, sandbox_unavailable=True)
+        if not shadow.passed:
+            if "reading_misses_known_records" not in shadow.detail:
+                return None
+            # New code would meet the same reading; the user decides.
+            return _outcome(
+                "rejected_shadow",
+                f"rules_from_reading: {shadow.detail}",
+                held_spec=apply_patch_operations(spec, patch, author="repair"),
+                held_patch=patch,
+                shadow_record_count=shadow.shadow_record_count,
+                shadow_overlap_score=shadow.shadow_overlap_score,
+                final=True,
+            )
+        return _outcome(
+            "succeeded",
+            f"rules_from_reading_v{candidate.version}",
+            candidate_spec=candidate,
+            patch=patch,
+            shadow_overlap_score=shadow.shadow_overlap_score,
+            shadow_fill_rate=shadow.shadow_fill_rate,
+            shadow_record_count=shadow.shadow_record_count,
+            read_records=shadow.read_records,
+        )
+
+    async def _find_evidence(
+        self,
+        spec: SourceSpec,
+        broken_bundle: SnapshotBundle,
+        last_healthy_bundle: SnapshotBundle | None,
+        healthy_active_keys: frozenset[str],
+    ) -> PageEvidence | None:
+        if self._snapshot_store is None or last_healthy_bundle is None:
+            return None
+        try:
+            return await asyncio.to_thread(
+                find_evidence,
+                self._snapshot_store.open_reader(broken_bundle),
+                self._snapshot_store.open_reader(last_healthy_bundle),
+                healthy_active_keys,
+                spec.record_schema,
+                spec.record_key,
+            )
+        except (OSError, ValueError):
+            return None
+
+    async def _location_hint(
+        self,
+        spec: SourceSpec,
+        broken_bundle: SnapshotBundle,
+        last_healthy_bundle: SnapshotBundle | None,
+        healthy_active_keys: frozenset[str],
+    ) -> str:
+        evidence = await self._find_evidence(
+            spec, broken_bundle, last_healthy_bundle, healthy_active_keys
+        )
+        return evidence.hint() if evidence is not None else ""
+
+    async def _missing_proof(
+        self,
+        found: Mapping[str, Mapping[str, Any]],
+        stored: Mapping[str, Mapping[str, Any]],
+        evidence: PageEvidence,
+        schema: RecordSchema,
+        healthy_active_keys: frozenset[str],
+        *,
+        broken_bundle: SnapshotBundle,
+        last_healthy_bundle: SnapshotBundle | None,
+    ) -> str:
+        """Why code that returns every visible record cannot be trusted yet; empty when it can."""
+        witnesses = evidence.witnesses
+        if len(witnesses) < MIN_EXACT_WITNESSES or (
+            len(witnesses) < MIN_WITNESSES and evidence.slots is None
+        ):
+            return f"few_known_records_on_page ({len(witnesses)})"
+        if len(witnesses) < MIN_WITNESSES and not _reproduces_stored_fields(
+            found, stored, witnesses, schema
+        ):
+            return f"few_known_records_on_page ({len(witnesses)}, fields differ)"
+        known = evidence.recognised(found.keys()) | (found.keys() & healthy_active_keys)
+        known_share = len(known) / len(found)
+        if known_share < MIN_REGENERATION_KNOWN_SHARE:
+            return (
+                f"too_many_unknown_records ({known_share:.2f} < {MIN_REGENERATION_KNOWN_SHARE:.2f})"
+            )
+        if len(found) < MIN_REGENERATION_LIST_SHARE * len(healthy_active_keys):
+            # An emptied list next to a "latest items" block looks just like a shortened list.
+            # A shortened list is believed only together with a redesign.
+            if self._snapshot_store is None or last_healthy_bundle is None:
+                return "short_list"
+            readers = [
+                self._snapshot_store.open_reader(b) for b in (broken_bundle, last_healthy_bundle)
+            ]
+            if not await asyncio.to_thread(
+                evidence.stands_in_new_place, lambda: has_new_layout(readers[0], readers[1])
+            ):
+                return f"short_list ({len(found)} of {len(healthy_active_keys)}, same layout)"
+        return ""
+
+    async def _find_misjoined_urls(
+        self,
+        candidate: Mapping[str, Mapping[str, Any]],
+        healthy: Mapping[str, Mapping[str, Any]],
+        schema: RecordSchema,
+        bundle: SnapshotBundle,
+    ) -> tuple[str, ...]:
+        page_url = bundle.documents[0].url
+        suspects = find_misjoined_url_fields(
+            candidate, healthy, schema, page_url=page_url, page_links=None
+        )
+        if not suspects or self._snapshot_store is None:
+            return suspects
+        reader = self._snapshot_store.open_reader(bundle)
+        links = await asyncio.to_thread(_resolved_page_links, reader)
+        return find_misjoined_url_fields(
+            candidate, healthy, schema, page_url=page_url, page_links=links
+        )
+
+    async def run_regeneration(
+        self,
+        *,
+        source_id: str,
+        spec: SourceSpec,
+        goal: str | None,
+        trigger_reason: RepairTriggerReason,
+        broken_bundle: SnapshotBundle,
+        broken_reader: SnapshotReader,
+        broken_extracted_count: int = 0,
+        last_healthy_bundle: SnapshotBundle | None = None,
+        healthy_active_keys: frozenset[str] = frozenset(),
+        healthy_active_records: Mapping[str, Mapping[str, Any]] | None = None,
+        notes: Sequence[str] = (),
+        deadline_s: float = MAX_REGENERATION_DEADLINE_S,
+        reading: PageReading | None = None,
+    ) -> RepairAttemptOutcome:
+        """Write a new extractor for the broken page and pass it through the repair gates.
+
+        With a ``reading`` the rules are derived from it, and the model writes code only if that
+        fails; either goes live only if it returns the records that were read. Without one (PDF,
+        JSON, paged or very long sources) the stored records decide.
+
+        Code that breaks no rule but cannot be proven right comes back as ``held_spec``.
+
+        The result is a ``replace_extractor_code`` patch on the old spec, so schema, record key,
+        expectations and fetch plan never change here.
+        """
+        read_note = ""
+        if reading is not None:
+            from_reading = await self._repair_from_reading(
+                reading,
+                source_id=source_id,
+                spec=spec,
+                trigger_reason=trigger_reason,
+                broken_bundle=broken_bundle,
+                last_healthy_bundle=last_healthy_bundle,
+                healthy_active_keys=healthy_active_keys,
+            )
+            if from_reading is not None:
+                return from_reading
+            read_note = (
+                f"no_rules_for_reading ({len(reading.records)} records); "
+                if reading.records is not None
+                else f"no_usable_reading ({reading.detail}); "
+            )
+        elif len(healthy_active_keys) < MIN_REGENERATION_STORED_RECORDS:
+            # Key and field gates need stored records; without them nothing checks new code.
+            return RepairAttemptOutcome(
+                status="failed", detail="regeneration_skipped: too_few_stored_records"
+            )
+        start_time = self._clock()
+        explorer = ExplorerAgent(
+            llm=self._llm,
+            sandbox_runner=self._sandbox_runner,
+            clock=self._clock,
+            max_turns=MAX_REGENERATION_TURNS,
+            max_total_tokens=MAX_REGENERATION_TOKENS,
+            max_deadline_s=deadline_s,
+            turn_deadline_s=self._turn_deadline_s,
+            secrets=self._secrets,
+        )
+        evidence = await self._find_evidence(
+            spec, broken_bundle, last_healthy_bundle, healthy_active_keys
+        )
+
+        def _missing_records(found: frozenset[str]) -> str:
+            gap = evidence.gap(found) if evidence is not None else None
+            return gap.feedback if gap is not None else ""
+
+        explored = await explorer.explore(
+            source_id=source_id,
+            seed_url=spec.fetch_plan.seed_urls[0],
+            bundle=broken_bundle,
+            reader=broken_reader,
+            budget_key=f"source:{source_id}",
+            fetch_tier=spec.fetch_plan.tier,
+            goal=goal,
+            feedback_note=" | ".join(notes)[:MAX_USER_NOTE_CHARS] or None,
+            locked_schema=spec.record_schema,
+            locked_record_key=spec.record_key,
+            ui_locale=self._ui_locale,
+            allow_xhr_promotion=False,
+            records_hint=evidence.hint() if evidence is not None else "",
+            find_missing=_missing_records,
+        )
+
+        def _outcome(
+            status: Literal["succeeded", "rejected_shadow", "failed"], detail: str, **extra: Any
+        ) -> RepairAttemptOutcome:
+            return RepairAttemptOutcome(
+                status=status,
+                detail=sanitize_repair_detail(detail, secrets=self._secrets),
+                model=explored.explorer_model,
+                # Turns refused before the network (no model, spent budget) are not calls.
+                llm_calls=sum(t.action != "error" or t.tokens > 0 for t in explored.traces)
+                + (reading.llm_calls if reading is not None else 0),
+                total_tokens=explored.total_tokens
+                + (reading.total_tokens if reading is not None else 0),
+                # Patches would be held against the same reading.
+                final=reading is not None and bool(reading.records),
+                duration_ms=max(0.0, (self._clock() - start_time) * 1000.0),
+                **extra,
+            )
+
+        # The gates below judge the code; a session that ran out of turns may still have good code.
+        regenerated = explored.candidate_spec or explored.unfinished_spec
+        if regenerated is None or not isinstance(regenerated.extractor, ExtractorCode):
+            reason = explored.failure_reason or ""
+            return _outcome(
+                "failed",
+                f"{read_note}regeneration_failed: {reason}",
+                sandbox_unavailable=reason.startswith("Sandbox unavailable"),
+            )
+        patch = SourceSpecPatch(
+            summary=_version_note("code", self._ui_locale),
+            operations=[ReplaceExtractorCodeOp(code=regenerated.extractor.source)],
+        )
+        try:
+            candidate = apply_patch_operations(spec, patch, author="repair")
+        except PatchError as exc:
+            return _outcome("failed", f"regeneration_failed: {exc}")
+        shadow = await self._evaluate_candidate_shadow(
+            source_id=source_id,
+            attempt_prefix=f"reg-{uuid.uuid4().hex[:10]}",
+            turn_no=1,
+            candidate_spec=candidate,
+            trigger_reason=trigger_reason,
+            broken_bundle=broken_bundle,
+            broken_extracted_count=broken_extracted_count,
+            last_healthy_bundle=last_healthy_bundle,
+            healthy_active_keys=healthy_active_keys,
+            healthy_active_records=healthy_active_records,
+            require_known_records=True,
+            reading=reading,
+        )
+        if reading is not None and shadow.shadow_record_count:
+            candidate = with_reachable_minimum(candidate, shadow.shadow_record_count)
+        scores: dict[str, Any] = {
+            "shadow_overlap_score": shadow.shadow_overlap_score,
+            "shadow_fill_rate": shadow.shadow_fill_rate,
+            "shadow_record_count": shadow.shadow_record_count,
+        }
+        if shadow.sandbox_unavailable:
+            return _outcome("failed", shadow.detail, sandbox_unavailable=True, **scores)
+        if shadow.unverifiable:
+            scores |= {"held_spec": candidate, "held_patch": patch}
+        if not shadow.passed:
+            return _outcome("rejected_shadow", f"regenerated: {shadow.detail}", **scores)
+        return _outcome(
+            "succeeded",
+            f"regenerated_v{candidate.version}",
+            candidate_spec=candidate,
+            patch=patch,
+            read_records=shadow.read_records,
+            **scores,
         )
 
     async def run_attempt(
@@ -719,10 +1798,18 @@ class RepairerAgent:
         broken_error_detail: str = "",
         last_healthy_bundle: SnapshotBundle | None = None,
         healthy_active_keys: frozenset[str] = frozenset(),
+        healthy_active_records: Mapping[str, Mapping[str, Any]] | None = None,
         prior_attempt_feedback: str | None = None,
         attempt_deadline_s: float = MAX_REPAIR_ATTEMPT_DEADLINE_S,
+        reading: PageReading | None = None,
+        goal: str | None = None,
+        notes: Sequence[str] = (),
     ) -> RepairAttemptOutcome:
-        """Execute one bounded Repairer attempt (<= 6 turns, 60k tokens, 120s)."""
+        """Execute one bounded Repairer attempt (<= 6 turns, 60k tokens, 120s).
+
+        A ``reading`` speaks for the broken page only; the page a patch fetches instead, or
+        renders in a browser, is read too before the patch may go live.
+        """
         start_time = self._clock()
         deadline = start_time + attempt_deadline_s
         attempt_prefix = f"rep-{uuid.uuid4().hex[:10]}"
@@ -737,9 +1824,11 @@ class RepairerAgent:
         last_fill: float | None = None
         last_count: int | None = None
         last_detail = ""
+        held: tuple[SourceSpec, SourceSpecPatch] | None = None
         shadow_fetches_used = 0
         shadow_bundles_by_plan: dict[str, SnapshotBundle] = {}
         staged_shadow_bundles: list[SnapshotBundle] = []
+        readings: dict[str, PageReading | None] = {}
         winning_shadow_bundle: SnapshotBundle | None = None
 
         try:
@@ -794,6 +1883,9 @@ class RepairerAgent:
                 if primary_doc.captured_xhr
                 else None
             )
+            location_hint = await self._location_hint(
+                spec, broken_bundle, last_healthy_bundle, healthy_active_keys
+            )
             messages: list[dict[str, str]] = [
                 {"role": "system", "content": _build_repair_system_prompt(attempt_number)},
                 {
@@ -809,6 +1901,7 @@ class RepairerAgent:
                         xhr_summary=xhr_summary,
                         has_script_tags=has_script_tags,
                         ui_locale=self._ui_locale,
+                        location_hint=location_hint,
                     ),
                 },
             ]
@@ -857,6 +1950,12 @@ class RepairerAgent:
                 envelope = router_res.parsed
                 action = envelope.action
                 messages.append({"role": "assistant", "content": action.model_dump_json()})
+
+                if isinstance(action, RepairGiveUpAction) and location_hint:
+                    # The page is known to list records, so the first "nothing here" is a mistake.
+                    messages.append({"role": "user", "content": f"{location_hint} Do not give up."})
+                    location_hint = ""
+                    continue
 
                 if isinstance(action, RepairGiveUpAction):
                     last_detail = sanitize_repair_detail(
@@ -1112,6 +2211,24 @@ class RepairerAgent:
                                     preview_blocks.append(f"Shadow captured XHR:\n{shadow_xhr}")
                                 shadow_preview_note = "\n\n" + "\n\n".join(preview_blocks)
 
+                    eval_reading = reading
+                    if reading is not None and not _same_documents(eval_bundle, broken_bundle):
+                        # The patch looks at another page: that page has to be read as well.
+                        if eval_bundle.bundle_id not in readings and self._snapshot_store:
+                            other = await self.read_page(
+                                source_id=source_id,
+                                spec=spec,
+                                goal=goal,
+                                reader=self._snapshot_store.open_reader(eval_bundle),
+                                notes=notes,
+                                deadline_s=max(1.0, deadline - self._clock()),
+                            )
+                            readings[eval_bundle.bundle_id] = other
+                            if other is not None:
+                                llm_calls += other.llm_calls
+                                total_tokens += other.total_tokens
+                        other = readings.get(eval_bundle.bundle_id)
+                        eval_reading = other if other is not None and other.applies else None
                     shadow = await self._evaluate_candidate_shadow(
                         source_id=source_id,
                         attempt_prefix=attempt_prefix,
@@ -1122,6 +2239,8 @@ class RepairerAgent:
                         broken_extracted_count=broken_extracted_count,
                         last_healthy_bundle=last_healthy_bundle,
                         healthy_active_keys=healthy_active_keys,
+                        healthy_active_records=healthy_active_records,
+                        reading=eval_reading,
                     )
                     if shadow.shadow_overlap_score is not None:
                         last_overlap = shadow.shadow_overlap_score
@@ -1155,9 +2274,28 @@ class RepairerAgent:
                             detail=sanitize_repair_detail(
                                 f"repaired_v{candidate_spec.version}", secrets=self._secrets
                             ),
+                            read_records=shadow.read_records,
                             llm_calls=llm_calls,
                             total_tokens=total_tokens,
                             duration_ms=max(0.0, (self._clock() - start_time) * 1000.0),
+                        )
+
+                    if shadow.unverifiable and held is None:
+                        held = (candidate_spec, patch)
+                    if shadow.unverifiable and not shadow.feedback:
+                        # More turns cannot make the page show more known records.
+                        return RepairAttemptOutcome(
+                            status="rejected_shadow",
+                            shadow_overlap_score=shadow.shadow_overlap_score,
+                            shadow_fill_rate=shadow.shadow_fill_rate,
+                            shadow_record_count=shadow.shadow_record_count,
+                            model=last_model,
+                            detail=sanitize_repair_detail(shadow.detail, secrets=self._secrets),
+                            llm_calls=llm_calls,
+                            total_tokens=total_tokens,
+                            duration_ms=max(0.0, (self._clock() - start_time) * 1000.0),
+                            held_spec=candidate_spec,
+                            held_patch=patch,
                         )
 
                     saw_shadow_rejection = True
@@ -1184,6 +2322,8 @@ class RepairerAgent:
                 llm_calls=llm_calls,
                 total_tokens=total_tokens,
                 duration_ms=max(0.0, (self._clock() - start_time) * 1000.0),
+                held_spec=held[0] if held else None,
+                held_patch=held[1] if held else None,
             )
         finally:
             dom_cache.clear()
@@ -1222,10 +2362,13 @@ class _ClaimedRepairContext:
     broken_bundle: SnapshotBundle
     last_healthy_bundle: SnapshotBundle | None
     healthy_active_keys: frozenset[str]
+    healthy_active_records: Mapping[str, Mapping[str, Any]]
     previous_health_state: Literal[
         "healthy", "suspect", "confirmed_drift", "repairing", "probation", "needs_attention"
     ]
     used_today_after_claim: int
+    goal: str | None = None
+    feedback_note: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1261,6 +2404,16 @@ class _RepairCommitResult:
 
 def _new_ulid_for(ts: datetime) -> str:
     return new_ulid(int(validate_utc_datetime(ts).timestamp() * 1000))
+
+
+def _user_notes(ctx: _ClaimedRepairContext) -> list[str]:
+    """What the user wrote; notes by the repair model could come from a page."""
+    return [ctx.feedback_note[:MAX_USER_NOTE_CHARS]] if ctx.feedback_note else []
+
+
+def _repair_notes(ctx: _ClaimedRepairContext) -> list[str]:
+    learned = [item.note for item in ctx.spec.learnings if item.active]
+    return [ctx.feedback_note, *learned] if ctx.feedback_note else learned
 
 
 def _default_now() -> datetime:
@@ -1711,6 +2864,7 @@ class RepairerService:
             active_records = RecordRepository.list_all(conn, source_id, status="active")
             healthy_keys = frozenset(rec.record_key for rec in active_records)
 
+            approved = ExploreSessionRepository.latest_for_source(conn, source_id, state="approved")
             next_attempt_num = source.repair_attempts_for_incident + 1
             previous_health = source.health_state
             updated_source = source.model_copy(
@@ -1763,8 +2917,11 @@ class RepairerService:
                     broken_bundle=broken_snap.bundle,
                     last_healthy_bundle=last_healthy_bundle,
                     healthy_active_keys=healthy_keys,
+                    healthy_active_records={rec.record_key: rec.data for rec in active_records},
                     previous_health_state=previous_health,
                     used_today_after_claim=used_today + 1,
+                    goal=ExploreSessionRepository.latest_goal(conn, source_id),
+                    feedback_note=approved.feedback_note if approved is not None else None,
                 ),
                 events=tuple(claim_events),
             )
@@ -1942,6 +3099,10 @@ class RepairerService:
                     )
 
                 new_version = candidate_spec.version
+                # At least one later record set still has to pass the regular check.
+                verified_runs = (
+                    min(1, latest_source.probation_required_runs - 1) if outcome.read_records else 0
+                )
                 if outcome.shadow_bundle is not None:
                     # C7: Persist winning shadow bundle in snapshots table ONLY at atomic commit!
                     SnapshotRepository.insert(conn, outcome.shadow_bundle, pinned=False)
@@ -1951,6 +3112,36 @@ class RepairerService:
                     candidate_spec,
                     created_at=finished_at,
                 )
+                if outcome.read_records:
+                    moved = realign_records(
+                        RecordRepository.list_all(conn, latest_source.source_id, status="active"),
+                        outcome.read_records,
+                        candidate_spec.record_schema,
+                        candidate_spec.record_key,
+                    )
+                    if moved:
+                        RecordRepository.upsert_many(conn, latest_source.source_id, moved)
+                if verified_runs:
+                    # The model has read this whole page; the same records need no second check.
+                    ProbationVerificationRepository.insert(
+                        conn,
+                        ProbationVerificationRow(
+                            verification_id=_new_ulid_for(finished_at),
+                            source_id=latest_source.source_id,
+                            spec_version=new_version,
+                            run_id=None,
+                            bundle_id=ctx.broken_bundle.bundle_id,
+                            record_set_fingerprint=compute_record_set_fingerprint(
+                                outcome.read_records, candidate_spec.record_schema
+                            ),
+                            outcome="verified",
+                            overlap_score=1.0,
+                            grounded_canary_count=len(outcome.read_records),
+                            canary_model=outcome.model,
+                            detail="Equals what the model read on the redesigned page",
+                            created_at=finished_at,
+                        ),
+                    )
                 prev_health = latest_source.health_state
                 prev_grad = latest_source.graduation_state
                 # C3 & C7: commit sets graduation='probation' AND health='probation',
@@ -1959,7 +3150,7 @@ class RepairerService:
                     update={
                         "active_spec_version": new_version,
                         "graduation_state": "probation",
-                        "probation_verified_runs": 0,
+                        "probation_verified_runs": verified_runs,
                         "health_state": "probation",
                         "updated_at": max(
                             finished_at, latest_source.created_at, latest_source.updated_at
@@ -1998,7 +3189,7 @@ class RepairerService:
                             updated_source.source_id,
                             previous_state=prev_grad,
                             new_state="probation",
-                            probation_verified_runs=0,
+                            probation_verified_runs=verified_runs,
                             probation_required_runs=updated_source.probation_required_runs,
                             reason=f"repair_v{updated_source.active_spec_version}",
                             run_id=ctx.attempt.run_id,
@@ -2057,6 +3248,9 @@ class RepairerService:
                 updated_attempt = running.model_copy(
                     update={
                         "status": final_status,
+                        "patch_ops_json": (
+                            outcome.held_patch.model_dump_json() if outcome.held_patch else None
+                        ),
                         "shadow_overlap_score": outcome.shadow_overlap_score,
                         "shadow_fill_rate": outcome.shadow_fill_rate,
                         "shadow_record_count": outcome.shadow_record_count,
@@ -2163,6 +3357,64 @@ class RepairerService:
 
             return await self._db.run(_tx)
 
+    async def _attempt_still_open(self, ctx: _ClaimedRepairContext) -> bool:
+        """False once the source was deleted or changed, so no more tokens are spent on it."""
+
+        def _read(conn: sqlite3.Connection) -> bool:
+            source = SourceRepository.get(conn, ctx.source.source_id)
+            running = RepairAttemptRepository.get(conn, ctx.attempt.attempt_id)
+            return (
+                source is not None
+                and running is not None
+                and running.status == "running"
+                and source.health_state == "repairing"
+                and source.active_spec_version == ctx.attempt.from_spec_version
+            )
+
+        return await self._db.run(_read)
+
+    async def _regenerate(
+        self,
+        agent: RepairerAgent,
+        ctx: _ClaimedRepairContext,
+        *,
+        trigger_reason: RepairTriggerReason,
+        broken_reader: SnapshotReader,
+        broken_extracted_count: int,
+        deadline_s: float,
+        reading: PageReading | None,
+    ) -> RepairAttemptOutcome:
+        """Run the regeneration step; an unexpected error is a failed step, not a failed job."""
+        try:
+            return await agent.run_regeneration(
+                source_id=ctx.source.source_id,
+                spec=ctx.spec,
+                goal=ctx.goal,
+                trigger_reason=trigger_reason,
+                broken_bundle=ctx.broken_bundle,
+                broken_reader=broken_reader,
+                broken_extracted_count=broken_extracted_count,
+                last_healthy_bundle=ctx.last_healthy_bundle,
+                healthy_active_keys=ctx.healthy_active_keys,
+                healthy_active_records=ctx.healthy_active_records,
+                notes=_repair_notes(ctx),
+                deadline_s=deadline_s,
+                reading=reading,
+            )
+        except AssertionError:
+            raise
+        except Exception as exc:
+            detail = sanitize_repair_detail(
+                f"regeneration_failed: {type(exc).__name__}: {exc}", secrets=self._active_secrets()
+            )
+            logger.error("Regeneration for source %s failed: %s", ctx.source.source_id, detail)
+            return RepairAttemptOutcome(
+                status="failed",
+                detail=detail,
+                llm_calls=reading.llm_calls if reading is not None else 0,
+                total_tokens=reading.total_tokens if reading is not None else 0,
+            )
+
     async def _run_repair_job(
         self,
         *,
@@ -2178,6 +3430,8 @@ class RepairerService:
         if self._llm is None:
             raise RuntimeError("RepairerService._run_repair_job called without configured LLM")
         prior_feedback: str | None = None
+        held: RepairAttemptOutcome | None = None
+        usable_reading: PageReading | None = None
         ui_locale: str | None
         try:
             ui_locale = await self._db.run(AppSettingsRepository.get_ui_locale)
@@ -2240,22 +3494,73 @@ class RepairerService:
                     self._safe_invoke_repair_callback("started", ctx.attempt, ctx.source.radar_id)
 
                     broken_reader = self._snapshot_store.open_reader(ctx.broken_bundle)
-                    attempt_budget_s = min(self._attempt_deadline_s, remaining_job_s)
                     try:
-                        outcome = await agent.run_attempt(
-                            source_id=source_id,
-                            spec=ctx.spec,
-                            attempt_number=ctx.attempt.attempt_number,
-                            trigger_reason=trigger_reason,
-                            broken_bundle=ctx.broken_bundle,
-                            broken_reader=broken_reader,
-                            broken_extracted_count=broken_extracted_count,
-                            broken_error_detail=broken_error_detail,
-                            last_healthy_bundle=ctx.last_healthy_bundle,
-                            healthy_active_keys=ctx.healthy_active_keys,
-                            prior_attempt_feedback=prior_feedback,
-                            attempt_deadline_s=attempt_budget_s,
+                        # New code first: capable models write it more often right than a patch,
+                        # and the gates stop the others, whose patches follow.
+                        regenerated: RepairAttemptOutcome | None = None
+                        # Renumbered keys on a known layout are not a new page to read.
+                        if step_idx == 0 and trigger_reason != "key_drift":
+                            # The model reads the page once; all steps are held against that.
+                            reading = await agent.read_page(
+                                source_id=source_id,
+                                spec=ctx.spec,
+                                goal=ctx.goal,
+                                reader=broken_reader,
+                                notes=_user_notes(ctx),
+                                deadline_s=remaining_job_s,
+                            )
+                            usable_reading = (
+                                reading if reading is not None and reading.applies else None
+                            )
+                            remaining_job_s = max(0.1, job_deadline - self._clock())
+                            regenerated = await self._regenerate(
+                                agent,
+                                ctx,
+                                trigger_reason=trigger_reason,
+                                broken_reader=broken_reader,
+                                broken_extracted_count=broken_extracted_count,
+                                deadline_s=min(MAX_REGENERATION_DEADLINE_S, remaining_job_s),
+                                reading=usable_reading,
+                            )
+                            if reading is not None and usable_reading is None:
+                                regenerated = replace(
+                                    regenerated,
+                                    llm_calls=regenerated.llm_calls + reading.llm_calls,
+                                    total_tokens=regenerated.total_tokens + reading.total_tokens,
+                                )
+                        attempt_budget_s = min(
+                            self._attempt_deadline_s, job_deadline - self._clock()
                         )
+                        if regenerated is not None and (
+                            regenerated.status == "succeeded"
+                            or regenerated.final
+                            or regenerated.sandbox_unavailable
+                            or attempt_budget_s < _MIN_REMAINING_RETRY_WINDOW_S
+                            or self._closed
+                            or not await self._attempt_still_open(ctx)
+                        ):
+                            outcome = regenerated
+                        else:
+                            outcome = await agent.run_attempt(
+                                source_id=source_id,
+                                spec=ctx.spec,
+                                attempt_number=ctx.attempt.attempt_number,
+                                trigger_reason=trigger_reason,
+                                broken_bundle=ctx.broken_bundle,
+                                broken_reader=broken_reader,
+                                broken_extracted_count=broken_extracted_count,
+                                broken_error_detail=broken_error_detail,
+                                last_healthy_bundle=ctx.last_healthy_bundle,
+                                healthy_active_keys=ctx.healthy_active_keys,
+                                healthy_active_records=ctx.healthy_active_records,
+                                prior_attempt_feedback=prior_feedback,
+                                attempt_deadline_s=attempt_budget_s,
+                                reading=usable_reading,
+                                goal=ctx.goal,
+                                notes=_user_notes(ctx),
+                            )
+                            if regenerated is not None:
+                                outcome = combine_outcomes(regenerated, outcome)
                     except AssertionError:
                         raise
                     except asyncio.CancelledError:
@@ -2354,10 +3659,13 @@ class RepairerService:
                             )
                         return
 
+                    if held is None and outcome.held_spec is not None:
+                        held = outcome
                     # Decide whether to escalate to Attempt 2 or terminate into needs_attention.
                     remaining_after = job_deadline - self._clock()
                     can_retry = (
                         not outcome.sandbox_unavailable
+                        and not outcome.final
                         and ctx.attempt.attempt_number < MAX_REPAIR_ATTEMPTS_PER_INCIDENT
                         and ctx.used_today_after_claim < MAX_DAILY_REPAIR_ATTEMPTS
                         and remaining_after >= _MIN_REMAINING_RETRY_WINDOW_S
@@ -2379,7 +3687,16 @@ class RepairerService:
                         continue
 
                     terminal_status: RepairAttemptStatus
-                    if outcome.sandbox_unavailable:
+                    if held is not None:
+                        # No patch could be proven either: leave the unproven code to the user.
+                        terminal_status = "rejected_shadow"
+                        outcome = replace(
+                            outcome,
+                            held_spec=held.held_spec,
+                            held_patch=held.held_patch,
+                            detail=f"held_for_approval: {held.detail}",
+                        )
+                    elif outcome.sandbox_unavailable:
                         terminal_status = "failed"
                     elif (
                         ctx.attempt.attempt_number >= MAX_REPAIR_ATTEMPTS_PER_INCIDENT
@@ -2451,6 +3768,9 @@ __all__ = [
     "DEFAULT_MIN_KEY_OVERLAP",
     "DEFAULT_REPAIR_TURN_DEADLINE_S",
     "MAX_DAILY_REPAIR_ATTEMPTS",
+    "MAX_REGENERATION_DEADLINE_S",
+    "MAX_REGENERATION_TOKENS",
+    "MAX_REGENERATION_TURNS",
     "MAX_REPAIR_ATTEMPTS_PER_INCIDENT",
     "MAX_REPAIR_ATTEMPT_DEADLINE_S",
     "MAX_REPAIR_ATTEMPT_TOKENS",
@@ -2467,6 +3787,7 @@ __all__ = [
     "RepairerAgent",
     "RepairerService",
     "ShadowRunEvaluation",
+    "combine_outcomes",
     "compute_key_overlap",
     "sanitize_repair_detail",
 ]

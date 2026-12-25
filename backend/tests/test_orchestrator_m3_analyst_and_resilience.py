@@ -1032,6 +1032,7 @@ async def test_c1_n1_every_terminal_run_status_updates_schedule_outcome_and_back
                 budget_key: str,
                 explorer_model: str | None = None,
                 call_deadline_s: float = DEFAULT_CANARY_CALL_DEADLINE_S,
+                goal: str | None = None,
             ) -> CanaryVerificationResult:
                 _ = (
                     source_id,

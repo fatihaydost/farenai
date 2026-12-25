@@ -10,6 +10,10 @@ from typing import Any
 import pytest
 from pydantic import BaseModel, ConfigDict
 
+from faren.agent.canary import CanaryExtractionResponse
+from faren.agent.health_canary import HealthCanaryVerdict
+from faren.agent.models import ExplorerActionEnvelope
+from faren.agent.repairer import RepairActionEnvelope
 from faren.llm.fake import FakeInvocation, FakeLLM, FakeScriptedStep
 from faren.llm.guards import TokenBudgetTracker, estimate_messages_tokens
 from faren.llm.models import (
@@ -32,6 +36,7 @@ from faren.llm.router import (
     TransportRateLimitError,
     TransportStatusError,
     TransportTimeoutError,
+    _build_response_format,
 )
 from faren.sources.patch import PatchSyntaxError
 
@@ -1471,3 +1476,119 @@ async def test_complete_structured_exclude_target_names_rejects_invalid_types() 
                 budget_key="source:src_bad_exclude",
                 exclude_target_names=bad,
             )
+
+
+# ---------------------------------------------------------------------------
+# Strict json_schema mode
+# ---------------------------------------------------------------------------
+
+_SCHEMA_REJECTION = TransportStatusError(400, "Invalid schema for response_format 'X'")
+
+
+def _walk_schema(node: Any) -> list[dict[str, Any]]:
+    found: list[dict[str, Any]] = []
+    if isinstance(node, dict):
+        found.append(node)
+        for value in node.values():
+            found.extend(_walk_schema(value))
+    elif isinstance(node, list):
+        for value in node:
+            found.extend(_walk_schema(value))
+    return found
+
+
+def _schema_router(fake: FakeLLM, **kwargs: Any) -> LLMRouter:
+    target = _make_target("strict", response_format_mode="json_schema")
+    return LLMRouter(RouterConfig(chains={"explorer": [target]}, **kwargs), fake)
+
+
+async def _ask[T: BaseModel](router: LLMRouter, model: type[T]) -> RouterResult[T]:
+    return await router.complete_structured(
+        role="explorer",
+        messages=[{"role": "user", "content": "go"}],
+        response_model=model,
+        budget_key="k",
+    )
+
+
+@pytest.mark.parametrize(
+    "model", [ExplorerActionEnvelope, RepairActionEnvelope, HealthCanaryVerdict]
+)
+def test_json_schema_mode_sends_strict_compatible_schema(model: type[BaseModel]) -> None:
+    target = _make_target("strict", response_format_mode="json_schema")
+    sent = _build_response_format(target, model)
+    assert sent is not None
+    assert sent["type"] == "json_schema"
+    assert sent["json_schema"]["strict"] is True
+    nodes = _walk_schema(sent["json_schema"]["schema"])
+    objects = [n for n in nodes if n.get("type") == "object"]
+    assert objects
+    for node in objects:
+        assert node["additionalProperties"] is False
+        assert set(node["required"]) == set(node["properties"])
+    assert all("oneOf" not in n and "discriminator" not in n for n in nodes)
+
+
+def test_open_ended_records_use_json_object_instead_of_an_impossible_schema() -> None:
+    target = _make_target("strict", response_format_mode="json_schema")
+    assert _build_response_format(target, CanaryExtractionResponse) == {"type": "json_object"}
+
+
+async def test_strict_schema_rejection_retries_once_in_json_object_mode() -> None:
+    fake = FakeLLM(responses={"strict": [_SCHEMA_REJECTION, _ok_outcome(), _ok_outcome()]})
+    router = _schema_router(fake, circuit_breaker=CircuitBreakerConfig(failure_threshold=1))
+    result = await _ask(router, _SampleOutput)
+    assert result.parsed == _SampleOutput(summary="ok", count=1)
+    formats = [inv.response_format for inv in fake.invocations]
+    assert [f and f["type"] for f in formats] == ["json_schema", "json_object"]
+    assert [a.response_format_fallback for a in result.attempts] == [False, True]
+
+    # The rejection is remembered: the next call does not pay for it again.
+    await _ask(router, _SampleOutput)
+    assert fake.call_count == 3
+    last = fake.invocations[-1].response_format
+    assert last == {"type": "json_object"}
+
+
+async def test_second_schema_rejection_is_not_retried_again() -> None:
+    fake = FakeLLM(default_responses=[_SCHEMA_REJECTION] * 6)
+    with pytest.raises(LLMChainExhaustedError):
+        await _ask(_schema_router(fake), _SampleOutput)
+    modes = [inv.response_format and inv.response_format["type"] for inv in fake.invocations]
+    assert modes.count("json_schema") == 1
+
+
+async def test_401_is_not_retried_in_another_mode() -> None:
+    fake = FakeLLM(default_responses=[TransportStatusError(401, "Invalid API key")] * 6)
+    with pytest.raises(LLMChainExhaustedError):
+        await _ask(_schema_router(fake), _SampleOutput)
+    assert fake.call_count == 1
+
+
+async def test_union_root_reply_is_unwrapped_in_json_schema_mode() -> None:
+    action = {"action": "give_up", "reason": "The page has no listing to extract."}
+    wrapped = RawLLMOutcome(text=json.dumps({"response": action}), finish_reason="stop")
+    fake = FakeLLM(responses={"strict": [wrapped]})
+    result = await _ask(_schema_router(fake), ExplorerActionEnvelope)
+    assert result.parsed == ExplorerActionEnvelope.model_validate(action)
+
+
+async def test_generic_400_on_json_schema_also_falls_back() -> None:
+    fake = FakeLLM(
+        responses={"strict": [TransportStatusError(400, "Provider returned error"), _ok_outcome()]}
+    )
+    result = await _ask(_schema_router(fake), _SampleOutput)
+    assert result.parsed == _SampleOutput(summary="ok", count=1)
+
+
+async def test_schema_fallback_does_not_use_up_the_self_correction_attempt() -> None:
+    invalid = RawLLMOutcome(text='{"summary": 1}', finish_reason="stop")
+    fake = FakeLLM(responses={"strict": [_SCHEMA_REJECTION, invalid, _ok_outcome()]})
+    result = await _ask(_schema_router(fake), _SampleOutput)
+    assert result.parsed == _SampleOutput(summary="ok", count=1)
+
+
+def test_strict_schema_keeps_the_inspect_text_range() -> None:
+    target = _make_target("strict", response_format_mode="json_schema")
+    for model in (ExplorerActionEnvelope, RepairActionEnvelope):
+        assert "text_range" in json.dumps(_build_response_format(target, model))

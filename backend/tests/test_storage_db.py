@@ -89,10 +89,11 @@ async def test_database_enables_wal_foreign_keys_and_runs_on_single_writer_threa
             "0009_m6b_hitl_actions_skills.sql",
             "0010_m7_preferences_telegram.sql",
             "0011_record_position.sql",
+            "0012_source_empty_since.sql",
         ]
         assert db_path.exists()
         assert await db.journal_mode() == "wal"
-        assert await db.schema_version() == "0011_record_position.sql"
+        assert await db.schema_version() == "0012_source_empty_since.sql"
 
         def read_pragmas(conn: sqlite3.Connection) -> tuple[int, int]:
             fk_row = conn.execute("PRAGMA foreign_keys;").fetchone()
@@ -206,8 +207,9 @@ async def test_migrations_apply_in_order_and_are_idempotent(tmp_path: Path) -> N
             "0009_m6b_hitl_actions_skills.sql",
             "0010_m7_preferences_telegram.sql",
             "0011_record_position.sql",
+            "0012_source_empty_since.sql",
         ]
-        assert await db.schema_version() == "0011_record_position.sql"
+        assert await db.schema_version() == "0012_source_empty_since.sql"
 
         def inspect_initial_state(
             conn: sqlite3.Connection,
@@ -276,6 +278,7 @@ async def test_migrations_apply_in_order_and_are_idempotent(tmp_path: Path) -> N
             "0009_m6b_hitl_actions_skills.sql",
             "0010_m7_preferences_telegram.sql",
             "0011_record_position.sql",
+            "0012_source_empty_since.sql",
         ]
         for _, applied_at_raw in migrations:
             assert len(applied_at_raw) == 27

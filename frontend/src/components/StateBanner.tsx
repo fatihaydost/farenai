@@ -341,6 +341,35 @@ function renderOperationalHealthBanner(
     }
 
     case "consecutive_suspect_escalation": {
+      if (operationalState.incident?.reason === "empty_streak") {
+        return (
+          <div
+            key="empty-streak"
+            className="state-banner state-banner--danger"
+            role="alert"
+            data-banner="empty-streak"
+          >
+            <AlertOctagonIcon />
+            <div className="state-banner-body">
+              <p>
+                {locale === "en" ? (
+                  <>
+                    <strong>This page has been empty for days.</strong> It used
+                    to have records. Open the page to check whether the list is
+                    really empty or the site has changed.
+                  </>
+                ) : (
+                  <>
+                    <strong>Bu sayfa günlerdir boş.</strong> Daha önce burada
+                    kayıt vardı. Liste gerçekten boş mu, yoksa site mi değişti,
+                    sayfayı açıp kontrol edin.
+                  </>
+                )}
+              </p>
+            </div>
+          </div>
+        );
+      }
       if (operationalState.incident?.reason === "repair_exhausted") {
         return (
           <div

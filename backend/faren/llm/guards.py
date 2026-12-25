@@ -385,6 +385,43 @@ def _try_decode_container(decoder: json.JSONDecoder, text: str) -> str | None:
     return None
 
 
+def _add_missing_closers(text: str) -> str | None:
+    """Insert closing brackets a model forgot; ``None`` unless that alone can explain the error.
+
+    Text that stops inside a string or after anything but a bracket has lost content, not
+    brackets, and is left to fail.
+    """
+    stripped = text.strip()
+    if not stripped or stripped[0] not in "{[" or stripped[-1] not in "}]":
+        return None
+    closer_of = {"{": "}", "[": "]"}
+    out: list[str] = []
+    expected: list[str] = []
+    in_string = escaped = False
+    for char in stripped:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char in closer_of:
+            expected.append(closer_of[char])
+        elif char in "}]":
+            if char not in expected:
+                return None
+            while expected[-1] != char:
+                out.append(expected.pop())
+            expected.pop()
+        out.append(char)
+    if in_string:
+        return None
+    return "".join(out) + "".join(reversed(expected))
+
+
 def extract_json_payload(text: str) -> str:
     """Extract and validate a JSON object or array from raw, fenced, or prose-wrapped LLM text.
 
@@ -417,7 +454,14 @@ def extract_json_payload(text: str) -> str:
         if extracted is not None:
             return extracted
 
-    # 3. Prose-wrapped fallback: scan top-level JSON containers with string-aware raw_decode.
+    # 3. Complete content whose closing brackets are missing (seen with small models).
+    for block in (cleaned, *json_blocks):
+        balanced = _add_missing_closers(block)
+        extracted = _try_decode_container(decoder, balanced) if balanced is not None else None
+        if extracted is not None:
+            return extracted
+
+    # 4. Prose-wrapped fallback: scan top-level JSON containers with string-aware raw_decode.
     last_close_brace = cleaned.rfind("}")
     last_close_bracket = cleaned.rfind("]")
     first_list_candidate: str | None = None

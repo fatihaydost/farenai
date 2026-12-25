@@ -160,6 +160,8 @@ class AttemptRecord(BaseModel):
     finish_reason: str | None = None
     http_status: int | None = Field(default=None, ge=100, le=599)
     used_fenced_fallback: bool = False
+    response_format_fallback: bool = False
+    """True when the provider had rejected ``json_schema`` and ``json_object`` was used."""
     error_type: str | None = None
     error_message: str | None = None
     timestamp: UtcDatetime = Field(default_factory=lambda: datetime.now(UTC))

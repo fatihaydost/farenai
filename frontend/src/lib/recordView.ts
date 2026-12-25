@@ -106,6 +106,7 @@ export interface RunEventGroup {
 export type IncidentReason =
   | "key_drift"
   | "consecutive_suspect_escalation"
+  | "empty_streak"
   | "repair_exhausted"
   | "repair_budget_exhausted"
   | "manual_rebaseline"
@@ -409,6 +410,9 @@ export function getIncidentReason(event: ChangeEventDTO): IncidentReason {
   }
   if (rawReason === "consecutive_suspect_escalation") {
     return "consecutive_suspect_escalation";
+  }
+  if (rawReason === "empty_streak") {
+    return "empty_streak";
   }
   if (rawReason === "repair_exhausted") {
     return "repair_exhausted";

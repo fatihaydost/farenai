@@ -7,6 +7,7 @@ import asyncio
 import functools
 import hashlib
 import logging
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -20,6 +21,7 @@ from typing import Any
 import httpx
 import pytest
 
+from faren.agent.health_canary import HealthCanaryResult
 from faren.api.sse import EventBus
 from faren.events import (
     DiffComputedEvent,
@@ -40,7 +42,7 @@ from faren.sources.builtin_extractors import (
     build_fixture_announcements_spec,
     create_default_builtin_registry,
 )
-from faren.sources.models import FetchPlan, SnapshotBundle, SourceSpec
+from faren.sources.models import ExtractorCode, FetchPlan, SnapshotBundle, SourceSpec
 from faren.sources.orchestrator import (
     RunAlreadyInProgressError,
     SourceNotFoundError,
@@ -49,6 +51,7 @@ from faren.sources.orchestrator import (
 from faren.storage.db import Database
 from faren.storage.repositories import (
     ChangeEventRepository,
+    HealthCanaryOutcome,
     RecordRepository,
     RunRepository,
     SnapshotRepository,
@@ -1700,3 +1703,198 @@ async def test_orchestrator_offloads_save_bundle_and_commits_prune_before_unlink
         runner.close(wait=True)
     finally:
         await db.close()
+
+
+class _SettableClock:
+    def __init__(self) -> None:
+        self.now = _T0
+
+    def __call__(self) -> datetime:
+        self.now += timedelta(milliseconds=1)
+        return self.now
+
+
+class _EmptyOkCanary:
+    """Health Canary double: always ``empty_ok``; records which baseline it was given."""
+
+    def __init__(self) -> None:
+        self.baselines: list[str | None] = []
+        self.outcome: HealthCanaryOutcome = "empty_ok"
+        self.last_kwargs: dict[str, Any] = {}
+
+    async def evaluate(self, **kwargs: Any) -> HealthCanaryResult:
+        self.last_kwargs = kwargs
+        baseline = kwargs.get("baseline_reader")
+        self.baselines.append(baseline.bundle.bundle_id if baseline is not None else None)
+        return HealthCanaryResult(
+            outcome=self.outcome, dom_fingerprint="fp", extracted_count=0, detail="layout_changed"
+        )
+
+
+class _SwitchableRunner:
+    def __init__(self) -> None:
+        self.records: list[dict[str, Any]] = []
+
+    async def run(self, request: SandboxRequest) -> SandboxRunResult:
+        return SandboxRunResult(
+            status="ok",
+            records=list(self.records),
+            logs=[],
+            exit_code=0,
+            oom_killed=False,
+            duration_s=0.01,
+            stderr_tail="",
+        )
+
+
+_ROWS: list[dict[str, Any]] = [
+    {
+        "id": f"SCH-{i}",
+        "title": f"Grant {i}",
+        "deadline": "2027-01-15",
+        "stipend": 1000 + i,
+        "url": f"{_BASE_URL}/{i}",
+    }
+    for i in range(6)
+]
+
+
+async def _run_empty_scenario(
+    tmp_path: Path,
+    steps: Sequence[tuple[float, bool]],
+    *,
+    delete_snapshots: bool = False,
+    drift_from_hour: float | None = None,
+    repair_service: Any = None,
+) -> tuple[list[SourceRow], list[str], _EmptyOkCanary]:
+    """Run one source at the given hours (``True`` = page has records); return rows + incidents."""
+    db = Database(tmp_path / "empty.db")
+    await db.initialize()
+    store = SnapshotStore(tmp_path / "snapshots")
+    clock, runner, canary = _SettableClock(), _SwitchableRunner(), _EmptyOkCanary()
+    base = build_fixture_announcements_spec(_BASE_URL)
+    spec = base.model_copy(
+        update={"extractor": ExtractorCode(source="def extract(reader, log):\n    return []\n")}
+    )
+    rows: list[SourceRow] = []
+    try:
+        await _seed_source(db, "src-e", spec=spec)
+        orch = SourceRunOrchestrator(
+            db=db,
+            fetcher=_ScriptedFixtureFetcher(),
+            snapshot_store=store,
+            sandbox_runner=runner,
+            event_publisher=EventBus(),
+            health_canary=canary,
+            repair_service=repair_service,
+            clock=clock,
+        )
+        for hour, populated in steps:
+            clock.now = _T0 + timedelta(hours=hour)
+            runner.records = list(_ROWS) if populated else []
+            if drift_from_hour is not None and hour >= drift_from_hour:
+                canary.outcome = "confirmed_drift"
+            await orch.run_source("src-e")
+            row = await db.run(lambda c: SourceRepository.get(c, "src-e"))
+            assert row is not None
+            rows.append(row)
+            if delete_snapshots:
+                shutil.rmtree(tmp_path / "snapshots")
+        incidents = await db.run(
+            lambda c: [
+                str(r[0])
+                for r in c.execute(
+                    "SELECT json_extract(after_json, '$.reason') FROM change_events "
+                    "WHERE source_id = 'src-e' AND kind = 'incident'"
+                )
+            ]
+        )
+        return rows, incidents, canary
+    finally:
+        await db.close()
+
+
+async def test_source_empty_for_72_hours_escalates_exactly_once(tmp_path: Path) -> None:
+    # Hourly-style empties in between push the rolling median to 0; that must not hide the streak.
+    steps = [(0.0, True), *[(1.0 + 7 * i, False) for i in range(11)], (74.5, False), (75.5, False)]
+    rows, incidents, _ = await _run_empty_scenario(tmp_path, steps)
+    assert rows[0].empty_since is None
+    assert rows[1].empty_since is not None
+    assert {r.health_state for r in rows[:11]} == {"healthy"}
+    assert [r.health_state for r in rows[-2:]] == ["needs_attention", "needs_attention"]
+    assert incidents == ["empty_streak"]
+
+
+async def test_returning_records_clear_the_empty_streak(tmp_path: Path) -> None:
+    rows, incidents, _ = await _run_empty_scenario(
+        tmp_path, [(0.0, True), (1.0, False), (50.0, True), (51.0, False), (100.0, False)]
+    )
+    assert rows[2].empty_since is None
+    assert rows[-1].health_state == "healthy"
+    assert incidents == []
+
+
+async def test_recovery_after_empty_streak_incident(tmp_path: Path) -> None:
+    rows, incidents, _ = await _run_empty_scenario(
+        tmp_path, [(0.0, True), (1.0, False), (2.0, False), (80.0, False), (81.0, True)]
+    )
+    assert [r.health_state for r in rows] == [*["healthy"] * 3, "needs_attention", "healthy"]
+    assert rows[-1].empty_since is None
+    assert incidents == ["empty_streak"]
+
+
+async def test_empty_runs_keep_the_last_populated_page_as_baseline(tmp_path: Path) -> None:
+    rows, _, canary = await _run_empty_scenario(tmp_path, [(0.0, True), (1.0, False), (2.0, False)])
+    populated = rows[0].last_healthy_bundle_id
+    assert populated is not None
+    assert [r.last_healthy_bundle_id for r in rows] == [populated] * 3
+    assert canary.baselines == [populated, populated]
+
+
+async def test_pruned_last_healthy_snapshot_is_tolerated(tmp_path: Path) -> None:
+    rows, _, canary = await _run_empty_scenario(
+        tmp_path, [(0.0, True), (1.0, False)], delete_snapshots=True
+    )
+    assert len(canary.baselines) == 1
+    assert rows[-1].health_state == "healthy"
+
+
+class _RecordingRepairService:
+    def __init__(self) -> None:
+        self.enqueued: list[str] = []
+
+    def enqueue_repair(self, **kwargs: Any) -> bool:
+        self.enqueued.append(str(kwargs["trigger_reason"]))
+        return True
+
+    def is_source_queued_or_repairing(self, source_id: str) -> bool:
+        return False
+
+
+async def test_redesign_after_an_empty_streak_alert_is_repaired(tmp_path: Path) -> None:
+    service = _RecordingRepairService()
+    rows, incidents, _ = await _run_empty_scenario(
+        tmp_path,
+        [(0.0, True), (1.0, False), (2.0, False), (80.0, False), (90.0, False)],
+        drift_from_hour=90.0,
+        repair_service=service,
+    )
+    assert [r.health_state for r in rows[-2:]] == ["needs_attention", "confirmed_drift"]
+    assert rows[-1].empty_since is None
+    assert service.enqueued == ["empty_drift"]
+    assert incidents == ["empty_streak"]
+
+
+async def test_two_empty_checks_far_apart_are_not_a_streak(tmp_path: Path) -> None:
+    rows, incidents, _ = await _run_empty_scenario(
+        tmp_path, [(0.0, True), (1.0, False), (169.0, False)]
+    )
+    assert rows[-1].health_state == "healthy"
+    assert incidents == []
+
+
+async def test_canary_gets_the_stored_and_the_extracted_keys(tmp_path: Path) -> None:
+    _, _, canary = await _run_empty_scenario(tmp_path, [(0, True), (1, False)])
+    assert canary.last_kwargs["stored_keys"] == {row["id"] for row in _ROWS}
+    assert canary.last_kwargs["extracted_keys"] == frozenset()
+    assert canary.last_kwargs["record_key"] == ["id"]

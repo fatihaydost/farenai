@@ -20,6 +20,7 @@ M1RunOutcome = Literal[
     "empty_ok",
     "count_ok",
     "repair_exhausted",
+    "empty_streak",
 ]
 HealthRunOutcome = M1RunOutcome
 
@@ -95,6 +96,7 @@ def compute_next_health(
     - ``key_drift``: immediately transitions to ``"needs_attention"``, increments the consecutive
       suspect count, and sets ``emit_escalation_event = (current_state != "needs_attention")``
       so repeated broken runs never flood incidents.
+    - ``empty_streak``: same escalation for a once-populated source that stayed empty too long.
     - ``extract_error`` or ``low_record_suspect``: increments the consecutive suspect count;
       if ``current_state == "needs_attention"`` or ``next_count >= suspect_escalation_threshold``,
       lands in ``"needs_attention"`` with
@@ -176,12 +178,12 @@ def compute_next_health(
             reason=reason,
         )
 
-    if outcome == "key_drift":
+    if outcome in ("key_drift", "empty_streak"):
         escalated = current_state != "needs_attention"
         reason = (
-            "key_drift_escalated_to_needs_attention"
+            f"{outcome}_escalated_to_needs_attention"
             if escalated
-            else "key_drift_already_needs_attention"
+            else f"{outcome}_already_needs_attention"
         )
         return _build_transition(
             previous_state=current_state,

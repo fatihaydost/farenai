@@ -799,6 +799,7 @@ async def test_probation_unchanged_html_churn_uses_zero_llm_and_failure_keeps_sc
                 budget_key: str,
                 explorer_model: str | None = None,
                 call_deadline_s: float = DEFAULT_CANARY_CALL_DEADLINE_S,
+                goal: str | None = None,
             ) -> CanaryVerificationResult:
                 _ = (
                     source_id,
@@ -1109,6 +1110,7 @@ async def test_probation_canary_runs_outside_db_transaction_and_pinned_snapshots
                 budget_key: str,
                 explorer_model: str | None = None,
                 call_deadline_s: float = DEFAULT_CANARY_CALL_DEADLINE_S,
+                goal: str | None = None,
             ) -> CanaryVerificationResult:
                 _ = (
                     bundle,

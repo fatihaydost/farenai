@@ -238,6 +238,26 @@ class ExplorerActionEnvelope(RootModel[ExplorerAction]):
     model_config = ConfigDict(frozen=True)
 
 
+def locked_action_envelope(
+    record_schema: RecordSchema, record_key: list[str]
+) -> type[ExplorerActionEnvelope]:
+    """Envelope for sessions whose schema is locked: the host fills schema and key in itself.
+
+    The model may not change them, so a wrong copy must not cost a turn.
+    """
+    locked = {"record_schema": record_schema.model_dump(), "record_key": list(record_key)}
+
+    class LockedExplorerActionEnvelope(ExplorerActionEnvelope):
+        @model_validator(mode="before")
+        @classmethod
+        def _fill_in_lock(cls, data: Any) -> Any:
+            if isinstance(data, dict) and data.get("action") == "propose_spec":
+                return {**data, **locked}
+            return data
+
+    return LockedExplorerActionEnvelope
+
+
 class ExplorerTurnTrace(BaseModel):
     """Compact telemetry trace recorded for a single Explorer Agent turn."""
 
@@ -273,6 +293,8 @@ class ExplorerOutcome(BaseModel):
     total_tokens: int = Field(default=0, ge=0)
     duration_s: float = Field(default=0.0, ge=0.0, allow_inf_nan=False)
     failure_reason: str | None = None
+    # A proposal that passed every check in a session that then ran out of turns or budget.
+    unfinished_spec: SourceSpec | None = None
     traces: list[ExplorerTurnTrace] = Field(default_factory=list)
 
     @field_validator(
@@ -323,4 +345,5 @@ __all__ = [
     "sanitize_agent_feedback",
     "sanitize_single_line_summary",
     "sanitize_user_note",
+    "locked_action_envelope",
 ]

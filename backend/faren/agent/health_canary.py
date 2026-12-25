@@ -22,6 +22,7 @@ import re
 import unicodedata
 import uuid
 from collections.abc import Callable, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -34,17 +35,25 @@ from faren.agent.dom_inspector import (
     UNTRUSTED_START,
     CleanedDomResult,
     collect_captured_xhr_grounding_text,
+    decode_snapshot_bytes,
     escape_untrusted_delimiters,
     is_pdf_document,
     load_and_clean_primary_document,
     wrap_untrusted_snapshot,
 )
+from faren.agent.layout_signature import has_new_layout, is_redesigned_listing
 from faren.agent.models import sanitize_single_line_summary
 from faren.agent.pdf_preview import (
     DEFAULT_PDF_PREVIEW_TIMEOUT_S,
     PdfPreviewError,
     PdfSandboxUnavailableError,
     inspect_pdf_via_sandbox,
+)
+from faren.agent.witnesses import (
+    MIN_TRIAGE_WITNESSES,
+    TRIAGE_SHARE,
+    find_evidence,
+    says_list_is_empty,
 )
 from faren.llm.guards import estimate_messages_tokens
 from faren.llm.model_config import PaidModelNotAllowedError
@@ -399,6 +408,47 @@ def _build_user_message(
     )
 
 
+def _is_redesigned(reader: SnapshotReader, baseline: SnapshotReader, min_items: int) -> bool:
+    """Compare raw page layouts; undecided cases (non-HTML, unreadable) are not a redesign."""
+    pages: list[str] = []
+    for item in (reader, baseline):
+        doc = item.bundle.documents[0]
+        if "html" not in doc.content_type.lower():
+            return False
+        try:
+            raw = item.read_bytes(doc)
+        except (OSError, KeyError, ValueError):
+            return False
+        pages.append(decode_snapshot_bytes(raw, content_type=doc.content_type))
+    return is_redesigned_listing(pages[0], pages[1], min_items=min_items)
+
+
+def _count_missed_records(
+    reader: SnapshotReader,
+    baseline: SnapshotReader,
+    stored_keys: AbstractSet[str],
+    extracted_keys: AbstractSet[str],
+    schema: RecordSchema,
+    record_key: Sequence[str],
+) -> int:
+    """Stored records the page still shows but the extractor missed; 0 when they prove nothing.
+
+    Records that only moved to a place the old page already had ("past events") are no redesign.
+    """
+    evidence = find_evidence(reader, baseline, stored_keys, schema, record_key)
+    if evidence is None:
+        return 0
+    missed = len(evidence.witnesses - extracted_keys)
+    if missed < MIN_TRIAGE_WITNESSES or missed < TRIAGE_SHARE * len(stored_keys):
+        return 0
+    if not evidence.stands_in_new_place(lambda: has_new_layout(reader, baseline)):
+        return 0
+    doc = reader.bundle.documents[0]
+    html = decode_snapshot_bytes(reader.read_bytes(doc), content_type=doc.content_type)
+    # "No open calls" above a list of closed ones: let the LLM read the page.
+    return 0 if says_list_is_empty(html) else missed
+
+
 class HealthCanary:
     """Grounded LLM triage of low/zero-record anomalies on healthy code extractors."""
 
@@ -462,8 +512,17 @@ class HealthCanary:
         extracted_count: int,
         budget_key: str | None = None,
         fetch_tier: FetchTier | None = None,
+        baseline_reader: SnapshotReader | None = None,
+        stored_keys: AbstractSet[str] = frozenset(),
+        extracted_keys: AbstractSet[str] = frozenset(),
+        record_key: Sequence[str] = (),
     ) -> HealthCanaryResult:
-        """Classify a low/zero-record anomaly as drift, genuine change, or inconclusive."""
+        """Classify a low/zero-record anomaly as drift, genuine change, or inconclusive.
+
+        With ``baseline_reader`` (the last healthy page), a page that lists items in an unknown
+        layout is ``confirmed_drift`` without an LLM call: models tend to call such pages "empty".
+        The same holds for a page that still shows many of the stored records (``stored_keys``).
+        """
         _require_non_blank(source_id, "source_id")
         validated_version = _require_int_at_least(spec_version, 1, "spec_version")
         extracted = _require_int_at_least(extracted_count, 0, "extracted_count")
@@ -515,6 +574,39 @@ class HealthCanary:
         else:
             snapshot = await asyncio.to_thread(_load_clean_and_fingerprint, reader)
         fingerprint = snapshot.dom_fingerprint
+
+        if baseline_reader is not None:
+            redesigned = await asyncio.to_thread(
+                _is_redesigned, reader, baseline_reader, max(1, expectations.min_records)
+            )
+            if redesigned:
+                return HealthCanaryResult(
+                    outcome="confirmed_drift",
+                    dom_fingerprint=fingerprint,
+                    extracted_count=extracted,
+                    persist_check=True,
+                    detail="layout_changed: the page lists items in a layout not seen before",
+                )
+            missed = await asyncio.to_thread(
+                _count_missed_records,
+                reader,
+                baseline_reader,
+                stored_keys,
+                extracted_keys,
+                schema,
+                record_key,
+            )
+            if missed:
+                return HealthCanaryResult(
+                    outcome="confirmed_drift",
+                    dom_fingerprint=fingerprint,
+                    extracted_count=extracted,
+                    persist_check=True,
+                    detail=(
+                        f"stored_records_visible: the page still shows {missed} of "
+                        f"{len(stored_keys)} stored records"
+                    ),
+                )
 
         cached = await self._db.run(
             lambda conn: HealthCanaryCheckRepository.latest_cached_positive(

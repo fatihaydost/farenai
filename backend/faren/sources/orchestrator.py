@@ -12,10 +12,10 @@ import statistics
 from collections.abc import Callable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Literal, Protocol, runtime_checkable
 from uuid import uuid4
 
 from faren.agent.analyst import AnalystService
@@ -62,6 +62,7 @@ from faren.records.diff import DiffOutcome, compute_record_diff
 from faren.records.models import Expectations, Record, RecordSchema, validate_record_batch
 from faren.records.quarantine import AnomalyKind, evaluate_run_anomaly
 from faren.sandbox.base import SandboxRequest, SandboxRunner, SandboxStatus, SnapshotReader
+from faren.sources.empty_streak import seen_empty_enough, should_escalate_empty_streak
 from faren.sources.health import (
     DEFAULT_SUSPECT_ESCALATION_THRESHOLD,
     HealthTransition,
@@ -315,6 +316,7 @@ class CanaryVerifierProtocol(Protocol):
         budget_key: str,
         explorer_model: str | None = None,
         call_deadline_s: float = DEFAULT_CANARY_CALL_DEADLINE_S,
+        goal: str | None = None,
     ) -> CanaryVerificationResult:
         """Independently verify extracted records against the snapshot's primary DOM subtree."""
         ...
@@ -335,6 +337,10 @@ class HealthCanaryProtocol(Protocol):
         extracted_count: int,
         budget_key: str | None = None,
         fetch_tier: FetchTier | None = None,
+        baseline_reader: SnapshotReader | None = None,
+        stored_keys: AbstractSet[str] = frozenset(),
+        extracted_keys: AbstractSet[str] = frozenset(),
+        record_key: Sequence[str] = (),
     ) -> HealthCanaryResult:
         """Triage a low/zero-record anomaly on a baseline-established code extractor."""
         ...
@@ -346,6 +352,7 @@ class _ProbationPrecheck:
     previous_records: list[Record]
     recent_counts: list[int]
     already_verified: bool
+    goal: str | None
     inconclusive_count_today: int
     explorer_model: str | None
 
@@ -459,6 +466,27 @@ def _map_sandbox_status_to_extract_event(status: SandboxStatus) -> ExtractEventS
     if status == "validation_error":
         return "validation_error"
     return "extractor_error"
+
+
+def _drift_health(
+    source: SourceRow,
+    *,
+    outcome: Literal["confirmed_drift", "repair_exhausted"],
+    suspect_escalation_threshold: int,
+) -> HealthTransition:
+    """Health step for drift; an "empty for days" alert must not block the repair of a redesign."""
+    only_empty_alert = source.health_state == "needs_attention" and source.empty_since is not None
+    transition = compute_next_health(
+        "healthy" if only_empty_alert else source.health_state,
+        source.consecutive_suspect_runs,
+        outcome=outcome,
+        suspect_escalation_threshold=suspect_escalation_threshold,
+    )
+    return replace(
+        transition,
+        previous_state=source.health_state,
+        state_changed=transition.next_state != source.health_state,
+    )
 
 
 def _map_anomaly_to_health_outcome(kind: AnomalyKind) -> M1RunOutcome:
@@ -1276,6 +1304,7 @@ class SourceRunOrchestrator:
                         "health_state": "healthy",
                         "consecutive_suspect_runs": 0,
                         "repair_attempts_for_incident": 0,
+                        "empty_since": None,
                         "consecutive_fetch_errors": next_fetch_errors,
                         "last_run_at": finished_at,
                         "last_healthy_at": finished_at,
@@ -1408,7 +1437,7 @@ class SourceRunOrchestrator:
 
         def _load_replay_context(
             conn: sqlite3.Connection,
-        ) -> tuple[SourceRow, SourceSpec, SnapshotBundle, str | None]:
+        ) -> tuple[SourceRow, SourceSpec, SnapshotBundle, str | None, str | None]:
             source_row = SourceRepository.get(conn, source_id)
             if source_row is None:
                 raise SourceNotFoundError(source_id)
@@ -1444,9 +1473,10 @@ class SourceRunOrchestrator:
             if snap_row is None or snap_row.source_id != source_row.source_id:
                 raise SnapshotNotFoundError(source_row.source_id, bundle_id)
             explorer_model = _resolve_explorer_model(conn, source_row.source_id)
-            return source_row, active_spec, snap_row.bundle, explorer_model
+            goal = ExploreSessionRepository.latest_goal(conn, source_row.source_id)
+            return source_row, active_spec, snap_row.bundle, explorer_model, goal
 
-        source, spec, bundle, explorer_model = await self._db.run(_load_replay_context)
+        source, spec, bundle, explorer_model, goal = await self._db.run(_load_replay_context)
         reader = await asyncio.to_thread(
             _open_and_verify_snapshot_reader,
             self._snapshot_store,
@@ -1641,6 +1671,7 @@ class SourceRunOrchestrator:
                 extractor_records=validated_records,
                 budget_key=f"source:{source.source_id}",
                 explorer_model=explorer_model,
+                goal=goal,
             )
         except LLMRouterError as exc:
             canary = CanaryVerificationResult(
@@ -2065,17 +2096,27 @@ class SourceRunOrchestrator:
 
         def _load_preview(
             conn: sqlite3.Connection,
-        ) -> tuple[SourceRow | None, list[Record], list[int]]:
+        ) -> tuple[SourceRow | None, list[Record], list[int], SnapshotBundle | None]:
             cur = SourceRepository.get(conn, source.source_id)
             if cur is None:
-                return None, [], []
+                return None, [], [], None
             prev_recs = RecordRepository.list_all(conn, cur.source_id, status="all")
             recent = RunRepository.recent_healthy_record_counts(
                 conn, cur.source_id, limit=_ROLLING_MEDIAN_WINDOW
             )
-            return cur, prev_recs, recent
+            healthy_bundle: SnapshotBundle | None = None
+            if cur.last_healthy_bundle_id is not None:
+                snap = SnapshotRepository.get(conn, cur.last_healthy_bundle_id)
+                if snap is not None and snap.source_id == cur.source_id:
+                    healthy_bundle = snap.bundle
+            return cur, prev_recs, recent, healthy_bundle
 
-        current_source, previous_records, recent_counts = await self._db.run(_load_preview)
+        (
+            current_source,
+            previous_records,
+            recent_counts,
+            healthy_bundle,
+        ) = await self._db.run(_load_preview)
         if (
             current_source is None
             or not current_source.baseline_established
@@ -2115,6 +2156,12 @@ class SourceRunOrchestrator:
             return None
 
         reader: SnapshotReader = await asyncio.to_thread(open_reader_fn, bundle)
+        baseline_reader: SnapshotReader | None = None
+        if healthy_bundle is not None:
+            try:
+                baseline_reader = await asyncio.to_thread(open_reader_fn, healthy_bundle)
+            except (OSError, ValueError):
+                baseline_reader = None  # pruned from disk: decide without the layout check
         return await self._health_canary.evaluate(
             source_id=current_source.source_id,
             spec_version=spec.version,
@@ -2124,6 +2171,10 @@ class SourceRunOrchestrator:
             extracted_count=len(validated_records),
             budget_key=f"source:{current_source.source_id}",
             fetch_tier=spec.fetch_plan.tier,
+            baseline_reader=baseline_reader,
+            stored_keys=frozenset(r.record_key for r in previous_records if r.status == "active"),
+            extracted_keys=frozenset(key for key, _ in validated_records),
+            record_key=spec.record_key,
         )
 
     async def _evaluate_probation_outside_tx(
@@ -2171,6 +2222,7 @@ class SourceRunOrchestrator:
                 already_verified=already_verified,
                 inconclusive_count_today=inconclusive_count_today,
                 explorer_model=explorer_model,
+                goal=ExploreSessionRepository.latest_goal(conn, current_source.source_id),
             )
 
         precheck = await self._db.run(_load_precheck)
@@ -2257,6 +2309,7 @@ class SourceRunOrchestrator:
                 extractor_records=validated_records,
                 budget_key=f"source:{precheck.current_source.source_id}",
                 explorer_model=precheck.explorer_model,
+                goal=precheck.goal,
             )
         except LLMRouterError as exc:
             canary = CanaryVerificationResult(
@@ -2500,17 +2553,15 @@ class SourceRunOrchestrator:
                             < MAX_REPAIR_ATTEMPTS_PER_INCIDENT
                             and used_today < MAX_DAILY_REPAIR_ATTEMPTS
                         ):
-                            transition = compute_next_health(
-                                current_source.health_state,
-                                current_source.consecutive_suspect_runs,
+                            transition = _drift_health(
+                                current_source,
                                 outcome="confirmed_drift",
                                 suspect_escalation_threshold=self._suspect_escalation_threshold,
                             )
                             should_enqueue_repair = transition.next_state == "confirmed_drift"
                         else:
-                            transition = compute_next_health(
-                                current_source.health_state,
-                                current_source.consecutive_suspect_runs,
+                            transition = _drift_health(
+                                current_source,
                                 outcome="repair_exhausted",
                                 suspect_escalation_threshold=self._suspect_escalation_threshold,
                             )
@@ -2564,6 +2615,7 @@ class SourceRunOrchestrator:
                     updated_source = current_source.model_copy(
                         update={
                             "health_state": transition.next_state,
+                            "empty_since": None,
                             "consecutive_suspect_runs": transition.next_consecutive_suspect,
                             "last_run_at": finished_at,
                             "consecutive_fetch_errors": next_fetch_errors,
@@ -2999,6 +3051,8 @@ class SourceRunOrchestrator:
 
                 events_to_persist: list[ChangeEvent]
                 run_status: RunStatus
+                next_empty_since = current_source.empty_since
+                confirmed_empty = False
                 if (
                     decision.kind == "low_record_suspect"
                     and health_canary_result is not None
@@ -3006,6 +3060,15 @@ class SourceRunOrchestrator:
                 ):
                     effective_apply_diff = True
                     outcome: M1RunOutcome = health_canary_result.outcome
+                    if outcome == "empty_ok":
+                        confirmed_empty = True
+                        # Only sources that ever had records can be suspiciously empty.
+                        if next_empty_since is None and previous_records:
+                            next_empty_since = finished_at
+                        if should_escalate_empty_streak(
+                            empty_since=next_empty_since, now=finished_at
+                        ) and seen_empty_enough(recent_counts):
+                            outcome = "empty_streak"
                     transition = compute_next_health(
                         current_source.health_state,
                         current_source.consecutive_suspect_runs,
@@ -3015,6 +3078,29 @@ class SourceRunOrchestrator:
                     run_status = "ok"
                     events_to_persist = list(diff.change_events)
                     effective_error_message = None
+                    if outcome == "empty_streak" and next_empty_since is not None:
+                        run_status = "needs_attention"
+                        empty_hours = int((finished_at - next_empty_since).total_seconds() // 3600)
+                        effective_error_message = f"empty_streak: no records for {empty_hours} h"
+                        if transition.emit_escalation_event:
+                            events_to_persist.append(
+                                ChangeEvent(
+                                    event_id=self._new_id(finished_at),
+                                    source_id=current_source.source_id,
+                                    run_id=run_id,
+                                    record_key=None,
+                                    kind="incident",
+                                    changed_fields=[],
+                                    before=None,
+                                    after={
+                                        "reason": "empty_streak",
+                                        "empty_since": next_empty_since.isoformat(),
+                                        "hours": empty_hours,
+                                    },
+                                    quarantined=True,
+                                    created_at=finished_at,
+                                )
+                            )
                 elif (
                     decision.kind == "low_record_suspect"
                     and health_canary_result is not None
@@ -3023,9 +3109,8 @@ class SourceRunOrchestrator:
                     effective_apply_diff = False
                     effective_error_message = health_canary_result.detail or decision.reason
                     if _can_enqueue_repair():
-                        transition = compute_next_health(
-                            current_source.health_state,
-                            current_source.consecutive_suspect_runs,
+                        transition = _drift_health(
+                            current_source,
                             outcome="confirmed_drift",
                             suspect_escalation_threshold=self._suspect_escalation_threshold,
                         )
@@ -3035,9 +3120,8 @@ class SourceRunOrchestrator:
                         repair_trigger_reason = "empty_drift"
                         repair_error_detail = effective_error_message
                     else:
-                        transition = compute_next_health(
-                            current_source.health_state,
-                            current_source.consecutive_suspect_runs,
+                        transition = _drift_health(
+                            current_source,
                             outcome="repair_exhausted",
                             suspect_escalation_threshold=self._suspect_escalation_threshold,
                         )
@@ -3070,9 +3154,8 @@ class SourceRunOrchestrator:
                 elif decision.kind == "key_drift" and self_healing_eligible:
                     effective_apply_diff = False
                     if _can_enqueue_repair():
-                        transition = compute_next_health(
-                            current_source.health_state,
-                            current_source.consecutive_suspect_runs,
+                        transition = _drift_health(
+                            current_source,
                             outcome="confirmed_drift",
                             suspect_escalation_threshold=self._suspect_escalation_threshold,
                         )
@@ -3225,10 +3308,21 @@ class SourceRunOrchestrator:
                     current_source.created_at,
                     current_source.updated_at,
                 )
+                drift_seen = decision.kind == "key_drift" or (
+                    health_canary_result is not None
+                    and health_canary_result.outcome == "confirmed_drift"
+                )
+                if drift_seen or (transition.next_state == "healthy" and not confirmed_empty):
+                    next_empty_since = None
+                # An empty page is no reference: keep the last page that still had records.
+                keeps_healthy_bundle = transition.next_state != "healthy" or (
+                    confirmed_empty and current_source.last_healthy_bundle_id is not None
+                )
                 updated_source = current_source.model_copy(
                     update={
                         "graduation_state": next_graduation_state,
                         "probation_verified_runs": next_probation_verified_runs,
+                        "empty_since": next_empty_since,
                         "health_state": transition.next_state,
                         "baseline_established": (
                             True if effective_apply_diff else current_source.baseline_established
@@ -3246,9 +3340,9 @@ class SourceRunOrchestrator:
                             else current_source.last_healthy_at
                         ),
                         "last_healthy_bundle_id": (
-                            bundle.bundle_id
-                            if transition.next_state == "healthy"
-                            else current_source.last_healthy_bundle_id
+                            current_source.last_healthy_bundle_id
+                            if keeps_healthy_bundle
+                            else bundle.bundle_id
                         ),
                         "consecutive_fetch_errors": next_fetch_errors,
                         "next_run_at": next_run_at,

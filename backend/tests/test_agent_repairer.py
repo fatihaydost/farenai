@@ -18,14 +18,19 @@ from faren.agent.repairer import (
     MAX_DAILY_REPAIR_ATTEMPTS,
     MAX_REPAIR_ATTEMPTS_PER_INCIDENT,
     RepairActionEnvelope,
+    RepairerAgent,
     RepairerService,
     RepairGiveUpAction,
     RepairProposePatchAction,
+    ShadowRunEvaluation,
+    compute_field_agreement,
+    find_merged_text_fields,
+    find_replaced_fields,
 )
 from faren.events import SSEEvent
 from faren.fetch.http_fetcher import FetchedDocument
 from faren.fetch.snapshot_store import SnapshotStore
-from faren.llm.models import AttemptRecord, RoleName, RouterResult
+from faren.llm.models import AttemptRecord, LLMChainExhaustedError, RoleName, RouterResult
 from faren.records.models import Expectations, FieldDef, Record, RecordSchema
 from faren.sandbox.base import SandboxRequest, SandboxRunResult
 from faren.sources.locks import SourceLockRegistry
@@ -51,6 +56,12 @@ from faren.storage.repositories import (
 )
 from faren.testing.fixture_app import render_fixture_html
 from faren.testing.forbidden_llm import ForbiddenLLM
+
+
+@pytest.fixture(autouse=True)
+def _pages_without_a_reading(unreadable_pages: None) -> None:
+    """These tests cover sources the model cannot read (PDF, JSON, paged): stored records decide."""
+
 
 _TS0 = datetime(2026, 12, 11, 10, 0, 0, tzinfo=UTC)
 _TS1 = datetime(2026, 12, 11, 10, 5, 0, tzinfo=UTC)
@@ -255,6 +266,8 @@ class _ScriptedRepairLLM:
         max_total_attempts: int | None = None,
         call_deadline_s: float | None = None,
     ) -> RouterResult[T]:
+        if role == "explorer":  # the regeneration step has its own tests
+            raise LLMChainExhaustedError("explorer", [])
         assert role == "repairer"
         self.call_count += 1
         self.recorded_messages.append([dict(m) for m in messages])
@@ -647,6 +660,8 @@ async def test_repairer_attempt1_shadow_reject_escalates_to_attempt2_replace_cod
                         )
                     )
                 ),
+                # The page still shows the stored records, so the first give-up is contested.
+                RepairActionEnvelope(action=RepairGiveUpAction(reason="Cannot match keys")),
                 RepairActionEnvelope(action=RepairGiveUpAction(reason="Cannot match keys")),
                 RepairActionEnvelope(
                     action=RepairProposePatchAction(
@@ -656,6 +671,7 @@ async def test_repairer_attempt1_shadow_reject_escalates_to_attempt2_replace_cod
                         )
                     )
                 ),
+                RepairActionEnvelope(action=RepairGiveUpAction(reason="Still mismatched")),
                 RepairActionEnvelope(action=RepairGiveUpAction(reason="Still mismatched")),
             ]
         )
@@ -699,7 +715,7 @@ async def test_repairer_attempt1_shadow_reject_escalates_to_attempt2_replace_cod
         assert by_num[2].status == "exhausted"
         assert incident_count == 1
         assert active_recs == 6
-        assert "patch_extractor_blocks" not in llm.recorded_messages[3][-1]["content"]
+        assert "patch_extractor_blocks" not in llm.recorded_messages[4][-1]["content"]
     finally:
         await db.close()
 
@@ -1490,3 +1506,283 @@ async def test_repairer_queued_second_source_gets_fresh_deadline_and_all_failure
             service_pub._safe_publish(health_ev_d[0])
     finally:
         await db.close()
+
+
+def _two_field_schema() -> RecordSchema:
+    return RecordSchema(
+        fields=[
+            FieldDef(name="title", type="str", required=True, track_changes=True),
+            FieldDef(name="url", type="url", required=True, track_changes=False),
+        ]
+    )
+
+
+def test_field_agreement_normalises_whitespace_case_and_trailing_slash() -> None:
+    same = {"title": "c", "url": "https://x/c"}
+    agreement, fields = compute_field_agreement(
+        {"k1": {"title": " A  b ", "url": "https://x/a/"}, "k2": same},
+        {"k1": {"title": "a b", "url": "https://x/a"}, "k2": dict(same)},
+        _two_field_schema(),
+    )
+    assert agreement == pytest.approx(1.0)
+    assert fields == ()
+
+
+def test_field_agreement_flags_merged_title() -> None:
+    healthy = {f"k{i}": {"title": "Software Eng Conf", "url": f"https://x/{i}"} for i in range(5)}
+    candidate = {k: {**v, "title": "ICSE 2027 Software Eng Conf"} for k, v in healthy.items()}
+    agreement, fields = compute_field_agreement(candidate, healthy, _two_field_schema())
+    assert agreement == pytest.approx(0.5)
+    assert fields == ("title",)
+
+
+def test_field_agreement_needs_two_shared_keys() -> None:
+    row = {"title": "a", "url": "https://x/a"}
+    assert compute_field_agreement({"k1": row}, {"k1": row}, _two_field_schema()) == (None, ())
+
+
+def test_merged_text_fields_ignores_ordinary_value_changes() -> None:
+    healthy = {
+        f"k{i}": {"title": f"Systems Conference {i}", "url": f"https://x/{i}"} for i in range(4)
+    }
+    changed = {k: {**v, "title": f"Renamed event {k}"} for k, v in healthy.items()}
+    merged = {k: {**v, "title": f"ACR{k} {v['title']}"} for k, v in healthy.items()}
+    one_longer = {**healthy, "k0": {**healthy["k0"], "title": "Systems Conference 0 (extended)"}}
+    schema = _two_field_schema()
+    assert find_merged_text_fields(changed, healthy, schema) == ()
+    assert find_merged_text_fields(one_longer, healthy, schema) == ()
+    assert find_merged_text_fields(merged, healthy, schema) == ("title",)
+
+
+async def _shadow_eval(
+    tmp_path: Path,
+    *,
+    code: str,
+    broken_html: str,
+    has_healthy_snapshot: bool = True,
+) -> tuple[ShadowRunEvaluation, dict[str, dict[str, Any]]]:
+    db = Database(tmp_path / "field_gate.db")
+    await db.initialize()
+    store = SnapshotStore(tmp_path / "snapshots")
+    sandbox = _CodeExecSandboxRunner(store)
+    try:
+
+        def _save(conn: sqlite3.Connection) -> tuple[SnapshotBundle, SnapshotBundle]:
+            SourceRepository.insert(
+                conn,
+                SourceRow(
+                    source_id="src-1",
+                    name="S",
+                    seed_url=_SEED_URL,
+                    created_at=_TS0,
+                    updated_at=_TS0,
+                ),
+            )
+            return (
+                _save_html_snapshot(
+                    store,
+                    conn,
+                    source_id="src-1",
+                    bundle_id="b-ref",
+                    html=render_fixture_html("v1"),
+                ),
+                _save_html_snapshot(
+                    store, conn, source_id="src-1", bundle_id="b-new", html=broken_html
+                ),
+            )
+
+        reference, broken = await db.run(_save)
+        stored = await sandbox.run(
+            SandboxRequest(
+                run_id="ref", extractor=ExtractorCode(source=_V1_CODE), snapshot=reference
+            )
+        )
+        records = {str(r["id"]): dict(r) for r in stored.records}
+        agent = RepairerAgent(
+            llm=ForbiddenLLM(),
+            sandbox_runner=sandbox,
+            snapshot_store=store,
+        )
+        result = await agent._evaluate_candidate_shadow(
+            source_id="src-1",
+            attempt_prefix="a1",
+            turn_no=1,
+            candidate_spec=_make_spec(code=code),
+            trigger_reason="manual",
+            broken_bundle=broken,
+            broken_extracted_count=0,
+            last_healthy_bundle=reference if has_healthy_snapshot else None,
+            healthy_active_keys=frozenset(records),
+            healthy_active_records=records,
+        )
+        return result, records
+    finally:
+        await db.close()
+
+
+_TITLE_LINE = '"title": link.get_text(strip=True),'
+_MERGED_TITLE_LINE = '"title": str(code) + " " + link.get_text(strip=True),'
+
+
+async def test_shadow_rejects_patch_with_low_field_agreement(tmp_path: Path) -> None:
+    result, records = await _shadow_eval(
+        tmp_path,
+        code=_COMPATIBLE_DUAL_CODE.replace(_TITLE_LINE, _MERGED_TITLE_LINE),
+        broken_html=render_fixture_html("v3_redesign"),
+    )
+    assert result.passed is False
+    assert result.detail.startswith("shadow_low_field_agreement")
+    assert result.shadow_field_agreement == pytest.approx(0.8)
+    assert "title" in result.feedback
+    assert all(str(rec["title"]) not in result.feedback for rec in records.values())
+
+
+async def test_shadow_rejects_merged_title_when_patch_only_reads_the_new_layout(
+    tmp_path: Path,
+) -> None:
+    result, records = await _shadow_eval(
+        tmp_path,
+        code=_V3_REDESIGN_CODE.replace(_TITLE_LINE, _MERGED_TITLE_LINE),
+        broken_html=render_fixture_html("v3_redesign"),
+    )
+    assert result.passed is False
+    assert result.detail.startswith("shadow_merged_field_values")
+    assert all(str(rec["title"]) not in result.feedback for rec in records.values())
+
+
+async def test_shadow_accepts_correct_patches_with_field_gate(tmp_path: Path) -> None:
+    for idx, code in enumerate((_COMPATIBLE_DUAL_CODE, _V3_REDESIGN_CODE)):
+        result, _ = await _shadow_eval(
+            tmp_path / str(idx),
+            code=code,
+            broken_html=render_fixture_html("v3_redesign"),
+        )
+        assert result.passed is True, result.detail
+
+
+async def test_shadow_skips_field_gate_without_last_healthy_bundle(tmp_path: Path) -> None:
+    result, _ = await _shadow_eval(
+        tmp_path,
+        code=_V3_REDESIGN_CODE,
+        broken_html=render_fixture_html("v3_redesign"),
+        has_healthy_snapshot=False,
+    )
+    assert result.passed is True
+    assert result.shadow_field_agreement is None
+
+
+def test_field_agreement_ignores_optional_values_the_old_page_no_longer_yields() -> None:
+    schema = RecordSchema(
+        fields=[
+            FieldDef(name="title", type="str", required=True),
+            FieldDef(name="date", type="date", required=False),
+        ]
+    )
+    healthy = {f"k{i}": {"title": f"T{i}", "date": "2026-01-01"} for i in range(4)}
+    no_dates = {k: {**v, "date": None} for k, v in healthy.items()}
+    wrong_dates = {k: {**v, "date": "2020-01-01"} for k, v in healthy.items()}
+    assert compute_field_agreement(no_dates, healthy, schema) == (1.0, ())
+    assert compute_field_agreement(wrong_dates, healthy, schema) == (0.5, ("date",))
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [("AI", "Main"), ("AI", "AI & Data"), ("Ankara", "Ankara, Turkey"), ("Open calls", "Open")],
+)
+def test_short_labels_that_grow_are_not_merged_fields(old: str, new: str) -> None:
+    healthy = {f"k{i}": {"title": old, "url": f"https://x/{i}"} for i in range(4)}
+    candidate = {k: {**v, "title": new} for k, v in healthy.items()}
+    assert find_merged_text_fields(candidate, healthy, _two_field_schema()) == ()
+
+
+def test_field_filled_from_another_field_is_flagged() -> None:
+    schema = RecordSchema(
+        fields=[
+            FieldDef(name="acronym", type="str", required=True),
+            FieldDef(name="title", type="str", required=True),
+        ]
+    )
+    healthy = {f"C{i}": {"acronym": f"C{i}", "title": f"Conference number {i}"} for i in range(4)}
+    swapped = {k: {**v, "title": v["acronym"]} for k, v in healthy.items()}
+    same = {k: {"acronym": k, "title": k} for k in healthy}
+    assert find_merged_text_fields(swapped, healthy, schema) == ("title",)
+    assert find_merged_text_fields(same, same, schema) == ()
+
+
+async def test_shadow_checks_the_new_page_even_when_the_old_page_replay_agrees(
+    tmp_path: Path,
+) -> None:
+    # Correct on the old layout, but the title is glued to the code on the redesigned page.
+    code = _COMPATIBLE_DUAL_CODE.replace(
+        _TITLE_LINE,
+        '"title": link.get_text(strip=True) if card.name == "article" '
+        'else str(code) + " " + link.get_text(strip=True),',
+    )
+    result, _ = await _shadow_eval(
+        tmp_path, code=code, broken_html=render_fixture_html("v3_redesign")
+    )
+    assert result.passed is False
+    assert result.detail.startswith("shadow_merged_field_values")
+
+
+_REPLACED_SCHEMA = RecordSchema(
+    fields=[
+        FieldDef(name="code", type="str", required=True, track_changes=False),
+        FieldDef(name="title", type="str", required=True, track_changes=True),
+        FieldDef(name="deadline", type="date", required=True, track_changes=True),
+        FieldDef(name="amount", type="int", required=True, track_changes=True),
+        FieldDef(name="unit", type="str", required=True, track_changes=True),
+    ]
+)
+
+
+def _calls(**overrides: Any) -> dict[str, dict[str, Any]]:
+    rows = {}
+    for i in range(1, 5):
+        row = {
+            "code": f"C-{i}",
+            "title": f"Research support programme number {i}",
+            "deadline": f"2027-01-0{i}",
+            "amount": 1000 * i,
+            "unit": "TR",
+        }
+        row.update({name: make(i) for name, make in overrides.items()})
+        rows[f"C-{i}"] = row
+    return rows
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        # Reordered PDF columns: the title now holds the amount as printed.
+        ({"title": lambda i: f"{i},000 TRY"}, ("title",)),
+        ({}, ()),
+        # Seen on a real site: the redesign shifted the dates of all records.
+        ({"deadline": lambda i: f"2026-11-1{i}"}, ()),
+        # Ordinary changes: some titles reworded, amounts raised, a label spelled out.
+        ({"title": lambda i: f"Programme {i}: research support (extended)"}, ()),
+        ({"title": lambda i: "Closed" if i == 1 else f"Research support programme number {i}"}, ()),
+        ({"amount": lambda i: 5000 * i}, ()),
+        ({"unit": lambda i: "Türkiye"}, ()),
+        ({"deadline": lambda i: "2027-02-01" if i < 4 else "2027-01-04"}, ()),
+    ],
+)
+def test_replaced_fields(overrides: dict[str, Any], expected: tuple[str, ...]) -> None:
+    assert find_replaced_fields(_calls(**overrides), _calls(), _REPLACED_SCHEMA) == expected
+
+
+def test_replaced_fields_need_three_shared_records() -> None:
+    new = dict(list(_calls(title=lambda i: f"{i},000 TRY").items())[:2])
+    assert find_replaced_fields(new, _calls(), _REPLACED_SCHEMA) == ()
+
+
+async def test_shadow_rejects_a_title_filled_with_unrelated_text(tmp_path: Path) -> None:
+    code = _V3_REDESIGN_CODE.replace(
+        '"title": link.get_text(strip=True),',
+        '"title": "EUR " + stipend.get_text(strip=True) + ".00",',
+    )
+    result, _ = await _shadow_eval(
+        tmp_path, code=code, broken_html=render_fixture_html("v3_redesign")
+    )
+    assert result.passed is False
+    assert result.detail == "shadow_replaced_field_values (fields=title)"

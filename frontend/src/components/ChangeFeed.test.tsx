@@ -1090,4 +1090,31 @@ describe("ChangeFeed", () => {
     expect(container.textContent).not.toContain("shadow_low_key_overlap");
     expect(container.textContent).not.toContain("Üst üste 3");
   });
+
+  it("explains an empty-streak incident with its duration and next step", () => {
+    const { container } = render(
+      <ChangeFeed
+        detail={makeSourceDetail({ health_state: "needs_attention", is_stale: true })}
+        events={[
+          makeChangeEvent({
+            event_id: "evt_empty",
+            run_id: "run_empty",
+            record_key: null,
+            kind: "incident",
+            changed_fields: [],
+            before: null,
+            after: { reason: "empty_streak", hours: 73 },
+            quarantined: true,
+            created_at: RUN_INCIDENT_TS,
+          }),
+        ]}
+        onOpenRecords={vi.fn()}
+        now={FIXED_NOW}
+      />,
+    );
+    const item = container.querySelector('[data-event-id="evt_empty"]');
+    expect(item).toHaveAttribute("data-incident-reason", "empty_streak");
+    expect(item).toHaveTextContent("Sayfa 73 saattir boş.");
+    expect(item).toHaveTextContent("sayfayı açıp kontrol edin");
+  });
 });
