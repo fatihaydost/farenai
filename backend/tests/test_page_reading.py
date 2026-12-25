@@ -7,7 +7,8 @@ from typing import Any
 
 import pytest
 
-from faren.agent.dom_inspector import UNTRUSTED_END
+from faren.agent.canary import _build_canary_user_message
+from faren.agent.dom_inspector import UNTRUSTED_END, clean_html_for_agent
 from faren.agent.page_reading import (
     PageReading,
     build_messages,
@@ -225,3 +226,20 @@ def test_entries_with_the_same_title_and_date_are_not_guessed() -> None:
     old = [_stored("/old/1", "Notice", "2026-03-01"), _stored("/old/2", "Notice", "2026-03-01")]
     found = [("/new/1", {"title": "Notice", "url": "/new/1", "date": "2026-03-01"})]
     assert realign_records(old, found, _SCHEMA) == []
+
+
+def test_the_probation_check_is_told_what_the_user_watches() -> None:
+    cleaned = clean_html_for_agent(_HTML, base_url=_URL)
+
+    def _message(goal: str | None) -> str:
+        return _build_canary_user_message(
+            base_url=_URL,
+            schema=_SCHEMA,
+            record_key=["url"],
+            cleaned_dom=cleaned,
+            secrets=(),
+            goal=goal,
+        )
+
+    assert "What the user watches: Press releases" in _message(" Press \n releases ")
+    assert "What the user watches" not in _message(None)

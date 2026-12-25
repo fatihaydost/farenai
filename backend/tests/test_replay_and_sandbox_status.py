@@ -924,6 +924,7 @@ async def test_replay_confirmed_canary_failure_reverts_to_exploring_without_muta
                 budget_key: str,
                 explorer_model: str | None = None,
                 call_deadline_s: float = DEFAULT_CANARY_CALL_DEADLINE_S,
+                goal: str | None = None,
             ) -> CanaryVerificationResult:
                 _ = (
                     source_id,
@@ -1407,6 +1408,7 @@ async def test_stage45_unexpected_canary_exception_propagates_and_finalizes_inte
                 budget_key: str,
                 explorer_model: str | None = None,
                 call_deadline_s: float = DEFAULT_CANARY_CALL_DEADLINE_S,
+                goal: str | None = None,
             ) -> CanaryVerificationResult:
                 _ = (
                     source_id,
@@ -1543,6 +1545,7 @@ async def test_stage5_preserves_canary_telemetry_fallback_model_and_reexports(
                 budget_key: str,
                 explorer_model: str | None = None,
                 call_deadline_s: float = DEFAULT_CANARY_CALL_DEADLINE_S,
+                goal: str | None = None,
             ) -> CanaryVerificationResult:
                 _ = (
                     bundle,

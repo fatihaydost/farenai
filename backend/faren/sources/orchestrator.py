@@ -316,6 +316,7 @@ class CanaryVerifierProtocol(Protocol):
         budget_key: str,
         explorer_model: str | None = None,
         call_deadline_s: float = DEFAULT_CANARY_CALL_DEADLINE_S,
+        goal: str | None = None,
     ) -> CanaryVerificationResult:
         """Independently verify extracted records against the snapshot's primary DOM subtree."""
         ...
@@ -351,6 +352,7 @@ class _ProbationPrecheck:
     previous_records: list[Record]
     recent_counts: list[int]
     already_verified: bool
+    goal: str | None
     inconclusive_count_today: int
     explorer_model: str | None
 
@@ -1435,7 +1437,7 @@ class SourceRunOrchestrator:
 
         def _load_replay_context(
             conn: sqlite3.Connection,
-        ) -> tuple[SourceRow, SourceSpec, SnapshotBundle, str | None]:
+        ) -> tuple[SourceRow, SourceSpec, SnapshotBundle, str | None, str | None]:
             source_row = SourceRepository.get(conn, source_id)
             if source_row is None:
                 raise SourceNotFoundError(source_id)
@@ -1471,9 +1473,10 @@ class SourceRunOrchestrator:
             if snap_row is None or snap_row.source_id != source_row.source_id:
                 raise SnapshotNotFoundError(source_row.source_id, bundle_id)
             explorer_model = _resolve_explorer_model(conn, source_row.source_id)
-            return source_row, active_spec, snap_row.bundle, explorer_model
+            goal = ExploreSessionRepository.latest_goal(conn, source_row.source_id)
+            return source_row, active_spec, snap_row.bundle, explorer_model, goal
 
-        source, spec, bundle, explorer_model = await self._db.run(_load_replay_context)
+        source, spec, bundle, explorer_model, goal = await self._db.run(_load_replay_context)
         reader = await asyncio.to_thread(
             _open_and_verify_snapshot_reader,
             self._snapshot_store,
@@ -1668,6 +1671,7 @@ class SourceRunOrchestrator:
                 extractor_records=validated_records,
                 budget_key=f"source:{source.source_id}",
                 explorer_model=explorer_model,
+                goal=goal,
             )
         except LLMRouterError as exc:
             canary = CanaryVerificationResult(
@@ -2218,6 +2222,7 @@ class SourceRunOrchestrator:
                 already_verified=already_verified,
                 inconclusive_count_today=inconclusive_count_today,
                 explorer_model=explorer_model,
+                goal=ExploreSessionRepository.latest_goal(conn, current_source.source_id),
             )
 
         precheck = await self._db.run(_load_precheck)
@@ -2304,6 +2309,7 @@ class SourceRunOrchestrator:
                 extractor_records=validated_records,
                 budget_key=f"source:{precheck.current_source.source_id}",
                 explorer_model=precheck.explorer_model,
+                goal=precheck.goal,
             )
         except LLMRouterError as exc:
             canary = CanaryVerificationResult(
