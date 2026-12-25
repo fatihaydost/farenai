@@ -382,9 +382,20 @@ def extract_with(
     html = decode(raw, content_type)
     records = apply_rules(rules, html, fields)
     base = base_url(BeautifulSoup(html, "html.parser"), url)
-    for f in fields:
-        if f["type"] == "url":
-            for record in records:
-                if record[f["name"]]:
-                    record[f["name"]] = urljoin(base, record[f["name"]])
+    for record in records:
+        for f in fields:
+            record[f["name"]] = _typed(record[f["name"]], f["type"], base)
     return records
+
+
+def _typed(value: str | None, ftype: str, base: str) -> Any:
+    if value is None:
+        return None
+    if ftype == "url":
+        return urljoin(base, value)
+    if ftype in ("int", "float"):
+        try:
+            return int(value) if ftype == "int" else float(value)
+        except ValueError:
+            return value  # the schema check reports it
+    return value

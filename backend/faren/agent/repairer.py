@@ -46,6 +46,7 @@ from faren.agent.page_reading import (
     check_reading,
     load_readable_page,
     reading_token_limit,
+    shows_every_field,
 )
 from faren.agent.pdf_preview import (
     DEFAULT_PDF_PREVIEW_TIMEOUT_S,
@@ -1391,6 +1392,7 @@ class RepairerAgent:
             llm_calls=1,
             total_tokens=answer.total_tokens,
             schema=spec.record_schema,
+            applies=shows_every_field(answer.parsed.records, spec.record_schema),
         )
 
     async def _repair_from_reading(
@@ -3296,7 +3298,7 @@ class RepairerService:
             raise RuntimeError("RepairerService._run_repair_job called without configured LLM")
         prior_feedback: str | None = None
         held: RepairAttemptOutcome | None = None
-        reading: PageReading | None = None
+        usable_reading: PageReading | None = None
         ui_locale: str | None
         try:
             ui_locale = await self._db.run(AppSettingsRepository.get_ui_locale)
@@ -3364,6 +3366,7 @@ class RepairerService:
                         # and the gates stop the others, whose patches follow.
                         regenerated: RepairAttemptOutcome | None = None
                         if ctx.attempt.attempt_number == 1 and trigger_reason != "key_drift":
+                            # The model reads the page once; all steps are held against that.
                             reading = await agent.read_page(
                                 source_id=source_id,
                                 spec=ctx.spec,
@@ -3371,6 +3374,9 @@ class RepairerService:
                                 reader=broken_reader,
                                 notes=_repair_notes(ctx),
                                 deadline_s=remaining_job_s,
+                            )
+                            usable_reading = (
+                                reading if reading is not None and reading.applies else None
                             )
                             remaining_job_s = max(0.1, job_deadline - self._clock())
                             regenerated = await self._regenerate(
@@ -3380,8 +3386,14 @@ class RepairerService:
                                 broken_reader=broken_reader,
                                 broken_extracted_count=broken_extracted_count,
                                 deadline_s=min(MAX_REGENERATION_DEADLINE_S, remaining_job_s),
-                                reading=reading,
+                                reading=usable_reading,
                             )
+                            if reading is not None and usable_reading is None:
+                                regenerated = replace(
+                                    regenerated,
+                                    llm_calls=regenerated.llm_calls + reading.llm_calls,
+                                    total_tokens=regenerated.total_tokens + reading.total_tokens,
+                                )
                         attempt_budget_s = min(
                             self._attempt_deadline_s, job_deadline - self._clock()
                         )
@@ -3409,7 +3421,7 @@ class RepairerService:
                                 healthy_active_records=ctx.healthy_active_records,
                                 prior_attempt_feedback=prior_feedback,
                                 attempt_deadline_s=attempt_budget_s,
-                                reading=reading,
+                                reading=usable_reading,
                             )
                             if regenerated is not None:
                                 outcome = combine_outcomes(regenerated, outcome)

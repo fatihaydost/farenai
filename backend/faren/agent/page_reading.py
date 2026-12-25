@@ -71,6 +71,8 @@ class PageReading:
     llm_calls: int = 0
     total_tokens: int = 0
     schema: RecordSchema | None = field(default=None, repr=False)
+    applies: bool = True
+    """False if the page does not show a required field, such as an id in an attribute."""
 
     @property
     def says_empty(self) -> bool:
@@ -106,6 +108,12 @@ def load_readable_page(reader: SnapshotReader) -> ReadablePage | None:
     if not shown or len(shown) > MAX_PAGE_CHARS:
         return None
     return make_readable_page(html, doc.url, shown)
+
+
+def shows_every_field(answer: Sequence[Mapping[str, Any]], schema: RecordSchema) -> bool:
+    """False if a required field is missing in every record: the page text does not have it."""
+    required = [f.name for f in schema.fields if f.required]
+    return not answer or all(any(clean(r.get(name)) for r in answer) for name in required)
 
 
 def reading_token_limit(page: ReadablePage) -> int:
@@ -282,4 +290,5 @@ __all__ = [
     "make_readable_page",
     "reading_token_limit",
     "render",
+    "shows_every_field",
 ]
