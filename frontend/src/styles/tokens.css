@@ -165,6 +165,7 @@
   --stage-dot: #80c2b3;
   --stage-dot-lit: #ade3d4;
   --stage-echo: #ff5c72;
+  --stage-alert: #f3bd7f;
   --stage-text: #f1f4f3;
   --stage-muted: #b9cdc8;
   --shadow-pop: 0 10px 30px color-mix(in srgb, var(--bi-neutral-950) 14%, transparent);

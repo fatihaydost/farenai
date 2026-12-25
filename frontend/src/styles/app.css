@@ -1370,6 +1370,91 @@
   color: var(--stage-text);
 }
 
+/* Group stage: a network of sources, not a single radar. */
+.stage--group.is-pointing {
+  cursor: pointer;
+}
+
+.stage--group .stage-top {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.stage--group .radar-title-row h1 {
+  font-size: 18px;
+}
+
+.node-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: max-content;
+  max-width: 190px;
+  color: var(--stage-text);
+  line-height: 1.3;
+  text-align: center;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.node-label strong,
+.node-label span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.node-label strong {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.node-label span {
+  font-size: 13.5px;
+  color: var(--stage-muted);
+}
+
+.node-label--fresh span {
+  font-weight: 600;
+  color: var(--band-echo-text);
+}
+
+.node-label--troubled span {
+  font-weight: 600;
+  color: var(--stage-alert);
+}
+
+.is-crowded .node-label strong {
+  font-size: 14px;
+}
+
+.is-crowded .node-label span {
+  font-size: 12.5px;
+}
+
+/* In a crowd only news and trouble explain themselves; the rest do when pointed at. */
+.is-crowded .node-label--quiet strong {
+  font-weight: 500;
+}
+
+.is-crowded .node-label--quiet:not(.is-near) span {
+  display: none;
+}
+
+.node-label.is-near {
+  z-index: 1;
+}
+
+.radar-member-news {
+  margin-left: 10px;
+  font-size: 14px;
+  color: var(--accent-text);
+}
+
 /* The stage runs to the top edge: the breadcrumb would only repeat the source name. */
 .shell:has(.stage) .main {
   position: relative;
@@ -6757,6 +6842,39 @@ thead + tbody > .row-group:first-child th {
     line-height: 1.3;
     padding: 10px 14px;
     text-align: center;
+  }
+
+  .stage--group .radar-actions.radar-actions {
+    flex-flow: row wrap;
+  }
+
+  .stage--group .radar-actions.radar-actions .btn {
+    flex: 1 1 0;
+    width: auto;
+  }
+
+  .stage--group .radar-actions.radar-actions .btn.primary {
+    flex-basis: 100%;
+  }
+
+  .stage--group .radar-title-row {
+    padding-right: 0;
+  }
+
+  .node-label {
+    max-width: 104px;
+  }
+
+  .is-crowded .node-label {
+    max-width: 78px;
+  }
+
+  .is-crowded .node-label strong {
+    font-size: 12.5px;
+  }
+
+  .is-crowded .node-label span {
+    font-size: 11.5px;
   }
 
   /* M5: Mobile 360px hygiene & full-screen X-Ray drawer */

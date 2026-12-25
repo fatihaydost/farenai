@@ -1,6 +1,7 @@
 import {
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -22,9 +23,12 @@ import {
   getHealthLabelTr,
   localizeApiErrorDetailTr,
 } from "../lib/recordView";
+import { useGroupFindings } from "../hooks/useGroupFindings";
 import { type Locale, tx, useLocale } from "../i18n";
 import { formatCount, sanitizeSingleLine as sanitizeSingleLineShared } from "../lib/format";
 import { BriefCard } from "./BriefCard";
+import { buildGroupNodes, describeFinding } from "../lib/groupNodes";
+import { GroupStage } from "./GroupStage";
 import { MAX_SCOPE_MARKS, RadarScope } from "./RadarScope";
 import {
   AlertOctagonIcon,
@@ -658,6 +662,120 @@ function RadarDetailView({
     (item) => item.health_state === "healthy",
   ).length;
 
+  const findings = useGroupFindings(radar.sources);
+  const nodes = useMemo(
+    () => buildGroupNodes(radar.sources, findings, locale),
+    [radar.sources, findings, locale],
+  );
+  const found = Object.values(findings).map((item) => item.added + item.changed);
+  const foundCount = found.reduce((sum, count) => sum + count, 0);
+  const freshCount = found.filter((count) => count > 0).length;
+
+  const titleRow = (
+    <div className="radar-title-row">
+      <h1>{radar.name}</h1>
+      <span
+        className={
+          isActive
+            ? "radar-status radar-status--active"
+            : "radar-status radar-status--paused"
+        }
+      >
+        {isActive ? <PlayIcon /> : <PauseIcon />}
+        <span>{isActive ? t("Aktif", "Active") : t("Duraklatıldı", "Paused")}</span>
+      </span>
+    </div>
+  );
+  const description =
+    trimmedDescription.length > 0 ? (
+      <p className="radar-description">{trimmedDescription}</p>
+    ) : null;
+  const signal = (
+    <p className="band-signal">
+      {radar.sources.length === 0 ? (
+        t("Henüz bağlı kaynak yok.", "No linked sources yet.")
+      ) : (
+        <>
+          {locale === "en" ? "Watching " : null}
+          <strong className="num" data-band-stat="sources">
+            {formatCount(radar.sources.length, locale)}
+          </strong>
+          {t(
+            " kaynak izleniyor",
+            radar.sources.length === 1 ? " source" : " sources",
+          )}
+          {healthySourceCount === radar.sources.length
+            ? t(", hepsi sağlıklı.", radar.sources.length === 1 ? ", healthy." : ", all healthy.")
+            : locale === "en"
+              ? `, ${formatCount(healthySourceCount, locale)} healthy.`
+              : `, ${formatCount(healthySourceCount, locale)} tanesi sağlıklı.`}
+        </>
+      )}{" "}
+      {radar.unread_alert_count > 0 ? (
+        <>
+          <strong className="num" data-band-stat="unread">
+            {formatCount(radar.unread_alert_count, locale)}
+          </strong>
+          {t(
+            " okunmamış uyarı var.",
+            radar.unread_alert_count === 1 ? " unread alert." : " unread alerts.",
+          )}
+        </>
+      ) : (
+        t("Okunmamış uyarı yok.", "No unread alerts.")
+      )}
+    </p>
+  );
+  const actions = (
+    <div className="radar-actions">
+      <button
+        type="button"
+        className="btn primary"
+        disabled={batchRunning || busy}
+        aria-busy={batchRunning}
+        onClick={() => invokeCallbackSafely(onTriggerRun(radar.radar_id))}
+      >
+        <RefreshIcon className={batchRunning ? "spin" : undefined} />
+        <span>{batchRunning
+            ? t("Kontrol sürüyor…", "Checking…")
+            : t("Şimdi kontrol et", "Check now")}</span>
+      </button>
+
+      <button
+        type="button"
+        className="btn quiet"
+        disabled={batchRunning || busy}
+        onClick={handleTogglePause}
+      >
+        {isActive ? <PauseIcon /> : <PlayIcon />}
+        <span>{isActive ? t("Duraklat", "Pause") : t("Devam et", "Resume")}</span>
+      </button>
+
+      <button
+        type="button"
+        className="btn quiet"
+        aria-expanded={isEditing}
+        disabled={busy}
+        onClick={openEditMode}
+      >
+        {t("Düzenle", "Edit")}
+      </button>
+
+      <button
+        type="button"
+        className="btn quiet radar-btn-danger"
+        aria-expanded={confirmDelete}
+        disabled={batchRunning || busy}
+        onClick={() => {
+          setIsEditing(false);
+          setConfirmDelete((prev) => !prev);
+        }}
+      >
+        {t("Sil", "Delete")}
+      </button>
+    </div>
+  );
+
   return (
     <div
       className="radar-workspace"
@@ -665,123 +783,51 @@ function RadarDetailView({
       data-radar-id={radar.radar_id}
       data-radar-status={isActive ? "active" : "paused"}
     >
-      <header className="page-head page-head--band radar-head">
-        <div className="grow">
-          <div className="radar-title-row">
-            <h1>{radar.name}</h1>
-            <span
-              className={
-                isActive
-                  ? "radar-status radar-status--active"
-                  : "radar-status radar-status--paused"
-              }
-            >
-              {isActive ? <PlayIcon /> : <PauseIcon />}
-              <span>{isActive ? t("Aktif", "Active") : t("Duraklatıldı", "Paused")}</span>
-            </span>
+      {radar.sources.length > 0 ? (
+        <GroupStage
+          nodes={nodes}
+          isRunning={batchRunning}
+          onSelectSource={onSelectSource}
+        >
+          <div className="stage-top" data-stage-keep="">
+            {titleRow}
+            {description}
           </div>
-
-          {trimmedDescription.length > 0 ? (
-            <p className="radar-description">{trimmedDescription}</p>
-          ) : null}
-
-          <p className="band-signal">
-            {radar.sources.length === 0 ? (
-              t("Henüz bağlı kaynak yok.", "No linked sources yet.")
-            ) : (
-              <>
-                {locale === "en" ? "Watching " : null}
-                <strong className="num" data-band-stat="sources">
-                  {formatCount(radar.sources.length, locale)}
-                </strong>
-                {t(
-                  " kaynak izleniyor",
-                  radar.sources.length === 1 ? " source" : " sources",
-                )}
-                {healthySourceCount === radar.sources.length
-                  ? t(", hepsi sağlıklı.", radar.sources.length === 1 ? ", healthy." : ", all healthy.")
-                  : locale === "en"
-                    ? `, ${formatCount(healthySourceCount, locale)} healthy.`
-                    : `, ${formatCount(healthySourceCount, locale)} tanesi sağlıklı.`}
-              </>
-            )}{" "}
-            {radar.unread_alert_count > 0 ? (
-              <>
-                <strong className="num" data-band-stat="unread">
-                  {formatCount(radar.unread_alert_count, locale)}
-                </strong>
-                {t(
-                  " okunmamış uyarı var.",
-                  radar.unread_alert_count === 1 ? " unread alert." : " unread alerts.",
-                )}
-              </>
-            ) : (
-              t("Okunmamış uyarı yok.", "No unread alerts.")
-            )}
+          <p className="stage-headline" data-stage-keep="">
+            {foundCount > 0
+              ? locale === "en"
+                ? `${formatCount(foundCount, locale)} updates from ${formatCount(freshCount, locale)} ${freshCount === 1 ? "source" : "sources"}`
+                : `${formatCount(freshCount, locale)} kaynaktan ${formatCount(foundCount, locale)} yenilik geldi`
+              : locale === "en"
+                ? `Watching ${formatCount(radar.sources.length, locale)} ${radar.sources.length === 1 ? "source" : "sources"} together`
+                : `${formatCount(radar.sources.length, locale)} kaynak birlikte izleniyor`}
           </p>
-
-
-          <div className="radar-actions">
-            <button
-              type="button"
-              className="btn primary"
-              disabled={batchRunning || busy}
-              aria-busy={batchRunning}
-              onClick={() => invokeCallbackSafely(onTriggerRun(radar.radar_id))}
-            >
-              <RefreshIcon className={batchRunning ? "spin" : undefined} />
-              <span>{batchRunning
-                  ? t("Kontrol sürüyor…", "Checking…")
-                  : t("Şimdi kontrol et", "Check now")}</span>
-            </button>
-
-            <button
-              type="button"
-              className="btn quiet"
-              disabled={batchRunning || busy}
-              onClick={handleTogglePause}
-            >
-              {isActive ? <PauseIcon /> : <PlayIcon />}
-              <span>{isActive ? t("Duraklat", "Pause") : t("Devam et", "Resume")}</span>
-            </button>
-
-            <button
-              type="button"
-              className="btn quiet"
-              aria-expanded={isEditing}
-              disabled={busy}
-              onClick={openEditMode}
-            >
-              {t("Düzenle", "Edit")}
-            </button>
-
-            <button
-              type="button"
-              className="btn quiet radar-btn-danger"
-              aria-expanded={confirmDelete}
-              disabled={batchRunning || busy}
-              onClick={() => {
-                setIsEditing(false);
-                setConfirmDelete((prev) => !prev);
-              }}
-            >
-              {t("Sil", "Delete")}
-            </button>
+          <div data-stage-keep="">{signal}</div>
+          <div className="stage-actions" data-stage-keep="">
+            {actions}
           </div>
-        </div>
+        </GroupStage>
+      ) : (
+        <header className="page-head page-head--band radar-head">
+          <div className="grow">
+            {titleRow}
+            {description}
+            {signal}
+            {actions}
+          </div>
 
-
-        <RadarScope
-          className="page-head-scope"
-          blips={radar.sources.map((item) => ({ key: item.source_id }))}
-          echoes={Array.from(
-            { length: Math.min(MAX_SCOPE_MARKS, radar.unread_alert_count) },
-            (_, i) => ({
-              key: `${radar.radar_id}:alert:${i}`,
-            }),
-          )}
-        />
-      </header>
+          <RadarScope
+            className="page-head-scope"
+            blips={radar.sources.map((item) => ({ key: item.source_id }))}
+            echoes={Array.from(
+              { length: Math.min(MAX_SCOPE_MARKS, radar.unread_alert_count) },
+              (_, i) => ({
+                key: `${radar.radar_id}:alert:${i}`,
+              }),
+            )}
+          />
+        </header>
+      )}
 
       {normalizedError !== null || normalizedNotice !== null ? (
         <div className="state-banners">
@@ -1065,6 +1111,7 @@ function RadarDetailView({
           <ul className="radar-members-list">
             {radar.sources.map((source) => {
               const graduationLabel = getGraduationBadgeLabelTr(source, locale);
+              const finding = describeFinding(findings[source.source_id], locale);
               const scheduleLabel = source.schedule_enabled
                 ? t(
                     `Her ${formatScheduleInterval(source.schedule_interval_s, locale)}`,
@@ -1079,7 +1126,12 @@ function RadarDetailView({
                     className="radar-member-card"
                     onClick={() => onSelectSource(source.source_id)}
                   >
-                    <span className="radar-member-name">{source.name}</span>
+                    <span className="radar-member-name">
+                      {source.name}
+                      {finding !== null ? (
+                        <span className="radar-member-news num">{finding}</span>
+                      ) : null}
+                    </span>
 
                     <span className="radar-member-meta">
                       {renderMemberHealth(source, locale)}

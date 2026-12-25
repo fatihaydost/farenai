@@ -82,6 +82,11 @@ function placeOne(
       const pole: Box = [item.x - 5, top, item.x + 5, item.base];
       let cost = lift * 40;
       let clashes = false;
+      // A pole through the headline is worse than any height.
+      if (bounds.keep.some((area) => boxesOverlap(pole, area))) {
+        cost += LABEL_CLASH;
+        clashes = true;
+      }
       for (const other of done) {
         if (boxesOverlap(box, other.box)) {
           cost += LABEL_CLASH;
