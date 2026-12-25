@@ -63,6 +63,12 @@ from tests.test_agent_repairer import (
     _setup_source,
 )
 
+
+@pytest.fixture(autouse=True)
+def _pages_without_a_reading(unreadable_pages: None) -> None:
+    """These tests cover sources the model cannot read (PDF, JSON, paged): stored records decide."""
+
+
 _GOAL = "Track scholarship calls with deadline and stipend"
 _MERGED_TITLE_CODE = _V3_REDESIGN_CODE.replace(
     '"title": link.get_text(strip=True),',

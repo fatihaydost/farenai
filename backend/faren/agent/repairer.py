@@ -39,6 +39,14 @@ from faren.agent.explorer import ExplorerAgent, StructuredLLMClient
 from faren.agent.layout_signature import has_new_layout
 from faren.agent.memorization import LiteralMemorizationError, check_literal_memorization
 from faren.agent.models import MAX_USER_NOTE_CHARS, sanitize_agent_feedback
+from faren.agent.page_reading import (
+    PageReading,
+    ReadingResponse,
+    build_messages,
+    check_reading,
+    load_readable_page,
+    reading_token_limit,
+)
 from faren.agent.pdf_preview import (
     DEFAULT_PDF_PREVIEW_TIMEOUT_S,
     PdfPreviewCache,
@@ -47,6 +55,7 @@ from faren.agent.pdf_preview import (
     inspect_pdf_text_range,
     inspect_pdf_via_sandbox,
 )
+from faren.agent.rule_derivation import derive_rules, extractor_source, rule_fields
 from faren.agent.witnesses import (
     MIN_EXACT_WITNESSES,
     MIN_WITNESSES,
@@ -73,6 +82,7 @@ from faren.llm.models import AttemptRecord, LLMRouterError
 from faren.llm.redaction import redact_secrets
 from faren.radar.models import ChangeEvent
 from faren.records.models import RecordSchema, validate_record_batch
+from faren.records.realign import realign_records
 from faren.sandbox.base import (
     DEFAULT_TIMEOUT_S,
     SandboxConfigurationError,
@@ -123,6 +133,7 @@ MIN_REGENERATION_STORED_RECORDS: int = 2
 MIN_REGENERATION_KNOWN_SHARE: float = 0.5
 MIN_REGENERATION_LIST_SHARE: float = 0.5
 MAX_REPAIR_SHADOW_FETCHES_PER_ATTEMPT: int = 2
+PAGE_READING_DEADLINE_S: float = 110.0
 DEFAULT_REPAIR_TURN_DEADLINE_S: float = 45.0
 MIN_SHADOW_FILL_RATE: float = 0.8
 DEFAULT_MIN_KEY_OVERLAP: float = 0.6
@@ -240,6 +251,7 @@ class ShadowRunEvaluation:
     shadow_field_agreement: float | None = None
     feedback: str = ""
     detail: str = ""
+    read_records: tuple[tuple[str, dict[str, Any]], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -261,6 +273,10 @@ class RepairAttemptOutcome:
     sandbox_unavailable: bool = False
     held_spec: SourceSpec | None = None
     held_patch: SourceSpecPatch | None = None
+    final: bool = False
+    """True when a patch or another attempt could not do better."""
+    read_records: tuple[tuple[str, dict[str, Any]], ...] = ()
+    """The records of the new page, once its output equals what the model read there."""
 
 
 def _first_known[T](*values: T | None) -> T | None:
@@ -292,6 +308,14 @@ def combine_outcomes(
         held_spec=held.held_spec,
         held_patch=held.held_patch,
     )
+
+
+def with_reachable_minimum(spec: SourceSpec, record_count: int) -> SourceSpec:
+    """A redesigned list may be shorter for good; every check would then look like a failure."""
+    if record_count >= spec.expectations.min_records:
+        return spec
+    lowered = spec.expectations.model_copy(update={"min_records": max(1, record_count // 2)})
+    return spec.model_copy(update={"expectations": lowered})
 
 
 def sanitize_repair_detail(
@@ -856,6 +880,8 @@ class RepairerAgent:
         healthy_active_keys: frozenset[str],
         healthy_active_records: Mapping[str, Mapping[str, Any]] | None = None,
         require_known_records: bool = False,
+        reading: PageReading | None = None,
+        code_by_model: bool = True,
     ) -> ShadowRunEvaluation:
         if not isinstance(candidate_spec.extractor, ExtractorCode):
             raise RuntimeError(
@@ -915,8 +941,12 @@ class RepairerAgent:
                 detail=f"shadow_validation_error: {joined}",
             )
 
-        effective_min_records = max(1, candidate_spec.expectations.min_records)
         record_count = len(validated)
+        if reading is not None and record_count > 0:
+            return self._compare_with_reading(
+                reading, candidate_code if code_by_model else None, validated, healthy_active_keys
+            )
+        effective_min_records = max(1, candidate_spec.expectations.min_records)
         if record_count < effective_min_records:
             return ShadowRunEvaluation(
                 passed=False,
@@ -1278,6 +1308,161 @@ class RepairerAgent:
             detail="shadow_passed",
         )
 
+    def _compare_with_reading(
+        self,
+        reading: PageReading,
+        model_code: str | None,
+        validated: Sequence[tuple[str, dict[str, Any]]],
+        healthy_active_keys: frozenset[str],
+    ) -> ShadowRunEvaluation:
+        """Code goes live only if it returns what the model read on the same page."""
+        records = [data for _, data in validated]
+        overlap = (
+            compute_key_overlap(frozenset(key for key, _ in validated), healthy_active_keys)
+            if healthy_active_keys
+            else None
+        )
+        if model_code is not None:
+            try:
+                check_literal_memorization(model_code, validated, check_short_record_keys=True)
+            except LiteralMemorizationError as exc:
+                return ShadowRunEvaluation(
+                    passed=False,
+                    shadow_record_count=len(records),
+                    shadow_overlap_score=overlap,
+                    feedback=(
+                        "Candidate extractor rejected by literal-memorization guard: parse all "
+                        "record keys and field values dynamically from the snapshot."
+                    ),
+                    detail=sanitize_repair_detail(str(exc), secrets=self._secrets),
+                )
+        difference = reading.differs_from(records)
+        return ShadowRunEvaluation(
+            passed=not difference,
+            unverifiable=bool(difference),
+            shadow_record_count=len(records),
+            shadow_fill_rate=1.0,
+            shadow_overlap_score=overlap,
+            detail=f"unverifiable: {difference}" if difference else "equals_reading",
+            read_records=() if difference else tuple(validated),
+        )
+
+    async def read_page(
+        self,
+        *,
+        source_id: str,
+        spec: SourceSpec,
+        goal: str | None,
+        reader: SnapshotReader,
+        notes: Sequence[str] = (),
+        deadline_s: float = PAGE_READING_DEADLINE_S,
+    ) -> PageReading | None:
+        """Let the model list the records of the page. None if the page cannot be read this way."""
+        try:
+            page = await asyncio.to_thread(load_readable_page, reader)
+        except (OSError, ValueError, RecursionError):
+            return None
+        if page is None:
+            return None
+        try:
+            answer = await self._llm.complete_structured(
+                role="repairer",
+                messages=build_messages(page, spec.record_schema, goal, notes),
+                response_model=ReadingResponse,
+                budget_key=f"source:{source_id}",
+                max_tokens=reading_token_limit(page),
+                call_deadline_s=min(PAGE_READING_DEADLINE_S, deadline_s),
+            )
+        except (LLMRouterError, TimeoutError) as exc:
+            attempts = getattr(exc, "attempts", ())
+            return PageReading(
+                page=page,
+                records=None,
+                detail=type(exc).__name__,
+                llm_calls=_count_network_attempts(attempts),
+                total_tokens=_sum_attempts_tokens(attempts),
+            )
+        records, problem = check_reading(answer.parsed.records, page, spec.record_schema)
+        return PageReading(
+            page=page,
+            records=records,
+            detail=problem,
+            model=answer.model,
+            llm_calls=1,
+            total_tokens=answer.total_tokens,
+            schema=spec.record_schema,
+        )
+
+    async def _repair_from_reading(
+        self,
+        reading: PageReading,
+        *,
+        source_id: str,
+        spec: SourceSpec,
+        trigger_reason: RepairTriggerReason,
+        broken_bundle: SnapshotBundle,
+        healthy_active_keys: frozenset[str],
+    ) -> RepairAttemptOutcome | None:
+        """Rules that reproduce the reading, run in the sandbox; None if there are none."""
+        started = self._clock()
+
+        def _outcome(
+            status: Literal["succeeded", "failed"], detail: str, **extra: Any
+        ) -> RepairAttemptOutcome:
+            return RepairAttemptOutcome(
+                status=status,
+                detail=detail,
+                model=reading.model,
+                llm_calls=reading.llm_calls,
+                total_tokens=reading.total_tokens,
+                duration_ms=max(0.0, (self._clock() - started) * 1000.0),
+                **extra,
+            )
+
+        if reading.says_empty:
+            # Whatever new code returns from this page would contradict the model's own reading.
+            return _outcome("failed", "reading_found_no_records")
+        if not reading.records:
+            return None
+        fields = rule_fields(spec.record_schema)
+        rules = await asyncio.to_thread(derive_rules, reading.page.html, fields, reading.records)
+        if rules is None:
+            return None
+        patch = SourceSpecPatch(
+            summary="Extraction rules derived from the records the model read on the new page",
+            operations=[ReplaceExtractorCodeOp(code=extractor_source(rules, fields))],
+        )
+        candidate = with_reachable_minimum(
+            apply_patch_operations(spec, patch, author="repair"), len(reading.records)
+        )
+        shadow = await self._evaluate_candidate_shadow(
+            source_id=source_id,
+            attempt_prefix=f"read-{uuid.uuid4().hex[:10]}",
+            turn_no=1,
+            candidate_spec=candidate,
+            trigger_reason=trigger_reason,
+            broken_bundle=broken_bundle,
+            broken_extracted_count=0,
+            last_healthy_bundle=None,
+            healthy_active_keys=healthy_active_keys,
+            reading=reading,
+            code_by_model=False,
+        )
+        if shadow.sandbox_unavailable:
+            return _outcome("failed", shadow.detail, sandbox_unavailable=True)
+        if not shadow.passed:
+            return None
+        return _outcome(
+            "succeeded",
+            f"rules_from_reading_v{candidate.version}",
+            candidate_spec=candidate,
+            patch=patch,
+            shadow_overlap_score=shadow.shadow_overlap_score,
+            shadow_fill_rate=shadow.shadow_fill_rate,
+            shadow_record_count=shadow.shadow_record_count,
+            read_records=shadow.read_records,
+        )
+
     async def _find_evidence(
         self,
         spec: SourceSpec,
@@ -1386,15 +1571,31 @@ class RepairerAgent:
         healthy_active_records: Mapping[str, Mapping[str, Any]] | None = None,
         notes: Sequence[str] = (),
         deadline_s: float = MAX_REGENERATION_DEADLINE_S,
+        reading: PageReading | None = None,
     ) -> RepairAttemptOutcome:
         """Write a new extractor for the broken page and pass it through the repair gates.
+
+        With a ``reading`` the rules are derived from it, and the model writes code only if that
+        fails; either goes live only if it returns the records that were read. Without one (PDF,
+        JSON, paged or very long sources) the stored records decide.
 
         Code that breaks no rule but cannot be proven right comes back as ``held_spec``.
 
         The result is a ``replace_extractor_code`` patch on the old spec, so schema, record key,
         expectations and fetch plan never change here.
         """
-        if len(healthy_active_keys) < MIN_REGENERATION_STORED_RECORDS:
+        if reading is not None:
+            from_reading = await self._repair_from_reading(
+                reading,
+                source_id=source_id,
+                spec=spec,
+                trigger_reason=trigger_reason,
+                broken_bundle=broken_bundle,
+                healthy_active_keys=healthy_active_keys,
+            )
+            if from_reading is not None:
+                return from_reading
+        elif len(healthy_active_keys) < MIN_REGENERATION_STORED_RECORDS:
             # Key and field gates need stored records; without them nothing checks new code.
             return RepairAttemptOutcome(
                 status="failed", detail="regeneration_skipped: too_few_stored_records"
@@ -1443,8 +1644,12 @@ class RepairerAgent:
                 detail=sanitize_repair_detail(detail, secrets=self._secrets),
                 model=explored.explorer_model,
                 # Turns refused before the network (no model, spent budget) are not calls.
-                llm_calls=sum(t.action != "error" or t.tokens > 0 for t in explored.traces),
-                total_tokens=explored.total_tokens,
+                llm_calls=sum(t.action != "error" or t.tokens > 0 for t in explored.traces)
+                + (reading.llm_calls if reading is not None else 0),
+                total_tokens=explored.total_tokens
+                + (reading.total_tokens if reading is not None else 0),
+                # Patches would be held against the same reading.
+                final=reading is not None and bool(reading.records),
                 duration_ms=max(0.0, (self._clock() - start_time) * 1000.0),
                 **extra,
             )
@@ -1478,7 +1683,10 @@ class RepairerAgent:
             healthy_active_keys=healthy_active_keys,
             healthy_active_records=healthy_active_records,
             require_known_records=True,
+            reading=reading,
         )
+        if reading is not None and shadow.shadow_record_count:
+            candidate = with_reachable_minimum(candidate, shadow.shadow_record_count)
         scores: dict[str, Any] = {
             "shadow_overlap_score": shadow.shadow_overlap_score,
             "shadow_fill_rate": shadow.shadow_fill_rate,
@@ -1495,6 +1703,7 @@ class RepairerAgent:
             f"regenerated_v{candidate.version}",
             candidate_spec=candidate,
             patch=patch,
+            read_records=shadow.read_records,
             **scores,
         )
 
@@ -1514,8 +1723,13 @@ class RepairerAgent:
         healthy_active_records: Mapping[str, Mapping[str, Any]] | None = None,
         prior_attempt_feedback: str | None = None,
         attempt_deadline_s: float = MAX_REPAIR_ATTEMPT_DEADLINE_S,
+        reading: PageReading | None = None,
     ) -> RepairAttemptOutcome:
-        """Execute one bounded Repairer attempt (<= 6 turns, 60k tokens, 120s)."""
+        """Execute one bounded Repairer attempt (<= 6 turns, 60k tokens, 120s).
+
+        A ``reading`` speaks for the broken page only; a patch that fetches another page or
+        renders it in a browser is judged by the stored records.
+        """
         start_time = self._clock()
         deadline = start_time + attempt_deadline_s
         attempt_prefix = f"rep-{uuid.uuid4().hex[:10]}"
@@ -1927,6 +2141,7 @@ class RepairerAgent:
                         last_healthy_bundle=last_healthy_bundle,
                         healthy_active_keys=healthy_active_keys,
                         healthy_active_records=healthy_active_records,
+                        reading=reading if eval_bundle is broken_bundle else None,
                     )
                     if shadow.shadow_overlap_score is not None:
                         last_overlap = shadow.shadow_overlap_score
@@ -1960,6 +2175,7 @@ class RepairerAgent:
                             detail=sanitize_repair_detail(
                                 f"repaired_v{candidate_spec.version}", secrets=self._secrets
                             ),
+                            read_records=shadow.read_records,
                             llm_calls=llm_calls,
                             total_tokens=total_tokens,
                             duration_ms=max(0.0, (self._clock() - start_time) * 1000.0),
@@ -2089,6 +2305,11 @@ class _RepairCommitResult:
 
 def _new_ulid_for(ts: datetime) -> str:
     return new_ulid(int(validate_utc_datetime(ts).timestamp() * 1000))
+
+
+def _repair_notes(ctx: _ClaimedRepairContext) -> list[str]:
+    learned = [item.note for item in ctx.spec.learnings if item.active]
+    return [ctx.feedback_note, *learned] if ctx.feedback_note else learned
 
 
 def _default_now() -> datetime:
@@ -2783,6 +3004,14 @@ class RepairerService:
                     candidate_spec,
                     created_at=finished_at,
                 )
+                if outcome.read_records:
+                    moved = realign_records(
+                        RecordRepository.list_all(conn, latest_source.source_id, status="active"),
+                        outcome.read_records,
+                        candidate_spec.record_schema,
+                    )
+                    if moved:
+                        RecordRepository.upsert_many(conn, latest_source.source_id, moved)
                 prev_health = latest_source.health_state
                 prev_grad = latest_source.graduation_state
                 # C3 & C7: commit sets graduation='probation' AND health='probation',
@@ -3023,6 +3252,7 @@ class RepairerService:
         broken_reader: SnapshotReader,
         broken_extracted_count: int,
         deadline_s: float,
+        reading: PageReading | None,
     ) -> RepairAttemptOutcome:
         """Run the regeneration step; an unexpected error is a failed step, not a failed job."""
         try:
@@ -3037,11 +3267,9 @@ class RepairerService:
                 last_healthy_bundle=ctx.last_healthy_bundle,
                 healthy_active_keys=ctx.healthy_active_keys,
                 healthy_active_records=ctx.healthy_active_records,
-                notes=[
-                    *([ctx.feedback_note] if ctx.feedback_note else []),
-                    *(item.note for item in ctx.spec.learnings if item.active),
-                ],
+                notes=_repair_notes(ctx),
                 deadline_s=deadline_s,
+                reading=reading,
             )
         except AssertionError:
             raise
@@ -3068,6 +3296,7 @@ class RepairerService:
             raise RuntimeError("RepairerService._run_repair_job called without configured LLM")
         prior_feedback: str | None = None
         held: RepairAttemptOutcome | None = None
+        reading: PageReading | None = None
         ui_locale: str | None
         try:
             ui_locale = await self._db.run(AppSettingsRepository.get_ui_locale)
@@ -3135,6 +3364,15 @@ class RepairerService:
                         # and the gates stop the others, whose patches follow.
                         regenerated: RepairAttemptOutcome | None = None
                         if ctx.attempt.attempt_number == 1 and trigger_reason != "key_drift":
+                            reading = await agent.read_page(
+                                source_id=source_id,
+                                spec=ctx.spec,
+                                goal=ctx.goal,
+                                reader=broken_reader,
+                                notes=_repair_notes(ctx),
+                                deadline_s=remaining_job_s,
+                            )
+                            remaining_job_s = max(0.1, job_deadline - self._clock())
                             regenerated = await self._regenerate(
                                 agent,
                                 ctx,
@@ -3142,12 +3380,14 @@ class RepairerService:
                                 broken_reader=broken_reader,
                                 broken_extracted_count=broken_extracted_count,
                                 deadline_s=min(MAX_REGENERATION_DEADLINE_S, remaining_job_s),
+                                reading=reading,
                             )
                         attempt_budget_s = min(
                             self._attempt_deadline_s, job_deadline - self._clock()
                         )
                         if regenerated is not None and (
                             regenerated.status == "succeeded"
+                            or regenerated.final
                             or regenerated.sandbox_unavailable
                             or attempt_budget_s < _MIN_REMAINING_RETRY_WINDOW_S
                             or self._closed
@@ -3169,6 +3409,7 @@ class RepairerService:
                                 healthy_active_records=ctx.healthy_active_records,
                                 prior_attempt_feedback=prior_feedback,
                                 attempt_deadline_s=attempt_budget_s,
+                                reading=reading,
                             )
                             if regenerated is not None:
                                 outcome = combine_outcomes(regenerated, outcome)
@@ -3276,6 +3517,7 @@ class RepairerService:
                     remaining_after = job_deadline - self._clock()
                     can_retry = (
                         not outcome.sandbox_unavailable
+                        and not outcome.final
                         and ctx.attempt.attempt_number < MAX_REPAIR_ATTEMPTS_PER_INCIDENT
                         and ctx.used_today_after_claim < MAX_DAILY_REPAIR_ATTEMPTS
                         and remaining_after >= _MIN_REMAINING_RETRY_WINDOW_S

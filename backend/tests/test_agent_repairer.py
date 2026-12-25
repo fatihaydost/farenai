@@ -57,6 +57,12 @@ from faren.storage.repositories import (
 from faren.testing.fixture_app import render_fixture_html
 from faren.testing.forbidden_llm import ForbiddenLLM
 
+
+@pytest.fixture(autouse=True)
+def _pages_without_a_reading(unreadable_pages: None) -> None:
+    """These tests cover sources the model cannot read (PDF, JSON, paged): stored records decide."""
+
+
 _TS0 = datetime(2026, 12, 11, 10, 0, 0, tzinfo=UTC)
 _TS1 = datetime(2026, 12, 11, 10, 5, 0, tzinfo=UTC)
 _SEED_URL = "http://127.0.0.1:8765/announcements"

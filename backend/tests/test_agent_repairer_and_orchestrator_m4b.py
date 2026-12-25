@@ -8,6 +8,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from faren.agent.repairer import (
     MAX_REPAIR_SHADOW_FETCHES_PER_ATTEMPT,
     RepairActionEnvelope,
@@ -44,6 +46,12 @@ from faren.storage.repositories import (
     SourceRow,
     SourceSpecRepository,
 )
+
+
+@pytest.fixture(autouse=True)
+def _pages_without_a_reading(unreadable_pages: None) -> None:
+    """These tests cover sources the model cannot read (PDF, JSON, paged): stored records decide."""
+
 
 T0 = datetime(2026, 12, 11, 10, 0, 0, tzinfo=UTC)
 

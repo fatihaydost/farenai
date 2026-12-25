@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -145,3 +145,13 @@ def pytest_terminal_summary(
             "(pass --allow-skips to permit)",
             red=True,
         )
+
+
+@pytest.fixture
+def unreadable_pages(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every page behaves like a source without a page reading."""
+
+    async def _none(*_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr("faren.agent.repairer.RepairerAgent.read_page", _none)
