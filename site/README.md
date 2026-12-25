@@ -19,8 +19,9 @@ node site/og.mjs              # re-render the share images (needs Chrome; CHROME
 | `static/` | CSS, the script, fonts and images, served under `assets/`. |
 
 The English page sends a browser whose first language is Turkish to `/tr/` once; the language
-switch remembers the choice, and `?lang=en` forces English. Colours and fonts follow the app's
-Offset palette and Atkinson Hyperlegible Next, light or dark with the system setting.
+switch remembers the choice, and `?lang=en` forces English. Colours follow the app's
+Offset palette, light or dark with the system setting. Text is set in Saira and headlines in Jura, both
+self-hosted under the SIL Open Font License (`static/fonts/*-OFL.txt`).
 
 Pushing a change under `site/` to `main` builds and deploys the site with
 `.github/workflows/pages.yml`. Pull requests only build it.
