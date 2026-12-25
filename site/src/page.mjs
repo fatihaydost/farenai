@@ -267,7 +267,7 @@ export function render(t) {
 <meta name="twitter:card" content="summary_large_image"/>
 <link rel="icon" href="${base}assets/img/favicon.svg" type="image/svg+xml"/>
 <link rel="preload" href="${base}assets/fonts/atkinson-hyperlegible-next-400.woff2" as="font" type="font/woff2" crossorigin/>
-<link rel="preload" href="${base}assets/fonts/atkinson-hyperlegible-next-700.woff2" as="font" type="font/woff2" crossorigin/>
+<link rel="preload" href="${base}assets/fonts/jura-400-600.woff2" as="font" type="font/woff2" crossorigin/>
 <link rel="stylesheet" href="${base}assets/css/site.css"/>
 <script>
 document.documentElement.classList.add("js");

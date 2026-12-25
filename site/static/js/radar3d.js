@@ -423,7 +423,7 @@
 
   const view = { w: 0, h: 0, dpr: 1, cx: 0, cy: 360, scale: 800 };
   const textBoxes = new Float32Array(20);
-  const textDim = new Float32Array([0.35, 0.22, 0.06, 0.1, 0.2]);
+  const textDim = new Float32Array([0.35, 0.1, 0.06, 0.1, 0.2]);
   const HOME_Y = 360; // where the disc rests under the headline
   const appBox = { x: 0, y: 0, w: 0, h: 0 };
   let heroTop = 0;

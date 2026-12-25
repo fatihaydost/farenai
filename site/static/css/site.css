@@ -21,6 +21,14 @@
   font-style: normal;
   font-display: swap;
 }
+/* Headlines only: thin and technical against the plain text face. */
+@font-face {
+  font-family: "Jura";
+  src: url("../fonts/jura-400-600.woff2") format("woff2");
+  font-weight: 400 600;
+  font-style: normal;
+  font-display: swap;
+}
 
 :root {
   color-scheme: light;
@@ -61,6 +69,7 @@
   --shadow-card: 0 24px 60px -32px rgba(23, 45, 41, 0.4), 0 1px 3px rgba(23, 29, 28, 0.06);
 
   --sans: "Atkinson Hyperlegible Next", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --display: "Jura", var(--sans);
   --mono: ui-monospace, "SFMono-Regular", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
   --wrap: 1160px;
   --pad: 32px;
@@ -668,10 +677,11 @@ ol {
   vertical-align: middle;
 }
 h1 {
-  font-size: clamp(42px, 6.6vw, 80px);
+  font-family: var(--display);
+  font-size: clamp(38px, 6.5vw, 78px);
   line-height: 1.02;
-  font-weight: 700;
-  letter-spacing: -0.035em;
+  font-weight: 480;
+  letter-spacing: -0.055em;
   text-wrap: balance;
 }
 h1 span {
@@ -1264,10 +1274,11 @@ h1 span + span {
 h2 {
   margin-top: 0;
   max-width: 20ch;
-  font-size: clamp(32px, 4.2vw, 52px);
+  font-family: var(--display);
+  font-size: clamp(32px, 4.1vw, 51px);
   line-height: 1.06;
-  font-weight: 700;
-  letter-spacing: -0.028em;
+  font-weight: 480;
+  letter-spacing: -0.055em;
   text-wrap: balance;
 }
 .sec-lead {
