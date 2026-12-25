@@ -123,7 +123,7 @@ function appMock(t, base) {
   return `
   <div class="app" role="group" aria-label="${esc(a.label)}" data-demo data-status-labels="${statusLabels}">
     <aside class="app-side" aria-hidden="true">
-      <div class="side-logo">${symbol(base, "side-symbol")}<span>FarenAI</span></div>
+      <div class="side-logo">${logo(base)}</div>
       <ul class="side-nav">
         <li>${icon("bell")}<span>${esc(a.alerts)}</span><em class="badge">1</em></li>
         <li>${icon("play")}<span>${esc(a.actions)}</span></li>
@@ -266,7 +266,7 @@ export function render(t) {
 <meta property="og:image:alt" content="${esc(t.meta.ogAlt)}"/>
 <meta name="twitter:card" content="summary_large_image"/>
 <link rel="icon" href="${base}assets/img/favicon.svg" type="image/svg+xml"/>
-<link rel="preload" href="${base}assets/fonts/atkinson-hyperlegible-next-400.woff2" as="font" type="font/woff2" crossorigin/>
+<link rel="preload" href="${base}assets/fonts/saira-400-700.woff2" as="font" type="font/woff2" crossorigin/>
 <link rel="preload" href="${base}assets/fonts/jura-400-600.woff2" as="font" type="font/woff2" crossorigin/>
 <link rel="stylesheet" href="${base}assets/css/site.css"/>
 <script>

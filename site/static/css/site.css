@@ -1,27 +1,13 @@
 /* FarenAI site. Tokens follow the app's Offset Stone (light) and Offset Night (dark). */
 
 @font-face {
-  font-family: "Atkinson Hyperlegible Next";
-  src: url("../fonts/atkinson-hyperlegible-next-400.woff2") format("woff2");
-  font-weight: 400;
+  font-family: "Saira";
+  src: url("../fonts/saira-400-700.woff2") format("woff2");
+  font-weight: 400 700;
   font-style: normal;
   font-display: swap;
 }
-@font-face {
-  font-family: "Atkinson Hyperlegible Next";
-  src: url("../fonts/atkinson-hyperlegible-next-600.woff2") format("woff2");
-  font-weight: 600;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Atkinson Hyperlegible Next";
-  src: url("../fonts/atkinson-hyperlegible-next-700.woff2") format("woff2");
-  font-weight: 700;
-  font-style: normal;
-  font-display: swap;
-}
-/* Headlines only: thin and technical against the plain text face. */
+/* Headlines only: the same squared curves as Saira, drawn thinner. */
 @font-face {
   font-family: "Jura";
   src: url("../fonts/jura-400-600.woff2") format("woff2");
@@ -68,7 +54,7 @@
   --shadow-app: 0 40px 90px -40px rgba(23, 45, 41, 0.45), 0 2px 8px rgba(23, 29, 28, 0.06);
   --shadow-card: 0 24px 60px -32px rgba(23, 45, 41, 0.4), 0 1px 3px rgba(23, 29, 28, 0.06);
 
-  --sans: "Atkinson Hyperlegible Next", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --sans: "Saira", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --display: "Jura", var(--sans);
   --mono: ui-monospace, "SFMono-Regular", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
   --wrap: 1160px;
@@ -429,7 +415,6 @@ ol {
 .btn-primary {
   background: var(--primary);
   color: var(--on-primary);
-  box-shadow: 0 8px 20px -10px color-mix(in srgb, var(--primary) 80%, transparent);
 }
 .btn-primary:hover {
   background: var(--primary-hover);
@@ -689,7 +674,7 @@ h1 span + span {
   color: var(--primary);
 }
 .lead {
-  max-width: 660px;
+  max-width: 700px;
   margin: 26px auto 0;
   font-size: 20px;
   line-height: 1.55;
@@ -728,17 +713,7 @@ h1 span + span {
   border-right: 1px solid var(--hair);
 }
 .side-logo {
-  display: flex;
-  align-items: center;
-  gap: 9px;
   padding: 4px 10px 14px;
-  font-size: 19px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-}
-.side-symbol {
-  width: 24px;
-  height: 24px;
 }
 .side-nav li {
   display: flex;
