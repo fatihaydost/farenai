@@ -73,9 +73,7 @@
   --mono: ui-monospace, "SFMono-Regular", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
   --wrap: 1160px;
   --pad: 32px;
-  --r-sm: 8px;
-  --r: 12px;
-  --r-lg: 16px;
+  --r: 0; /* one corner for every box; only real dots are round */
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 
@@ -339,7 +337,7 @@ ol {
 :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
-  border-radius: 6px;
+  border-radius: var(--r);
 }
 [hidden] {
   display: none !important;
@@ -358,7 +356,7 @@ ol {
   top: 12px;
   z-index: 100;
   padding: 10px 16px;
-  border-radius: var(--r-sm);
+  border-radius: var(--r);
   background: var(--primary);
   color: var(--on-primary);
   font-weight: 600;
@@ -404,7 +402,7 @@ ol {
   gap: 9px;
   min-height: 46px;
   padding: 0 20px;
-  border-radius: 10px;
+  border-radius: var(--r);
   border: 1px solid transparent;
   font-size: 16px;
   font-weight: 600;
@@ -500,7 +498,7 @@ ol {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
-  border-radius: 8px;
+  border-radius: var(--r);
 }
 .nav-links {
   display: flex;
@@ -508,7 +506,7 @@ ol {
 }
 .nav-links a {
   padding: 8px 12px;
-  border-radius: 8px;
+  border-radius: var(--r);
   color: var(--muted);
   font-size: 15px;
   font-weight: 600;
@@ -533,7 +531,7 @@ ol {
   gap: 2px;
   padding: 3px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--r);
   background: var(--surface);
 }
 .lang > .i {
@@ -548,7 +546,7 @@ ol {
   min-width: 38px;
   min-height: 32px;
   padding: 0 8px;
-  border-radius: 7px;
+  border-radius: var(--r);
   font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.02em;
@@ -571,7 +569,7 @@ ol {
   width: 44px;
   height: 44px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--r);
   background: var(--surface);
   cursor: pointer;
 }
@@ -660,7 +658,7 @@ ol {
   margin-bottom: 28px;
   padding: 6px 14px;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--r);
   background: color-mix(in srgb, var(--surface) 80%, transparent);
   font-size: 14px;
   font-weight: 600;
@@ -715,7 +713,7 @@ h1 span + span {
   grid-template-columns: 236px minmax(0, 1fr);
   height: 572px;
   border: 1px solid var(--border);
-  border-radius: var(--r-lg);
+  border-radius: var(--r);
   background: var(--surface);
   box-shadow: var(--shadow-app);
   overflow: hidden;
@@ -747,7 +745,7 @@ h1 span + span {
   align-items: center;
   gap: 10px;
   padding: 7px 10px;
-  border-radius: var(--r-sm);
+  border-radius: var(--r);
   color: var(--text);
 }
 .side-nav .i {
@@ -778,7 +776,7 @@ h1 span + span {
   min-width: 19px;
   height: 19px;
   padding: 0 5px;
-  border-radius: 999px;
+  border-radius: var(--r);
   background: var(--accent);
   color: #fff;
   font-size: 11.5px;
@@ -896,7 +894,7 @@ h1 span + span {
   gap: 7px;
   margin-left: auto;
   padding: 5px 11px;
-  border-radius: 999px;
+  border-radius: var(--r);
   font-size: 12.5px;
   font-weight: 700;
   white-space: nowrap;
@@ -939,7 +937,7 @@ h1 span + span {
   width: 34px;
   height: 34px;
   border: 1px solid var(--border);
-  border-radius: var(--r-sm);
+  border-radius: var(--r);
   background: var(--surface);
   color: var(--muted);
   cursor: pointer;
@@ -1006,7 +1004,7 @@ h1 span + span {
   place-items: center;
   width: 25px;
   height: 25px;
-  border-radius: 7px;
+  border-radius: var(--r);
   background: var(--surface-alt);
   color: var(--muted);
 }
@@ -1041,7 +1039,7 @@ h1 span + span {
   content: "";
   position: absolute;
   inset: -4px;
-  border-radius: 10px;
+  border-radius: var(--r);
   border: 1.5px solid var(--echo);
   opacity: 0;
 }
@@ -1105,7 +1103,7 @@ h1 span + span {
 .ev-text code,
 .install-note code {
   padding: 1px 6px;
-  border-radius: 5px;
+  border-radius: var(--r);
   background: var(--surface-alt);
   font-size: 0.88em;
 }
@@ -1150,7 +1148,7 @@ h1 span + span {
   display: block;
   padding: 0 8px;
   margin: 0 -8px;
-  border-radius: 4px;
+  border-radius: var(--r);
 }
 .d-sign {
   display: inline-block;
@@ -1302,7 +1300,7 @@ h3 {
   grid-template-columns: repeat(3, 1fr);
   margin-top: 56px;
   border: 1px solid var(--border);
-  border-radius: var(--r-lg);
+  border-radius: var(--r);
   background: var(--surface);
   overflow: hidden;
 }
@@ -1362,7 +1360,7 @@ h3 {
   place-items: center;
   width: 24px;
   height: 24px;
-  border-radius: 7px;
+  border-radius: var(--r);
   background: var(--surface-alt);
   font-family: var(--mono);
   font-size: 12.5px;
@@ -1438,7 +1436,7 @@ h3 {
   grid-area: 1 / 1;
   padding: 24px 28px 18px;
   border: 1px solid var(--border);
-  border-radius: var(--r-lg);
+  border-radius: var(--r);
   background: var(--surface);
   box-shadow: var(--shadow-card);
 }
@@ -1562,7 +1560,7 @@ h3 {
   width: 36px;
   height: 36px;
   border: 1px solid var(--border);
-  border-radius: var(--r-sm);
+  border-radius: var(--r);
   color: var(--muted);
 }
 .fb .i {
@@ -1579,7 +1577,7 @@ h3 {
 }
 .pane {
   border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: var(--r-lg);
+  border-radius: var(--r);
   background: var(--code-bg);
   box-shadow: var(--shadow-card);
   overflow: hidden;
@@ -1600,7 +1598,7 @@ h3 {
 }
 .pane-tag {
   padding: 2px 9px;
-  border-radius: 999px;
+  border-radius: var(--r);
   background: rgba(255, 255, 255, 0.08);
   color: #f1f4f3;
 }
@@ -1675,7 +1673,7 @@ h3 {
   gap: 1px;
   margin-top: 56px;
   border: 1px solid var(--border);
-  border-radius: var(--r-lg);
+  border-radius: var(--r);
   background: var(--border);
   overflow: hidden;
 }
@@ -1717,7 +1715,8 @@ h3 {
   color: var(--muted);
 }
 .term {
-  border-radius: var(--r-lg);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
   background: var(--code-bg);
   color: var(--code-text);
   box-shadow: var(--shadow-card);
@@ -1729,16 +1728,6 @@ h3 {
   gap: 18px;
   padding: 0 10px 0 16px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-}
-.dots {
-  display: inline-flex;
-  gap: 7px;
-}
-.dots i {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.16);
 }
 .term-tabs {
   display: flex;
@@ -1804,7 +1793,7 @@ h3 {
   min-height: 34px;
   padding: 0 12px;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: var(--r-sm);
+  border-radius: var(--r);
   background: rgba(15, 26, 24, 0.9);
   color: #c9d5d1;
   font-size: 13px;
@@ -2062,7 +2051,7 @@ h3 {
   .chips li {
     padding: 4px 11px;
     border: 1px solid var(--border);
-    border-radius: 999px;
+    border-radius: var(--r);
     background: var(--surface);
   }
   .chips li + li::before {
@@ -2135,9 +2124,6 @@ h3 {
   .stages,
   .feats {
     grid-template-columns: 1fr;
-  }
-  .dots {
-    display: none;
   }
   .term-bar {
     gap: 6px;

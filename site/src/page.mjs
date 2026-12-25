@@ -369,7 +369,7 @@ ${
         <a class="link" href="${REPO}#getting-started">${esc(t.install.guide)}${icon("arrow")}</a>
       </div>
       <div class="term">
-        <div class="term-bar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><div class="term-tabs" role="tablist" aria-label="${esc(t.install.terminal)}">${installTabs}</div><button class="copy" type="button" data-copy data-copied="${esc(t.install.copied)}">${icon("copy", "ic-copy")}${icon("done", "ic-done")}<span>${esc(t.install.copy)}</span></button></div>
+        <div class="term-bar"><div class="term-tabs" role="tablist" aria-label="${esc(t.install.terminal)}">${installTabs}</div><button class="copy" type="button" data-copy data-copied="${esc(t.install.copied)}">${icon("copy", "ic-copy")}${icon("done", "ic-done")}<span>${esc(t.install.copy)}</span></button></div>
         ${installPanels}
       </div>
     </div>
