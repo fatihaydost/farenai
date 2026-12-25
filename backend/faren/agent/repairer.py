@@ -136,6 +136,8 @@ MAX_REGENERATION_DEADLINE_S: float = 150.0
 MIN_REGENERATION_STORED_RECORDS: int = 2
 MIN_REGENERATION_KNOWN_SHARE: float = 0.5
 MIN_REGENERATION_LIST_SHARE: float = 0.5
+MIN_READING_KNOWN_SHARE: float = 0.5
+"""On 74 real page pairs the right output held at least 0.7 of the known records on the page."""
 MAX_REPAIR_SHADOW_FETCHES_PER_ATTEMPT: int = 2
 PAGE_READING_DEADLINE_S: float = 110.0
 DEFAULT_REPAIR_TURN_DEADLINE_S: float = 45.0
@@ -312,6 +314,10 @@ def combine_outcomes(
         held_spec=held.held_spec,
         held_patch=held.held_patch,
     )
+
+
+def _same_documents(a: SnapshotBundle, b: SnapshotBundle) -> bool:
+    return [d.sha256 for d in a.documents] == [d.sha256 for d in b.documents]
 
 
 def with_reachable_minimum(spec: SourceSpec, record_count: int) -> SourceSpec:
@@ -947,8 +953,15 @@ class RepairerAgent:
 
         record_count = len(validated)
         if reading is not None and record_count > 0:
+            still_shown = await self._find_evidence(
+                candidate_spec, broken_bundle, last_healthy_bundle, healthy_active_keys
+            )
             return self._compare_with_reading(
-                reading, candidate_code if code_by_model else None, validated, healthy_active_keys
+                reading,
+                candidate_code if code_by_model else None,
+                validated,
+                healthy_active_keys,
+                still_shown.witnesses if still_shown is not None else frozenset(),
             )
         effective_min_records = max(1, candidate_spec.expectations.min_records)
         if record_count < effective_min_records:
@@ -1318,8 +1331,13 @@ class RepairerAgent:
         model_code: str | None,
         validated: Sequence[tuple[str, dict[str, Any]]],
         healthy_active_keys: frozenset[str],
+        visible_known: frozenset[str],
     ) -> ShadowRunEvaluation:
-        """Code goes live only if it returns what the model read on the same page."""
+        """Code goes live only if it returns what the model read on the same page.
+
+        Model and code could agree on the wrong block, so most of the known records that the
+        page still shows have to be among them.
+        """
         records = [data for _, data in validated]
         overlap = (
             compute_key_overlap(frozenset(key for key, _ in validated), healthy_active_keys)
@@ -1341,6 +1359,13 @@ class RepairerAgent:
                     detail=sanitize_repair_detail(str(exc), secrets=self._secrets),
                 )
         difference = reading.differs_from(records)
+        kept = len(visible_known & {key for key, _ in validated})
+        if (
+            not difference
+            and len(visible_known) >= MIN_EXACT_WITNESSES
+            and kept < MIN_READING_KNOWN_SHARE * len(visible_known)
+        ):
+            difference = f"reading_misses_known_records ({kept} of {len(visible_known)})"
         return ShadowRunEvaluation(
             passed=not difference,
             unverifiable=bool(difference),
@@ -1417,13 +1442,14 @@ class RepairerAgent:
         spec: SourceSpec,
         trigger_reason: RepairTriggerReason,
         broken_bundle: SnapshotBundle,
+        last_healthy_bundle: SnapshotBundle | None,
         healthy_active_keys: frozenset[str],
     ) -> RepairAttemptOutcome | None:
         """Rules that reproduce the reading, run in the sandbox; None if there are none."""
         started = self._clock()
 
         def _outcome(
-            status: Literal["succeeded", "failed"], detail: str, **extra: Any
+            status: Literal["succeeded", "rejected_shadow", "failed"], detail: str, **extra: Any
         ) -> RepairAttemptOutcome:
             return RepairAttemptOutcome(
                 status=status,
@@ -1459,7 +1485,7 @@ class RepairerAgent:
             trigger_reason=trigger_reason,
             broken_bundle=broken_bundle,
             broken_extracted_count=0,
-            last_healthy_bundle=None,
+            last_healthy_bundle=last_healthy_bundle,
             healthy_active_keys=healthy_active_keys,
             reading=reading,
             code_by_model=False,
@@ -1467,7 +1493,18 @@ class RepairerAgent:
         if shadow.sandbox_unavailable:
             return _outcome("failed", shadow.detail, sandbox_unavailable=True)
         if not shadow.passed:
-            return None
+            if "reading_misses_known_records" not in shadow.detail:
+                return None
+            # New code would meet the same reading; the user decides.
+            return _outcome(
+                "rejected_shadow",
+                f"rules_from_reading: {shadow.detail}",
+                held_spec=apply_patch_operations(spec, patch, author="repair"),
+                held_patch=patch,
+                shadow_record_count=shadow.shadow_record_count,
+                shadow_overlap_score=shadow.shadow_overlap_score,
+                final=True,
+            )
         return _outcome(
             "succeeded",
             f"rules_from_reading_v{candidate.version}",
@@ -1608,6 +1645,7 @@ class RepairerAgent:
                 spec=spec,
                 trigger_reason=trigger_reason,
                 broken_bundle=broken_bundle,
+                last_healthy_bundle=last_healthy_bundle,
                 healthy_active_keys=healthy_active_keys,
             )
             if from_reading is not None:
@@ -1746,11 +1784,13 @@ class RepairerAgent:
         prior_attempt_feedback: str | None = None,
         attempt_deadline_s: float = MAX_REPAIR_ATTEMPT_DEADLINE_S,
         reading: PageReading | None = None,
+        goal: str | None = None,
+        notes: Sequence[str] = (),
     ) -> RepairAttemptOutcome:
         """Execute one bounded Repairer attempt (<= 6 turns, 60k tokens, 120s).
 
-        A ``reading`` speaks for the broken page only; a patch that fetches another page or
-        renders it in a browser is judged by the stored records.
+        A ``reading`` speaks for the broken page only; the page a patch fetches instead, or
+        renders in a browser, is read too before the patch may go live.
         """
         start_time = self._clock()
         deadline = start_time + attempt_deadline_s
@@ -1770,6 +1810,7 @@ class RepairerAgent:
         shadow_fetches_used = 0
         shadow_bundles_by_plan: dict[str, SnapshotBundle] = {}
         staged_shadow_bundles: list[SnapshotBundle] = []
+        readings: dict[str, PageReading | None] = {}
         winning_shadow_bundle: SnapshotBundle | None = None
 
         try:
@@ -2152,6 +2193,24 @@ class RepairerAgent:
                                     preview_blocks.append(f"Shadow captured XHR:\n{shadow_xhr}")
                                 shadow_preview_note = "\n\n" + "\n\n".join(preview_blocks)
 
+                    eval_reading = reading
+                    if reading is not None and not _same_documents(eval_bundle, broken_bundle):
+                        # The patch looks at another page: that page has to be read as well.
+                        if eval_bundle.bundle_id not in readings and self._snapshot_store:
+                            other = await self.read_page(
+                                source_id=source_id,
+                                spec=spec,
+                                goal=goal,
+                                reader=self._snapshot_store.open_reader(eval_bundle),
+                                notes=notes,
+                                deadline_s=max(1.0, deadline - self._clock()),
+                            )
+                            readings[eval_bundle.bundle_id] = other
+                            if other is not None:
+                                llm_calls += other.llm_calls
+                                total_tokens += other.total_tokens
+                        other = readings.get(eval_bundle.bundle_id)
+                        eval_reading = other if other is not None and other.applies else None
                     shadow = await self._evaluate_candidate_shadow(
                         source_id=source_id,
                         attempt_prefix=attempt_prefix,
@@ -2163,7 +2222,7 @@ class RepairerAgent:
                         last_healthy_bundle=last_healthy_bundle,
                         healthy_active_keys=healthy_active_keys,
                         healthy_active_records=healthy_active_records,
-                        reading=reading if eval_bundle is broken_bundle else None,
+                        reading=eval_reading,
                     )
                     if shadow.shadow_overlap_score is not None:
                         last_overlap = shadow.shadow_overlap_score
@@ -2327,6 +2386,11 @@ class _RepairCommitResult:
 
 def _new_ulid_for(ts: datetime) -> str:
     return new_ulid(int(validate_utc_datetime(ts).timestamp() * 1000))
+
+
+def _user_notes(ctx: _ClaimedRepairContext) -> list[str]:
+    """What the user wrote; notes by the repair model could come from a page."""
+    return [ctx.feedback_note[:MAX_USER_NOTE_CHARS]] if ctx.feedback_note else []
 
 
 def _repair_notes(ctx: _ClaimedRepairContext) -> list[str]:
@@ -3035,9 +3099,11 @@ class RepairerService:
                         RecordRepository.list_all(conn, latest_source.source_id, status="active"),
                         outcome.read_records,
                         candidate_spec.record_schema,
+                        candidate_spec.record_key,
                     )
                     if moved:
                         RecordRepository.upsert_many(conn, latest_source.source_id, moved)
+                if verified_runs:
                     # The model has read this whole page; the same records need no second check.
                     ProbationVerificationRepository.insert(
                         conn,
@@ -3324,7 +3390,12 @@ class RepairerService:
                 f"regeneration_failed: {type(exc).__name__}: {exc}", secrets=self._active_secrets()
             )
             logger.error("Regeneration for source %s failed: %s", ctx.source.source_id, detail)
-            return RepairAttemptOutcome(status="failed", detail=detail)
+            return RepairAttemptOutcome(
+                status="failed",
+                detail=detail,
+                llm_calls=reading.llm_calls if reading is not None else 0,
+                total_tokens=reading.total_tokens if reading is not None else 0,
+            )
 
     async def _run_repair_job(
         self,
@@ -3409,14 +3480,15 @@ class RepairerService:
                         # New code first: capable models write it more often right than a patch,
                         # and the gates stop the others, whose patches follow.
                         regenerated: RepairAttemptOutcome | None = None
-                        if ctx.attempt.attempt_number == 1 and trigger_reason != "key_drift":
+                        # Renumbered keys on a known layout are not a new page to read.
+                        if step_idx == 0 and trigger_reason != "key_drift":
                             # The model reads the page once; all steps are held against that.
                             reading = await agent.read_page(
                                 source_id=source_id,
                                 spec=ctx.spec,
                                 goal=ctx.goal,
                                 reader=broken_reader,
-                                notes=_repair_notes(ctx),
+                                notes=_user_notes(ctx),
                                 deadline_s=remaining_job_s,
                             )
                             usable_reading = (
@@ -3466,6 +3538,8 @@ class RepairerService:
                                 prior_attempt_feedback=prior_feedback,
                                 attempt_deadline_s=attempt_budget_s,
                                 reading=usable_reading,
+                                goal=ctx.goal,
+                                notes=_user_notes(ctx),
                             )
                             if regenerated is not None:
                                 outcome = combine_outcomes(regenerated, outcome)

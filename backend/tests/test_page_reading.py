@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import time
 from datetime import UTC, datetime
 from typing import Any
 
@@ -13,6 +15,7 @@ from faren.agent.page_reading import (
     PageReading,
     build_messages,
     check_reading,
+    load_readable_page,
     make_readable_page,
     render,
 )
@@ -20,6 +23,8 @@ from faren.agent.page_rules import apply_rules, decode, extract_with
 from faren.agent.rule_derivation import derive_rules, extractor_source, rule_fields
 from faren.records.models import FieldDef, Record, RecordSchema
 from faren.records.realign import realign_records
+from faren.sandbox.base import SnapshotReader
+from faren.sources.models import SnapshotBundle, SnapshotDoc
 
 _URL = "https://site.example/news/list.html"
 _SCHEMA = RecordSchema(
@@ -123,6 +128,9 @@ def test_relative_links_follow_the_base_tag() -> None:
         ("Ağrı".encode("cp1254"), "text/html; charset=windows-1254", "Ağrı"),
         (b'<meta charset="iso-8859-1">caf\xe9 \x96', "text/html", "café –"),
         (b"caf\xe9", "text/html", "café"),
+        ("ığ".encode("cp1254"), "text/html; charset=iso-8859-9", "ığ"),
+        ("鎔基 新闻".encode("gb18030"), "text/html; charset=gb2312", "鎔基 新闻"),
+        ("新闻".encode("gb18030") + b"\xff", "text/html; charset=gb2312", "新闻\ufffd"),
         (b"ok", "text/html; charset=nonsense", "ok"),
     ],
 )
@@ -214,7 +222,7 @@ def test_known_entries_keep_their_history_under_a_new_address() -> None:
         ("/new/2", {"title": "Weekly bulletin", "url": "/new/2", "date": "2026-03-09"}),
         ("/same", {"title": "Stays", "url": "/same", "date": "2026-03-05"}),
     ]
-    moved = {r.record_key: r for r in realign_records(old, found, _SCHEMA)}
+    moved = {r.record_key: r for r in realign_records(old, found, _SCHEMA, ["url"])}
     assert moved.keys() == {"/new/1", "/old/1"}
     assert moved["/old/1"].status == "gone"
     assert moved["/new/1"].first_seen == old[0].first_seen
@@ -225,7 +233,7 @@ def test_known_entries_keep_their_history_under_a_new_address() -> None:
 def test_entries_with_the_same_title_and_date_are_not_guessed() -> None:
     old = [_stored("/old/1", "Notice", "2026-03-01"), _stored("/old/2", "Notice", "2026-03-01")]
     found = [("/new/1", {"title": "Notice", "url": "/new/1", "date": "2026-03-01"})]
-    assert realign_records(old, found, _SCHEMA) == []
+    assert realign_records(old, found, _SCHEMA, ["url"]) == []
 
 
 def test_the_probation_check_is_told_what_the_user_watches() -> None:
@@ -243,3 +251,118 @@ def test_the_probation_check_is_told_what_the_user_watches() -> None:
 
     assert "What the user watches: Press releases" in _message(" Press \n releases ")
     assert "What the user watches" not in _message(None)
+
+
+def test_links_that_differ_only_after_the_hash_are_different() -> None:
+    rows = "".join(
+        f'<article class="card"><h3><a href="#/job/{n}">Job number {n}</a></h3>'
+        f'<p class="when">{n} March 2026</p><a href="#top">Top</a></article>'
+        for n in range(1, 6)
+    )
+    html = _page(rows, '<a href="#top">Up</a>')
+    answer = [
+        {"title": f"Job number {n}", "url": f"#/job/{n}", "date": f"2026-03-{n:02d}"}
+        for n in range(1, 6)
+    ]
+    reading = _reading([{**r, "url": f"{_URL}{r['url']}"} for r in answer], html)
+    assert reading.records is not None
+    assert [r["url"] for r in reading.records] == [r["url"] for r in answer]
+    rules = derive_rules(html, _FIELDS, reading.records)
+    assert rules is not None
+    found = extract_with(rules, _FIELDS, html.encode(), "text/html", _URL)
+    assert found[2]["url"] == f"{_URL}#/job/3"
+    assert reading.differs_from([{**r, "url": f"{_URL}#top"} for r in found])
+
+
+def test_broken_characters_make_the_reading_useless() -> None:
+    reading = _reading([{**_read(1)[0], "title": "Entry \ufffd\ufffd 1"}])
+    assert reading.records is None and "broken characters" in reading.detail
+
+
+def test_one_bad_value_does_not_stop_the_other_records() -> None:
+    rules = derive_rules(_HTML, _FIELDS, _read(1, 2, 3, 4, 5))
+    assert rules is not None
+    bad = '<article class="card"><h3><a href="http://[x">Broken</a></h3>'
+    bad += '<p class="when">31 February 2026</p></article>'
+    later = _page(bad.replace("31 February", "3 February") + _card(1) + _card(2))
+    found = extract_with(rules, _FIELDS, later.encode(), "text/html", _URL)
+    assert [r["title"] for r in found] == ["Broken", "Entry number 1", "Entry number 2"]
+    later = _page(bad.replace("http://[x", "/n/7") + _card(1) + _card(2))
+    found = extract_with(rules, _FIELDS, later.encode(), "text/html", _URL)
+    assert [r["title"] for r in found] == ["Entry number 1", "Entry number 2"]
+
+
+def _reader(raw: bytes, content_type: str = "text/html", copies: int = 1) -> SnapshotReader:
+    documents = [
+        SnapshotDoc(
+            url=_URL,
+            content_type=content_type,
+            status_code=200,
+            raw_bytes_path=f"docs/{i}.html",
+            sha256=hashlib.sha256(raw).hexdigest(),
+        )
+        for i in range(copies)
+    ]
+    bundle = SnapshotBundle(
+        bundle_id="b",
+        source_id="s",
+        fetched_at=datetime(2026, 3, 10, tzinfo=UTC),
+        documents=documents,
+    )
+    return SnapshotReader.from_mapping(bundle, {d.raw_bytes_path: raw for d in documents})
+
+
+def test_only_one_html_page_of_moderate_size_is_read() -> None:
+    page = load_readable_page(_reader(_HTML.encode()))
+    assert page is not None and "Entry number 3" in page.text
+    assert load_readable_page(_reader(b"{}", "application/json")) is None
+    assert load_readable_page(_reader(b"%PDF-1.7 x")) is None
+    assert load_readable_page(_reader(_HTML.encode(), copies=2)) is None
+    assert load_readable_page(_reader(b"<p>" + b"word " * 40_000 + b"</p>")) is None
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        "<i>" * 40_000 + "x",
+        "<br>" * 160_000,
+        "<p>" + "a" * 80_000 + "</p>",
+        "".join(f'<a href="/{n}">x</a>' for n in range(9_000)),
+        _HTML.replace("<article", f'<article title="{"a" * 200_000}"'),
+    ],
+)
+def test_hostile_pages_cost_little_time(html: str) -> None:
+    started = time.monotonic()
+    page = load_readable_page(_reader(html.encode()))
+    if page is not None:
+        derive_rules(page.html, _FIELDS, _read(1, 2, 3, 4, 5), timeout_s=2.0)
+    assert time.monotonic() - started < 6.0
+
+
+def test_a_new_issue_of_an_undated_series_is_not_the_old_one() -> None:
+    schema = RecordSchema(fields=_SCHEMA.fields[:2])
+    old = [_stored("/b/1", "Weekly bulletin", ""), _stored("/x", "X", ""), _stored("/y", "Y", "")]
+    found = [
+        ("/b/2", {"title": "Weekly bulletin", "url": "/b/2"}),
+        ("/x", {"title": "X", "url": "/x"}),
+        ("/y", {"title": "Y", "url": "/y"}),
+    ]
+    assert realign_records(old, found, schema, ["url"]) == []
+    moved = [("/new" + key, {**data, "url": "/new" + key}) for key, data in found]
+    keys = {r.record_key for r in realign_records(old, moved, schema, ["url"])}
+    assert {"/newx".replace("newx", "new/x"), "/new/y", "/new/b/2"} <= keys
+
+
+def test_without_a_title_all_texts_have_to_match() -> None:
+    schema = RecordSchema(
+        fields=[
+            FieldDef(name="country", type="str"),
+            FieldDef(name="name", type="str"),
+            FieldDef(name="url", type="url"),
+        ]
+    )
+    now = datetime(2026, 3, 10, tzinfo=UTC)
+    data = {"country": "Germany", "name": "Humboldt postdoc", "url": "/h"}
+    old = [Record(record_key="/h", data=data, first_seen=now, last_seen=now)]
+    other = [("/d", {"country": "Germany", "name": "DAAD PhD", "url": "/d"})]
+    assert realign_records(old, other, schema, ["url"]) == []

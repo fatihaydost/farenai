@@ -15,12 +15,12 @@ from collections.abc import Callable, Mapping, Sequence
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
-from urllib.parse import urljoin, urlsplit
 
 from faren.agent import page_rules
 from faren.agent.page_rules import (
     Page,
     Values,
+    address_of,
     apply_rules,
     class_names,
     clean,
@@ -72,17 +72,9 @@ def extractor_source(rules: Rules, fields: Fields) -> str:
     )
 
 
-def _address(value: Any) -> tuple[str, str]:
-    try:
-        parts = urlsplit(urljoin("http://h/", clean(value)))
-    except ValueError:
-        return clean(value), ""
-    return parts.path.rstrip("/"), parts.query
-
-
 @lru_cache(maxsize=100_000)
 def _same_address(a: str, b: str) -> bool:
-    return _address(a) == _address(b) and bool(clean(a)) == bool(clean(b))
+    return address_of(a) == address_of(b) and bool(clean(a)) == bool(clean(b))
 
 
 def _same(ftype: str, a: Any, b: Any) -> bool:
@@ -96,7 +88,7 @@ def _key(record: Record, fields: Fields) -> tuple[str, ...]:
     for f in fields:
         value = clean(record.get(f["name"]))
         if f["type"] == "url" and value:
-            value = "?".join(_address(value))
+            value = "\n".join(address_of(value))
         out.append(value)
     return tuple(out)
 
@@ -132,7 +124,7 @@ def _derive(
         return None
     every = [_key(r, fields) for r in records]
     for parser in ("lxml", "html.parser"):
-        page, left = Page(html, parser), list(records)
+        page, left = Page(html, parser, deadline.check), list(records)
         groups: list[dict[str, Any]] = []
         largest = 0
         while left and len(groups) < MAX_GROUPS:  # e.g. a featured item, then the list

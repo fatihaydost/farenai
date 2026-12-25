@@ -2,20 +2,30 @@
 
 from __future__ import annotations
 
+import hashlib
+import re
+import sqlite3
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+import pytest
 from bs4 import BeautifulSoup
 from pydantic import BaseModel
 
 from faren.agent.page_reading import ReadingResponse
-from faren.agent.repairer import RepairActionEnvelope, RepairGiveUpAction
+from faren.agent.repairer import (
+    RepairActionEnvelope,
+    RepairGiveUpAction,
+    RepairProposePatchAction,
+)
+from faren.fetch.http_fetcher import FetchedDocument
 from faren.llm.models import AttemptRecord, LLMRouterError, RoleName, RouterResult
+from faren.sources.patch import ReplaceExtractorCodeOp, SourceSpecPatch, UpdateFetchPlanOp
 from faren.storage.repositories import RecordRepository, SourceSpecRepository
 from faren.testing.fixture_app import render_fixture_html
 from tests.test_agent_regeneration import _MERGED_TITLE_CODE, _explorer_script, _Job
-from tests.test_agent_repairer import _V3_REDESIGN_CODE
+from tests.test_agent_repairer import _SEED_URL, _V3_REDESIGN_CODE, _make_spec
 
 _NEW_PAGE = render_fixture_html("v3_redesign")
 
@@ -165,7 +175,7 @@ async def test_a_list_the_model_reads_as_empty_stops_code_that_finds_records(
     llm = _ReadingLLM([])
     source, rows, *_ = await _run(tmp_path, llm)
     assert source.active_spec_version == 1
-    assert "explorer" not in llm.calls
+    assert "explorer" not in llm.calls  # nothing it could write would go live
     assert "reading_found_no_records" in (rows[0].detail or "")
 
 
@@ -197,11 +207,109 @@ async def test_a_shorter_list_lowers_the_minimum(tmp_path: Path) -> None:
 
 
 async def test_known_records_move_to_their_new_addresses(tmp_path: Path) -> None:
-    html = _NEW_PAGE.replace('href="/announcements/', 'href="/calls/x-')
-    assert html != _NEW_PAGE
+    html = re.sub(r"SCH-2026-0(\d)", r"call-\1", _NEW_PAGE)
     *_, records = await _run(tmp_path, _ReadingLLM(_page_records(html)), broken_html=html)
     assert {r.record_key for r in records} == {r["id"] for r in _page_records(html)}
-    assert all("/calls/x-" in r.data["url"] for r in records)
+    assert all(r.data["id"] == r.record_key for r in records)
+    assert all(r.data["url"].endswith(r.record_key) for r in records)
+
+
+async def test_a_reading_of_the_wrong_block_is_held(tmp_path: Path) -> None:
+    box = "".join(
+        f'<li class="hot"><a href="/announcements/HOT-{n}">Hot call {n}</a>'
+        f"<b>2026-11-0{n}</b><i>{n}00</i></li>"
+        for n in (1, 2, 3)
+    )
+    html = _NEW_PAGE.replace("</body>", f"<ul>{box}</ul></body>")
+    wrong = [
+        {
+            "id": f"HOT-{n}",
+            "title": f"Hot call {n}",
+            "deadline": f"2026-11-0{n}",
+            "stipend": n * 100,
+            "url": f"/announcements/HOT-{n}",
+        }
+        for n in (1, 2, 3)
+    ]
+    llm = _ReadingLLM(wrong)
+    source, rows, spec, _ = await _run(tmp_path, llm, broken_html=html)
+    assert llm.calls == ["reading"]
+    assert (source.health_state, source.active_spec_version) == ("needs_attention", 1)
+    assert "reading_misses_known_records (0 of 6)" in (rows[0].detail or "")
+    assert spec.expectations.min_records == 3
+
+
+async def test_the_page_is_read_when_the_incident_continues(tmp_path: Path) -> None:
+    llm = _ReadingLLM(_page_records())
+    job = _Job(tmp_path, llm)
+    try:
+        await job.db.initialize()
+        enqueue = job.service.enqueue_repair
+
+        def _enqueue(**kwargs: Any) -> Any:
+            with sqlite3.connect(tmp_path / "job.db") as conn:
+                conn.execute("UPDATE sources SET repair_attempts_for_incident = 1")
+            return enqueue(**kwargs)
+
+        job.service.enqueue_repair = _enqueue  # type: ignore[method-assign]
+        source, rows = await job.run()
+        assert llm.calls == ["reading"]
+        assert [(r.attempt_number, r.detail) for r in rows] == [(2, "rules_from_reading_v2")]
+        assert source.active_spec_version == 2
+    finally:
+        await job.db.close()
+
+
+class _RefetchingLLM(_ReadingLLM):
+    """After the reading, a patch with new code and a fetch plan that changes nothing real."""
+
+    async def complete_structured(self, **kwargs: Any) -> Any:  # type: ignore[override]
+        if kwargs["role"] == "repairer" and kwargs["response_model"] is not ReadingResponse:
+            plan = _make_spec().fetch_plan.model_copy(update={"max_pages": 2})
+            action = RepairProposePatchAction(
+                patch=SourceSpecPatch(
+                    summary="refetch",
+                    operations=[
+                        UpdateFetchPlanOp(fetch_plan=plan),
+                        ReplaceExtractorCodeOp(code=_V3_REDESIGN_CODE),
+                    ],
+                )
+            )
+            self.calls.append("patch")
+            result = await super().complete_structured(
+                **{**kwargs, "response_model": RepairActionEnvelope}
+            )
+            return result.model_copy(update={"parsed": RepairActionEnvelope(action=action)})
+        return await super().complete_structured(**kwargs)
+
+
+@pytest.mark.parametrize("other_page", [False, True])
+async def test_a_patch_cannot_leave_the_reading_behind(tmp_path: Path, other_page: bool) -> None:
+    llm = _RefetchingLLM([])  # the model saw an empty list
+    job = _Job(tmp_path, llm)
+    raw = (_NEW_PAGE + ("<!-- rendered -->" if other_page else "")).encode()
+
+    class _Fetcher:
+        async def fetch_plan(self, _plan: Any) -> list[FetchedDocument]:
+            return [
+                FetchedDocument(
+                    url=_SEED_URL,
+                    content_type="text/html; charset=utf-8",
+                    status_code=200,
+                    raw_bytes=raw,
+                    sha256=hashlib.sha256(raw).hexdigest(),
+                )
+            ]
+
+    job.service._fetcher = _Fetcher()
+    try:
+        source, rows = await job.run()
+        assert "patch" in llm.calls
+        assert source.active_spec_version == 1
+        assert llm.calls.count("reading") == (3 if other_page else 1)  # once per fetched page
+        assert "reading_found_no_records" in " ".join(r.detail or "" for r in rows)
+    finally:
+        await job.db.close()
 
 
 async def test_the_page_that_was_read_counts_as_one_verified_run(tmp_path: Path) -> None:

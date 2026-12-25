@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import Counter
+from collections.abc import Callable
+from datetime import date
 from functools import lru_cache
 from typing import Any
 from urllib.parse import urljoin, urlsplit
@@ -43,13 +45,21 @@ _NUM = re.compile(
     r"|(?<!\d)(\d{1,2})\s?[ ./-]\s?(\d{1,2})\s?[ ./-]\s?(\d{4}|\d{2})(?!\d)"
 )
 _DMY = re.compile(
-    r"(?<!\d)(\d{1,2})(?:st|nd|rd|th|er|º|\.)?[\s,-]*(?:de |of )?([^\W\d_]{3,})\.?,?"
-    r"[\s-]*(?:de |del )?(\d{4})(?!\d)"
+    r"(?<!\d)(\d{1,2})(?:st|nd|rd|th|er|º|\.)?[\s,-]{0,4}(?:de |of )?([^\W\d_]{3,20})\.?,?"
+    r"[\s-]{0,4}(?:de |del )?(\d{4})(?!\d)"
 )
-_MDY = re.compile(r"([^\W\d_]{3,})\.?\s*(\d{1,2})(?:st|nd|rd|th)?\s*,?\s+(\d{4})(?!\d)")
+_MDY = re.compile(r"([^\W\d_]{3,20})\.?\s*(\d{1,2})(?:st|nd|rd|th)?\s*,?\s+(\d{4})(?!\d)")
 _UNSTABLE_CLASS = re.compile(
     r"\d{2,}|^(odd|even|first|last|active|clearfix)$|(first|last|odd|even)$|^(css|sc)-"
 )
+MAX_DATE_TEXT = 5_000  # dates stand in short texts; long ones would only cost time
+_WIDER_CHARSET = {  # browsers read these names as their larger relatives
+    **dict.fromkeys(("iso-8859-1", "latin-1", "latin1", "us-ascii", "ascii"), "cp1252"),
+    **dict.fromkeys(("iso-8859-9", "latin5"), "cp1254"),
+    **dict.fromkeys(("gb2312", "gbk", "gb_2312-80"), "gb18030"),
+    **dict.fromkeys(("shift_jis", "shift-jis", "sjis", "x-sjis"), "cp932"),
+    **dict.fromkeys(("euc-kr", "ks_c_5601-1987"), "cp949"),
+}
 _META_CHARSET = re.compile(rb"<meta[^>]+charset\s*=\s*[\"']?\s*([A-Za-z0-9_.:-]+)", re.IGNORECASE)
 _HEADER_CHARSET = re.compile(r"charset\s*=\s*[\"']?\s*([A-Za-z0-9_.:-]+)", re.IGNORECASE)
 
@@ -60,18 +70,32 @@ def decode(raw: bytes, content_type: str | None) -> str:
     in_page = _META_CHARSET.search(raw[:4096])
     names = [declared[1]] if declared else []
     names += [in_page[1].decode("ascii")] if in_page else []
+    names = [_WIDER_CHARSET.get(name.lower(), name) for name in names]
     for name in [*names, "utf-8"]:
-        latin = name.lower() in ("iso-8859-1", "latin-1", "latin1", "us-ascii", "ascii")
         try:
-            return raw.decode("cp1252" if latin else name).lstrip("\ufeff")
+            return raw.decode(name).lstrip("\ufeff")
         except (LookupError, UnicodeDecodeError):
             continue
-    return raw.decode("utf-8" if names else "cp1252", "replace").lstrip("\ufeff")
+    for name in [*names, "cp1252"]:  # a few broken bytes must not change the charset
+        try:
+            return raw.decode(name, "replace").lstrip("\ufeff")
+        except LookupError:
+            continue
+    return raw.decode("utf-8", "replace")
 
 
 def base_url(soup: Any, page_url: str) -> str:
     tag = soup.select_one("base[href]")
     return urljoin(page_url, str(tag["href"])) if tag is not None else page_url
+
+
+def address_of(value: Any, base: str = "http://h/") -> tuple[str, str, str]:
+    """Path, query and fragment: "#/job/3" and "#top" are different places."""
+    try:
+        parts = urlsplit(urljoin(base, clean(value)))
+    except ValueError:
+        return clean(value), "", ""
+    return parts.path.rstrip("/"), parts.query, parts.fragment
 
 
 def text(value: Any) -> str:
@@ -102,9 +126,12 @@ def _month(word: str, lang: str) -> int | None:
 
 def _iso(year: str, month: Any, day: str) -> str | None:
     year = year if len(year) == 4 else "20" + year.zfill(2)
-    if not month or not (1 <= int(month) <= 12 and 1 <= int(day) <= 31):
+    if not month or not 1990 <= int(year) <= 2050:
         return None
-    return f"{year}-{int(month):02d}-{int(day):02d}" if 1990 <= int(year) <= 2050 else None
+    try:
+        return date(int(year), int(month), int(day)).isoformat()
+    except ValueError:  # 31 February
+        return None
 
 
 def _numeric_date(groups: tuple[str, ...], order: str) -> str | None:
@@ -120,6 +147,7 @@ def _numeric_date(groups: tuple[str, ...], order: str) -> str | None:
 
 def dates(raw: str, order: str, lang: str = "") -> list[str]:
     """Every date in a text, in order of appearance; ``order`` settles 03/04/2026."""
+    raw = raw[:MAX_DATE_TEXT]
     found: list[tuple[int, str]] = []
     for m in _NUM.finditer(raw):
         if value := _numeric_date(m.groups(), order):
@@ -150,7 +178,8 @@ class Values(dict[str, str]):
 class Page:
     """A parsed page with the lookups every rule needs; its elements live as long as it does."""
 
-    def __init__(self, html: str, parser: str) -> None:
+    def __init__(self, html: str, parser: str, check: Callable[[], None] = lambda: None) -> None:
+        self.check = check  # raises when the time for a derivation is over
         self.soup: Any = BeautifulSoup(html, parser)
         for tag in self.soup(SKIP):
             tag.decompose()
@@ -206,6 +235,7 @@ class Page:
     def read(self, entry: list[Any], ftype: str) -> Values:
         key = (ftype, *map(id, entry))
         if key not in self._values:
+            self.check()
             self._values[key] = _entry_values(entry, ftype, self.lang)
         return self._values[key]
 
@@ -391,11 +421,9 @@ def extract_with(
 def _typed(value: str | None, ftype: str, base: str) -> Any:
     if value is None:
         return None
-    if ftype == "url":
-        return urljoin(base, value)
-    if ftype in ("int", "float"):
-        try:
-            return int(value) if ftype == "int" else float(value)
-        except ValueError:
-            return value  # the schema check reports it
-    return value
+    try:
+        if ftype == "url":
+            return urljoin(base, value)
+        return {"int": int, "float": float}.get(ftype, str)(value)
+    except ValueError:
+        return value  # the schema check reports it
