@@ -15,6 +15,7 @@ node site/og.mjs              # re-render the share images (needs Chrome; CHROME
 | `src/i18n/en.mjs`, `src/i18n/tr.mjs` | Every word on the page, including the demo in the hero. Keep both files in step. |
 | `src/page.mjs` | The page template. |
 | `src/radar.mjs` | The halftone radar drawings, in the same language as the app's `RadarScope`. |
+| `static/js/radar3d.js` | The 3D radar behind the hero (WebGL2). It follows the demo's phases through `farenai:step` events; `site.js` draws a flat one where WebGL2 is missing. |
 | `static/` | CSS, the script, fonts and images, served under `assets/`. |
 
 The English page sends a browser whose first language is Turkish to `/tr/` once; the language

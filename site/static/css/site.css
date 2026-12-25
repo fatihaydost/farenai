@@ -621,6 +621,25 @@ ol {
   width: 100%;
   height: 100%;
 }
+/* The 3D radar (radar3d.js) replaces both when the browser has WebGL2. */
+.hero-radar3d {
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  left: 0;
+  display: none;
+  width: 100%;
+  height: 100%;
+  -webkit-mask-image: linear-gradient(#0000, #000 90px 88%, #0000);
+  mask-image: linear-gradient(#0000, #000 90px 88%, #0000);
+  pointer-events: none;
+}
+.radar-3d .hero-radar3d {
+  display: block;
+}
+.radar-3d .hero-bg {
+  display: none;
+}
 .hero-in {
   text-align: center;
 }
@@ -796,6 +815,13 @@ h1 span + span {
   width: 16px;
   height: 16px;
   color: var(--muted);
+}
+/* The 3D radar slides behind the window and shows through it. */
+.radar-3d .app {
+  background: color-mix(in srgb, var(--surface) 80%, #0000);
+}
+.radar-3d .app-side {
+  background: color-mix(in srgb, var(--sidebar) 72%, #0000);
 }
 .app-main {
   display: flex;

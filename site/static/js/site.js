@@ -90,6 +90,9 @@
       list.forEach((ev, i) => {
         const was = ev.classList.contains("is-in");
         ev.classList.toggle("is-in", i < shown);
+        if (!was && i < shown) {
+          demo.dispatchEvent(new CustomEvent("farenai:step", { bubbles: true, detail: { phase, step: i } }));
+        }
         // Only the newest event animates; the rest just move up.
         ev.classList.toggle("is-old", was && i < shown);
       });
@@ -248,14 +251,14 @@
   }
 
   /*
-   * Hero radar, drawn like a real scope: the dots stay where they are and only the
+   * Flat hero radar for browsers without WebGL2, drawn like a real scope: the dots stay where they are and only the
    * sweep line turns. A dot brightens and grows as the line crosses it, then fades
    * like phosphor; a faint glow trails the line, and the red echoes (changes) flare
    * when the sweep finds them. Without the script the static scope stays in place.
    */
   function initRadar() {
     const host = document.querySelector(".hero-bg");
-    if (!host) return;
+    if (!host || root.classList.contains("radar-3d")) return; // radar3d.js has taken over
     const canvas = document.createElement("canvas");
     canvas.className = "hero-radar";
     canvas.setAttribute("aria-hidden", "true");
