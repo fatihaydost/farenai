@@ -277,6 +277,7 @@ ${
     : ""
 }
 </script>
+<script defer src="${base}assets/js/radar3d.js"></script>
 <script defer src="${base}assets/js/site.js"></script>
 </head>
 <body>
