@@ -167,12 +167,12 @@
   --stage-echo: #ff5c72;
   --stage-alert: #f3bd7f;
   /* Group stage: the same scene at night, so a group is told from a source at a glance. */
-  --night-bg: #1b3a5c;
-  --night-lit: #2c5a86;
-  --night-edge: #10253d;
-  --night-dot: #8dbbe6;
-  --night-dot-lit: #d3e9ff;
-  --night-muted: #bccfe2;
+  --night-bg: #1e4c59;
+  --night-lit: #307382;
+  --night-edge: #12323b;
+  --night-dot: #91d3e2;
+  --night-dot-lit: #d5f5fd;
+  --night-muted: #bed9e0;
   --stage-text: #f1f4f3;
   --stage-muted: #b9cdc8;
   --shadow-pop: 0 10px 30px color-mix(in srgb, var(--bi-neutral-950) 14%, transparent);
@@ -272,9 +272,9 @@
   --stage-bg: #0e2420;
   --stage-lit: #1b3630;
   --stage-edge: #0b1110;
-  --night-bg: #0d1d31;
-  --night-lit: #1c3c60;
-  --night-edge: #080d16;
+  --night-bg: #0e2730;
+  --night-lit: #1f4f5d;
+  --night-edge: #091115;
   --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.5);
   --status-ok-bg: var(--bi-success-950);
   --banner-warn-bg: var(--bi-warning-950);
@@ -358,9 +358,9 @@
     --stage-bg: #0e2420;
     --stage-lit: #1b3630;
     --stage-edge: #0b1110;
-    --night-bg: #0d1d31;
-    --night-lit: #1c3c60;
-    --night-edge: #080d16;
+    --night-bg: #0e2730;
+    --night-lit: #1f4f5d;
+    --night-edge: #091115;
     --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.5);
     --status-ok-bg: var(--bi-success-950);
     --banner-warn-bg: var(--bi-warning-950);
