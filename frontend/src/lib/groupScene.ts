@@ -1,14 +1,14 @@
 /**
- * The group stage: a network, where the source page is a single radar.
+ * The group stage: a dome over the sources, where the source page is a disc on the ground.
  *
- * Every source is a small radar on an orbit around the centre. A ring of light leaves the centre
- * and wakes each source as it passes; what a source found runs back along its thread. The number
- * of orbits follows the number of sources, so three and forty both fit.
+ * Every source is a star on the dome. A beam turns under it and wakes the stars it passes; one
+ * that found something glows and lifts the dome around it. Only those are named, so three and
+ * forty sources look equally calm. The dome is drawn with WebGL2, stars and names on a 2D canvas.
  *
  * Purely visual: the host is `aria-hidden`, and the same sources are listed below as buttons.
  */
 
-import { layoutNodes, type GroupNode } from "./groupNodes";
+import { placeOnDome, type DomePlace, type GroupNode } from "./groupNodes";
 import { boxesOverlap, type Box } from "./radarLayout";
 
 export interface GroupScene {
@@ -17,16 +17,11 @@ export interface GroupScene {
   destroy(): void;
 }
 
-interface Body {
+interface Star extends DomePlace {
   readonly node: GroupNode;
-  x: number;
-  z: number;
-  scale: number;
-  readonly phase: number;
   readonly label: HTMLElement;
-  /** Label offset from the node's screen position; `null` while there is no room for it. */
+  /** Label offset from the star; `null` while its name is not written. */
   offset: readonly [number, number] | null;
-  lift: number;
   lit: number;
   glow: number;
 }
@@ -34,14 +29,86 @@ interface Body {
 type Screen = readonly [x: number, y: number, f: number];
 
 const TAU = Math.PI * 2;
-const RAD = Math.PI / 180;
-const DISTANCE = 4.2;
+const TILT = 0.24;
+const DISTANCE = 3.6;
+const SWAY = 0.09;
+const SWEEP_RATE = 0.55;
+const FAST_RATE = 2.4;
+const MAX_GLOWS = 12;
+const GLOW_WIDTH = 0.018;
+const GLOW_HEIGHT = 0.055;
 const NARROW_BELOW = 760;
-/** Seconds between two rings of light. */
-const CALM_BEAT = 6;
-const FAST_BEAT = 1.5;
-const RING_SPEED = 0.42;
-const LIFT = 0.13;
+/** With this few sources every name is written, news or not. */
+const NAME_ALL_UP_TO = 6;
+
+const VERTEX = `#version 300 es
+in vec4 a;
+uniform vec2 view, centre, cam;
+uniform float size, sweep, sway, time, dpr, reveal;
+uniform vec4 glows[${MAX_GLOWS}];
+uniform vec3 base, lit, fresh, troubled;
+out float strength;
+out vec3 tone;
+void main() {
+  float e = a.x * reveal, az = a.y + sway;
+  vec3 p = vec3(cos(e) * cos(az), sin(e), cos(e) * sin(az)) * a.w;
+  vec3 still = vec3(cos(e) * cos(a.y), sin(e), cos(e) * sin(a.y));
+  bool ground = a.z > 1.5;
+  float warm = 0., worry = 0.;
+  if (!ground) {
+    for (int i = 0; i < ${MAX_GLOWS}; i++) {
+      float w = exp(-(1. - dot(still, glows[i].xyz)) / ${GLOW_WIDTH}) * min(1., abs(glows[i].w));
+      if (glows[i].w > 0.) warm += w; else worry += w;
+    }
+  }
+  float sum = min(1., warm + worry);
+  p *= 1. + ${GLOW_HEIGHT} * sum + .005 * sin(time * .7 + a.x * 6. + a.y * 2.);
+  float behind = mod(sweep - az, 6.28318);
+  float tail = exp(-behind * 1.5), front = exp(-behind * 9.);
+  float up = p.y * cam.y - p.z * cam.x, depth = p.z * cam.y + p.y * cam.x;
+  float f = ${DISTANCE.toFixed(2)} / (${DISTANCE.toFixed(2)} - depth);
+  vec2 s = centre + vec2(p.x, -up) * f * size;
+  gl_Position = vec4(s.x / view.x * 2. - 1., 1. - s.y / view.y * 2., 0, 1);
+  float side = smoothstep(-.35, .5, depth);
+  bool ring = a.z > .5;
+  strength = ((ring ? .5 : .24) + .45 * tail + .3 * front + .55 * sum) * mix(.3, 1., side);
+  if (ground) strength = (.42 + .5 * tail) * (1.5 - a.w) * 1.5 * mix(.55, 1., side);
+  strength = min(1., strength) * reveal;
+  gl_PointSize = ((ring ? 1.9 : 1.55) + 1.1 * tail + 1.1 * sum) * f * dpr * max(.7, size / 420.);
+  tone = mix(base, lit, clamp(tail + front, 0., 1.));
+  tone = mix(mix(tone, fresh, min(1., warm)), troubled, min(1., worry));
+}`;
+
+const FRAGMENT = `#version 300 es
+precision mediump float;
+in float strength;
+in vec3 tone;
+out vec4 colour;
+void main() {
+  float m = smoothstep(.5, .34, length(gl_PointCoord - .5)) * strength;
+  colour = vec4(tone * m, m);
+}`;
+
+/** Elevation, azimuth, kind (0 dot, 1 marked ring, 2 ground) and radius of every dot. */
+function domePoints(): Float32Array {
+  const points: number[] = [];
+  const rows = 30;
+  for (let row = 0; row < rows; row += 1) {
+    const elevation = (row / rows) * (Math.PI / 2);
+    const count = Math.max(5, Math.round(Math.cos(elevation) * 168));
+    for (let i = 0; i < count; i += 1) {
+      points.push(elevation, ((i + (row % 2) * 0.5) / count) * TAU, row % 10 === 0 ? 1 : 0, 1);
+    }
+  }
+  for (let ring = 1; ring <= 6; ring += 1) {
+    const radius = 1 + ring * 0.07;
+    const count = Math.round(170 * radius);
+    for (let i = 0; i < count; i += 1) {
+      points.push(0, ((i + (ring % 2) * 0.5) / count) * TAU, 2, radius);
+    }
+  }
+  return new Float32Array(points);
+}
 
 export function createGroupScene(
   stage: HTMLElement,
@@ -51,17 +118,21 @@ export function createGroupScene(
   if (typeof ResizeObserver === "undefined" || typeof IntersectionObserver === "undefined") {
     return null;
   }
-  const canvas = document.createElement("canvas");
-  const context = canvas.getContext("2d");
+  const overlay = document.createElement("canvas");
+  const context = overlay.getContext("2d");
   if (context === null) {
     return null;
   }
   const g: CanvasRenderingContext2D = context;
+  const dome = document.createElement("canvas");
   const labels = document.createElement("div");
-  host.append(canvas, labels);
+  host.append(dome, overlay, labels);
 
   const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
   const scheme = window.matchMedia("(prefers-color-scheme: dark)");
+  const points = domePoints();
+  const sin = Math.sin(TILT);
+  const cos = Math.cos(TILT);
 
   let still = motion.matches;
   let width = 1;
@@ -70,12 +141,8 @@ export function createGroupScene(
   let cx = 0;
   let cy = 0;
   let size = 1;
-  let sin = 0.7;
-  let cos = 0.7;
-  let stretch = 1;
-  let orbits: readonly number[] = [];
-  let bodies: Body[] = [];
-  let hovered: Body | null = null;
+  let stars: Star[] = [];
+  let hovered: Star | null = null;
   let running = false;
   let visible = true;
   let destroyed = false;
@@ -83,9 +150,9 @@ export function createGroupScene(
   let last = performance.now();
   let time = 0;
   let reveal = still ? 1 : 0;
-  /** Radii of the rings of light on their way out. */
-  let waves: number[] = [];
-  let sinceWave = CALM_BEAT;
+  let rate = SWEEP_RATE;
+  let sweep = 0.6;
+  let sway = 0;
   let signature = "";
   let palette = readPalette();
 
@@ -101,7 +168,7 @@ export function createGroupScene(
       lit: read("--stage-dot-lit"),
       fresh: read("--stage-echo"),
       troubled: read("--stage-alert"),
-      text: read("--stage-text"),
+      quiet: read("--stage-text"),
     };
   }
 
@@ -110,19 +177,119 @@ export function createGroupScene(
     return `${colour}${channel.toString(16).padStart(2, "0")}`;
   }
 
-  function project(x: number, y: number, z: number): Screen {
-    const f = DISTANCE / Math.max(0.4, DISTANCE - z * cos - y * sin);
-    return [cx + x * stretch * f * size, cy - (y * cos - z * sin) * f * size, f];
+  function project(elevation: number, azimuth: number, radius: number): Screen {
+    const flat = Math.cos(elevation) * radius;
+    const x = flat * Math.cos(azimuth);
+    const y = Math.sin(elevation) * radius;
+    const z = flat * Math.sin(azimuth);
+    const f = DISTANCE / (DISTANCE - (z * cos + y * sin));
+    return [cx + x * f * size, cy - (y * cos - z * sin) * f * size, f];
   }
 
-  function colourOf(body: Body): string {
-    return body.node.state === "quiet" ? palette.dot : palette[body.node.state];
+  function rise(star: Star): number {
+    return star.node.state === "quiet" || running ? 0 : reveal;
   }
 
-  function bob(body: Body): number {
-    const drift = still ? 0 : 0.012 * Math.sin(time * 0.8 + body.phase * TAU);
-    return body.lift * LIFT + body.glow * 0.03 + drift;
+  function locate(star: Star, turn = sway): Screen {
+    return project(star.elevation * reveal, star.azimuth + turn, 1 + GLOW_HEIGHT * rise(star));
   }
+
+  function createDome(): (() => void) | null {
+    const gl = dome.getContext("webgl2", { antialias: false, premultipliedAlpha: true });
+    if (gl === null) {
+      return null;
+    }
+    const program = gl.createProgram();
+    for (const [type, source] of [
+      [gl.VERTEX_SHADER, VERTEX],
+      [gl.FRAGMENT_SHADER, FRAGMENT],
+    ] as const) {
+      const shader = gl.createShader(type);
+      if (shader === null) {
+        return null;
+      }
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      gl.attachShader(program, shader);
+    }
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      return null;
+    }
+    gl.useProgram(program);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, points, gl.STATIC_DRAW);
+    const slot = gl.getAttribLocation(program, "a");
+    gl.enableVertexAttribArray(slot);
+    gl.vertexAttribPointer(slot, 4, gl.FLOAT, false, 0, 0);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    const at = (name: string): WebGLUniformLocation | null => gl.getUniformLocation(program, name);
+    const u = {
+      view: at("view"), centre: at("centre"), cam: at("cam"), size: at("size"), sweep: at("sweep"),
+      sway: at("sway"), time: at("time"), dpr: at("dpr"), reveal: at("reveal"),
+      glows: at("glows[0]"), base: at("base"), lit: at("lit"), fresh: at("fresh"),
+      troubled: at("troubled"),
+    };
+    const channels = (hex: string): [number, number, number] => [
+      parseInt(hex.slice(1, 3), 16) / 255,
+      parseInt(hex.slice(3, 5), 16) / 255,
+      parseInt(hex.slice(5, 7), 16) / 255,
+    ];
+    const glows = new Float32Array(MAX_GLOWS * 4);
+    return () => {
+      gl.viewport(0, 0, dome.width, dome.height);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      glows.fill(0);
+      stars
+        .filter((star) => star.node.state !== "quiet")
+        .sort((a, b) => b.node.weight - a.node.weight)
+        .slice(0, MAX_GLOWS)
+        .forEach((star, index) => {
+          const flat = Math.cos(star.elevation);
+          const strength = rise(star) * (star.node.state === "fresh" ? 1 : -1);
+          glows.set(
+            [
+              flat * Math.cos(star.azimuth),
+              Math.sin(star.elevation),
+              flat * Math.sin(star.azimuth),
+              strength,
+            ],
+            index * 4,
+          );
+        });
+      gl.uniform2f(u.view, width, height);
+      gl.uniform2f(u.centre, cx, cy);
+      gl.uniform2f(u.cam, sin, cos);
+      gl.uniform1f(u.size, size);
+      gl.uniform1f(u.sweep, ((sweep % TAU) + TAU) % TAU);
+      gl.uniform1f(u.sway, sway);
+      gl.uniform1f(u.time, time);
+      gl.uniform1f(u.dpr, dpr);
+      gl.uniform1f(u.reveal, reveal);
+      gl.uniform4fv(u.glows, glows);
+      gl.uniform3fv(u.base, channels(palette.dot));
+      gl.uniform3fv(u.lit, channels(palette.lit));
+      gl.uniform3fv(u.fresh, channels(palette.fresh));
+      gl.uniform3fv(u.troubled, channels(palette.troubled));
+      gl.drawArrays(gl.POINTS, 0, points.length / 4);
+    };
+  }
+
+  /** Without WebGL2 the front of the dome is drawn plainly, without the beam's afterglow. */
+  const drawDome =
+    createDome() ??
+    ((): void => {
+      g.fillStyle = fade(palette.dot, 0.4);
+      for (let i = 0; i < points.length; i += 8) {
+        const azimuth = (points[i + 1] ?? 0) + sway;
+        if (Math.sin(azimuth) > -0.1) {
+          const [x, y] = project((points[i] ?? 0) * reveal, azimuth, points[i + 3] ?? 1);
+          g.fillRect(x, y, 1.5, 1.5);
+        }
+      }
+    });
 
   function keepAreas(): readonly Box[] {
     const origin = stage.getBoundingClientRect();
@@ -141,294 +308,171 @@ export function createGroupScene(
     width = Math.max(1, stage.clientWidth);
     height = Math.max(1, stage.clientHeight);
     dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.round(width * dpr);
-    canvas.height = Math.round(height * dpr);
-    fit();
-    placeLabels();
+    for (const canvas of [dome, overlay]) {
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+    }
+    const keep = keepAreas();
+    if (width < NARROW_BELOW) {
+      const top = Math.max(0, ...keep.filter((b) => b[1] < height / 2).map((b) => b[3]));
+      const bottom = Math.min(height, ...keep.filter((b) => b[1] >= height / 2).map((b) => b[1]));
+      size = Math.min(width * 0.4, (bottom - top - 60) / 1.35);
+      cx = width / 2;
+      // Centred in the room between the headline and the buttons.
+      cy = (top + bottom) / 2 + size * 0.42;
+    } else {
+      size = Math.min(width * 0.31, height * 0.56);
+      cx = Math.min(width * 0.64, width - size * 1.42);
+      cy = height * 0.79;
+    }
+    placeLabels(keep);
     if (still) {
       draw(performance.now());
     }
   }
 
-  /** Turns and scales the network into the room between the headline and the buttons. */
-  function fit(): void {
+  function placeLabels(keep: readonly Box[]): void {
     const narrow = width < NARROW_BELOW;
-    const keep = keepAreas();
-    const textBottom = Math.max(0, ...keep.filter((b) => b[1] < height / 2).map((b) => b[3]));
-    const buttonsTop = Math.min(height, ...keep.filter((b) => b[1] >= height / 2).map((b) => b[1]));
-    const tilt = (narrow ? 62 : orbits.length > 1 ? 46 : 36) * RAD;
-    sin = Math.sin(tilt);
-    cos = Math.cos(tilt);
-    // A wide window gets wide orbits; names are wider than high.
-    stretch = narrow ? 1 : orbits.length > 1 ? 1.5 : 1.25;
-    if (bodies.length === 0) {
-      return;
-    }
-    const settle = (area: Box): void => {
-      [cx, cy, size] = [0, 0, 1];
-      const boxes = bodies.map((body) => spotOf(body));
-      const left = Math.min(...boxes.map((box) => box[0]));
-      const top = Math.min(...boxes.map((box) => box[1]));
-      const right = Math.max(...boxes.map((box) => box[2]));
-      const bottom = Math.max(...boxes.map((box) => box[3]));
-      const scale = Math.min(
-        (area[2] - area[0]) / (right - left),
-        (area[3] - area[1]) / (bottom - top),
-        narrow ? 260 : 400,
-      );
-      cx = (area[0] + area[2]) / 2 - ((left + right) / 2) * scale;
-      cy = (area[1] + area[3]) / 2 - ((top + bottom) / 2) * scale;
-      size = scale;
-    };
-    if (narrow) {
-      settle([34, textBottom + 26, width - 34, buttonsTop - 46]);
-      return;
-    }
-    // Beside the headline there is often room; only when a disc would touch it, start below it.
-    const [left, right, bottom] = [width * 0.12, width - 70, height - 74];
-    settle([left, height * 0.14, right, bottom]);
-    if (bodies.some((body) => keep.some((area) => boxesOverlap(spotOf(body), area)))) {
-      settle([left, textBottom + 14, right, bottom]);
-    }
-    if (bodies.some((body) => keep.some((area) => boxesOverlap(spotOf(body), area)))) {
-      settle([left, textBottom + 14, right, buttonsTop - 44]);
-    }
-  }
-
-  /** The screen box of a node's disc at rest. */
-  function spotOf(body: Body): Box {
-    const [x, y] = project(body.x, body.node.state === "quiet" ? 0 : LIFT, body.z);
-    const [rx, ry] = reach(body);
-    return [x - rx, y - ry, x + rx, y + ry];
-  }
-
-  /** Half width and half height of a node's disc on screen. */
-  function reach(body: Body): readonly [number, number] {
-    const [, , f] = project(body.x, 0, body.z);
-    return [body.scale * f * size, body.scale * sin * f * size];
-  }
-
-  function placeLabels(): void {
-    const keep = keepAreas();
-    const spots = bodies.map(spotOf);
-    const [hx, hy] = project(0, 0, 0);
-    const taken: Box[] = [[hx - 16, hy - 12, hx + 16, hy + 12]];
-    const rank = { troubled: 0, fresh: 1, quiet: 2 } as const;
-    const order = bodies
-      .map((body, index) => ({ body, index }))
-      .sort((a, b) => rank[a.body.node.state] - rank[b.body.node.state]);
-    for (const { body, index } of order) {
-      const spot = spots[index] ?? [0, 0, 0, 0];
-      const x = (spot[0] + spot[2]) / 2;
-      const y = (spot[1] + spot[3]) / 2;
-      const w = body.label.offsetWidth;
-      const h = body.label.offsetHeight;
-      const [rx, ry] = [spot[2] - x, spot[3] - y];
+    const heldReveal = reveal;
+    reveal = 1;
+    const spots = stars.map((star) => locate(star, 0));
+    reveal = heldReveal;
+    const taken: Box[] = [];
+    const room = narrow ? 4 : 7;
+    let written = 0;
+    const order = stars
+      .map((star, index) => ({ star, index }))
+      .sort((a, b) => b.star.node.weight - a.star.node.weight);
+    for (const { star, index } of order) {
+      star.offset = null;
+      const wanted = star.node.state !== "quiet" || stars.length <= NAME_ALL_UP_TO;
+      if (!wanted || written >= room) {
+        continue;
+      }
+      const [x, y] = spots[index] ?? [0, 0, 1];
+      const w = star.label.offsetWidth;
+      const h = star.label.offsetHeight;
+      // Names point away from the middle of the dome.
+      const right = [18, -h / 2] as const;
+      const left = [-w - 18, -h / 2] as const;
+      const sides = x >= cx ? [right, left] : [left, right];
       let best: { cost: number; offset: readonly [number, number]; box: Box } | null = null;
-      const choices = [
-        [-w / 2, ry + 5],
-        [-w / 2, -ry - h - 5],
-        [rx + 8, -h / 2],
-        [-rx - w - 8, -h / 2],
-      ] as const;
-      choices.forEach(([dx, dy], choice) => {
-        const box: Box = [x + dx, y + dy, x + dx + w, y + dy + h];
-        let cost = choice * 3;
-        if (box[0] < 6 || box[2] > width - 6 || box[3] > height - 6) {
-          cost += 1000;
-        }
-        cost += 1000 * keep.filter((area) => boxesOverlap(box, area)).length;
-        cost += 1000 * taken.filter((area) => boxesOverlap(box, area)).length;
-        cost += 90 * spots.filter((other, i) => i !== index && boxesOverlap(box, other)).length;
+      for (const [choice, [dx, dy]] of [
+        ...sides,
+        [-w / 2, -h - 16] as const,
+        [-w / 2, 16] as const,
+      ].entries()) {
+        // The dome sways a little, so labels keep that much air.
+        const box: Box = [x + dx - 8, y + dy - 3, x + dx + w + 8, y + dy + h + 3];
+        const outside = box[0] < 0 || box[2] > width || box[3] > height;
+        const cost =
+          choice +
+          (outside ? 1000 : 0) +
+          1000 * [...keep, ...taken].filter((area) => boxesOverlap(box, area)).length +
+          20 *
+            spots.filter(
+              ([px, py], i) =>
+                i !== index && boxesOverlap(box, [px - 6, py - 6, px + 6, py + 6]),
+            ).length;
         if (best === null || cost < best.cost) {
           best = { cost, offset: [dx, dy], box };
         }
-      });
-      const chosen = best as { cost: number; offset: readonly [number, number]; box: Box } | null;
-      // A quiet name that would cover another disc waits until its own is pointed at.
-      const limit = body.node.state === "quiet" ? 90 : 1000;
-      body.offset = chosen !== null && chosen.cost < limit ? chosen.offset : null;
-      if (chosen !== null && body.offset !== null) {
-        taken.push(chosen.box);
+      }
+      if (best !== null && best.cost < 1000) {
+        star.offset = best.offset;
+        taken.push(best.box);
+        written += 1;
       }
     }
-  }
-
-  function dot(x: number, y: number, radius: number): void {
-    g.beginPath();
-    g.arc(x, y, radius, 0, TAU);
-    g.fill();
   }
 
   function draw(now: number): void {
     const step = Math.max(0, Math.min(0.05, (now - last) / 1000));
     last = now;
     time += step;
-    reveal = still ? 1 : Math.min(1, reveal + step / 1.4);
-
-    const edge = (orbits.at(-1) ?? 0) + 0.5;
-    if (!still) {
-      sinceWave += step;
-      if (sinceWave > (running ? FAST_BEAT : CALM_BEAT)) {
-        sinceWave = 0;
-        waves.push(0);
-      }
-      const speed = RING_SPEED * (running ? 1.9 : 1) * Math.max(1, edge * 0.75);
-      waves = waves.map((radius) => radius + step * speed).filter((radius) => radius < edge);
+    if (still) {
+      reveal = 1;
+      sweep = 1.1;
+      sway = 0;
+    } else {
+      reveal += (1 - reveal) * (1 - Math.exp(-step * 2.2));
+      rate += ((running ? FAST_RATE : SWEEP_RATE) - rate) * (1 - Math.exp(-step * 2.4));
+      sweep += step * rate;
+      sway = SWAY * Math.sin(time * 0.22);
     }
-
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, width, height);
-    drawOrbits();
-    for (const radius of waves) {
-      drawWave(radius, 1 - radius / edge);
-    }
-    for (const body of bodies) {
-      const distance = Math.hypot(body.x, body.z);
-      const passing = waves.some((radius) => Math.abs(radius - distance) < 0.05);
-      body.lit = passing ? 1 : Math.max(0, body.lit - step * 0.7);
-      const goal = body.node.state === "quiet" || running ? 0 : 1;
-      body.lift = still ? goal : body.lift + (goal - body.lift) * (1 - Math.exp(-step * 3));
-      const near = body === hovered ? 1 : 0;
-      body.glow = still ? near : body.glow + (near - body.glow) * (1 - Math.exp(-step * 9));
-      drawThread(body);
-    }
-    drawCentre();
-    // The nearest are drawn last, over the ones behind them.
-    for (const body of [...bodies].sort((a, b) => a.z - b.z)) {
-      drawNode(body);
-    }
-  }
-
-  function drawOrbits(): void {
-    for (const orbit of orbits) {
-      const count = Math.round(orbit * 110);
-      g.fillStyle = fade(palette.dot, 0.34 * reveal);
-      for (let i = 0; i < count; i += 1) {
-        const angle = (i / count) * TAU;
-        const [x, y, f] = project(orbit * Math.cos(angle), 0, orbit * Math.sin(angle));
-        dot(x, y, 0.9 * f);
+    drawDome();
+    drawBeam();
+    for (const star of stars) {
+      if (star !== hovered) {
+        drawStar(star, step);
       }
     }
-  }
-
-  function drawWave(radius: number, strength: number): void {
-    // A bright front with two fainter rows behind it.
-    for (let row = 0; row < 3; row += 1) {
-      const r = radius - row * 0.035;
-      if (r <= 0) {
-        continue;
-      }
-      const count = Math.round(40 + r * 130);
-      g.fillStyle = fade(palette.lit, strength * (0.75 - row * 0.26));
-      for (let i = 0; i < count; i += 1) {
-        const angle = ((i + row * 0.5) / count) * TAU;
-        const [x, y, f] = project(r * Math.cos(angle), 0.02 * strength, r * Math.sin(angle));
-        dot(x, y, (1.5 - row * 0.3) * f);
-      }
+    if (hovered !== null) {
+      drawStar(hovered, step);
     }
   }
 
-  function drawThread(body: Body): void {
-    const length = Math.hypot(body.x, body.z);
-    const end = 1 - body.scale / length;
-    const loud = body.node.state !== "quiet";
-    const colour = colourOf(body);
-    const [ax, ay] = project(body.x * 0.07, 0, body.z * 0.07);
-    const lift = bob(body);
-    const [bx, by] = project(body.x * end, lift * end, body.z * end);
-    g.strokeStyle = fade(colour, (loud ? 0.42 : 0.14) * reveal + 0.4 * body.glow);
-    g.lineWidth = 1 + body.glow * 0.6;
-    g.beginPath();
-    g.moveTo(ax, ay);
-    g.lineTo(bx, by);
-    g.stroke();
-    if (body.node.state === "fresh" && !still && !running) {
-      const t = end * (1 - ((time * 0.3 + body.phase * 3) % 1));
-      const [x, y, f] = project(body.x * t, lift * t, body.z * t);
-      g.fillStyle = fade(colour, reveal);
-      dot(x, y, 2.8 * f);
-    }
-  }
-
-  function drawCentre(): void {
-    const [x, y] = project(0, 0, 0);
-    const beat = still ? 0.4 : Math.min(1, sinceWave / 1.2);
-    g.strokeStyle = fade(palette.lit, 0.8 * (1 - beat) + 0.25);
-    g.lineWidth = 1.5;
-    for (const radius of [11, 17]) {
+  /** The beam is an arc from the horizon to the top, with light falling off behind it. */
+  function drawBeam(): void {
+    const front = Math.sin(sweep) * 0.5 + 0.5;
+    for (let layer = 0; layer < 9; layer += 1) {
+      g.strokeStyle = fade(palette.lit, (0.1 + 0.55 * front) * (1 - layer / 9) ** 2 * reveal);
+      g.lineWidth = layer === 0 ? 1.6 : 3;
       g.beginPath();
-      g.ellipse(x, y, radius, radius * sin, 0, 0, TAU);
+      for (let i = 0; i <= 28; i += 1) {
+        const [x, y] = project((i / 28) * (Math.PI / 2) * reveal, sweep - layer * 0.012, 1);
+        if (i === 0) {
+          g.moveTo(x, y);
+        } else {
+          g.lineTo(x, y);
+        }
+      }
       g.stroke();
     }
-    g.fillStyle = palette.text;
-    dot(x, y, 5 * reveal);
   }
 
-  function drawNode(body: Body): void {
-    const shown = 1 - (1 - Math.max(0, Math.min(1, reveal * 1.7 - body.phase * 0.7))) ** 3;
-    if (shown <= 0) {
-      body.label.style.opacity = "0";
-      return;
-    }
-    const colour = colourOf(body);
-    const loud = body.node.state !== "quiet";
-    const lift = bob(body);
-    const [x, y, f] = project(body.x, lift, body.z);
-    const [fullX, fullY] = reach(body);
-    const rx = fullX * shown * (1 + 0.08 * body.glow);
-    const ry = fullY * shown * (1 + 0.08 * body.glow);
+  function drawStar(star: Star, step: number): void {
+    const behind = (((sweep - star.azimuth - sway) % TAU) + TAU) % TAU;
+    star.lit = behind < 0.3 && !still ? 1 : Math.max(0, star.lit - step * 0.55);
+    const near = star === hovered ? 1 : 0;
+    star.glow = still ? near : star.glow + (near - star.glow) * (1 - Math.exp(-step * 9));
+    const loud = star.node.state !== "quiet";
+    const colour = palette[star.node.state];
+    const [x, y, f] = locate(star);
 
-    if (lift > 0.03) {
-      const [gx, gy] = project(body.x, 0, body.z);
-      g.strokeStyle = fade(colour, 0.5 * shown);
+    if (loud && !running) {
+      const pulse = still ? 0.35 : (time * 0.4 + star.azimuth) % 1;
+      g.strokeStyle = fade(colour, 0.6 * (1 - pulse) * reveal);
       g.lineWidth = 1.4;
       g.beginPath();
-      g.moveTo(gx, gy);
-      g.lineTo(x, y);
+      g.arc(x, y, (6 + 18 * pulse) * f, 0, TAU);
       g.stroke();
     }
-
-    // Its own small radar: a faint plate, dotted rings that thin out with size, and a sweep.
-    g.fillStyle = fade(colour, (loud ? 0.13 : 0.07) + 0.1 * body.glow + 0.1 * body.lit);
+    const halo = (loud ? 15 : 7 + 5 * star.lit + 6 * star.glow) * f;
+    const light = g.createRadialGradient(x, y, 0, x, y, halo);
+    light.addColorStop(0, fade(colour, (loud ? 0.5 : 0.16 + 0.34 * star.lit + 0.3 * star.glow) * reveal));
+    light.addColorStop(1, fade(colour, 0));
+    g.fillStyle = light;
     g.beginPath();
-    g.ellipse(x, y, rx, ry, 0, 0, TAU);
+    g.arc(x, y, halo, 0, TAU);
     g.fill();
-    const rings = rx > 90 ? 7 : rx > 50 ? 5 : rx > 26 ? 3 : 2;
-    const sweep = still ? 5 + body.phase * 5 : time * (running ? 3.2 : 0.8) + body.phase * TAU;
-    for (let ring = 1; ring <= rings; ring += 1) {
-      const share = ring / rings;
-      const count = Math.max(8, Math.round((TAU * rx * share) / (ring === rings ? 5.5 : 8)));
-      for (let i = 0; i < count; i += 1) {
-        const angle = (i / count) * TAU;
-        const behind = (((sweep - angle) % TAU) + TAU) % TAU;
-        const tail = Math.exp(-behind * 1.1);
-        g.fillStyle = fade(
-          tail > 0.35 && !loud ? palette.lit : colour,
-          ((ring === rings ? 0.72 : 0.36) + 0.5 * tail + 0.3 * body.lit + 0.2 * body.glow) * shown,
-        );
-        dot(
-          x + rx * share * Math.cos(angle),
-          y + ry * share * Math.sin(angle),
-          (ring === rings ? 1.15 : 0.95) * f + 0.3 * tail,
-        );
-      }
-    }
-    g.strokeStyle = fade(loud ? colour : palette.lit, 0.6 * shown);
-    g.lineWidth = 1.2;
+    g.fillStyle = fade(colour, reveal * (loud ? 1 : 0.8 + 0.2 * star.lit));
     g.beginPath();
-    g.moveTo(x, y);
-    g.lineTo(x + rx * Math.cos(sweep), y + ry * Math.sin(sweep));
-    g.stroke();
-    g.fillStyle = loud ? colour : palette.text;
-    dot(x, y, (loud ? 4 : 2.6) * f * shown);
+    g.arc(x, y, ((loud ? 5 : 2.9 + 0.9 * star.lit) + 1.6 * star.glow) * f, 0, TAU);
+    g.fill();
 
-    const offset = body.offset ?? (body === hovered ? ([10, -34] as const) : null);
+    const offset =
+      star.offset ??
+      (star === hovered
+        ? ([x > width - 200 ? -star.label.offsetWidth - 18 : 18, -star.label.offsetHeight / 2] as const)
+        : null);
     if (offset !== null) {
-      body.label.style.transform = `translate(${x + offset[0]}px, ${y + offset[1]}px)`;
+      star.label.style.transform = `translate(${x + offset[0]}px, ${y + offset[1]}px)`;
+      star.label.style.textAlign = offset[0] < -star.label.offsetWidth ? "right" : "left";
     }
-    body.label.style.opacity =
-      offset === null ? "0" : String(shown * (loud || body === hovered ? 1 : 0.8));
+    star.label.style.opacity = offset === null ? "0" : String(Math.max(0, reveal * 2 - 1));
   }
 
   function loop(now: number): void {
@@ -445,54 +489,51 @@ export function createGroupScene(
     }
   }
 
-  function bodyAt(event: MouseEvent): Body | null {
+  function starAt(event: MouseEvent): Star | null {
     if (event.target instanceof Element && event.target.closest("a, button") !== null) {
       return null;
     }
     const origin = stage.getBoundingClientRect();
     const px = event.clientX - origin.left;
     const py = event.clientY - origin.top;
-    let best: Body | null = null;
-    let nearest = Infinity;
-    for (const body of bodies) {
-      const [x, y] = project(body.x, bob(body), body.z);
-      const [rx, ry] = reach(body);
-      // Small discs keep a comfortable target.
-      const distance = Math.hypot((px - x) / Math.max(rx, 20), (py - y) / Math.max(ry, 18));
-      const offset = body.offset;
+    let best: Star | null = null;
+    let nearest = 22;
+    for (const star of stars) {
+      const [x, y] = locate(star);
+      const { offset, label } = star;
       const onLabel =
         offset !== null &&
         px >= x + offset[0] &&
-        px <= x + offset[0] + body.label.offsetWidth &&
+        px <= x + offset[0] + label.offsetWidth &&
         py >= y + offset[1] &&
-        py <= y + offset[1] + body.label.offsetHeight;
-      const score = onLabel ? 0.5 : distance;
-      if (score <= 1 && score < nearest) {
-        nearest = score;
-        best = body;
+        py <= y + offset[1] + label.offsetHeight;
+      const distance = onLabel ? 1 : Math.hypot(px - x, py - y);
+      if (distance < nearest) {
+        nearest = distance;
+        best = star;
       }
     }
     return best;
   }
 
-  const hover = (body: Body | null): void => {
-    if (body === hovered) {
+  const hover = (star: Star | null): void => {
+    if (star === hovered) {
       return;
     }
     hovered?.label.classList.remove("is-near");
-    hovered = body;
+    hovered = star;
     hovered?.label.classList.add("is-near");
-    stage.classList.toggle("is-pointing", body !== null);
+    stage.classList.toggle("is-pointing", star !== null);
     if (still) {
       draw(performance.now());
     }
   };
-  const handlePointer = (event: PointerEvent): void => hover(bodyAt(event));
+  const handlePointer = (event: PointerEvent): void => hover(starAt(event));
   const handleLeave = (): void => hover(null);
   const handleClick = (event: MouseEvent): void => {
-    const body = bodyAt(event);
-    if (body !== null) {
-      onOpen(body.node.key);
+    const star = starAt(event);
+    if (star !== null) {
+      onOpen(star.node.key);
     }
   };
   const handleScheme = (): void => {
@@ -536,9 +577,8 @@ export function createGroupScene(
       signature = nextSignature;
       hover(null);
       labels.replaceChildren();
-      const layout = layoutNodes(nodes.length);
-      orbits = layout.orbits;
-      bodies = nodes.map((node, index) => {
+      const places = placeOnDome(nodes.length);
+      stars = nodes.map((node, index) => {
         const label = document.createElement("div");
         label.className = `node-label node-label--${node.state}`;
         const name = document.createElement("strong");
@@ -547,14 +587,9 @@ export function createGroupScene(
         note.textContent = node.note;
         label.append(name, note);
         labels.append(label);
-        const place = layout.places[index] ?? { x: 0, z: 0, scale: 0.1 };
-        return {
-          node, ...place, label,
-          phase: index / nodes.length,
-          offset: null, lift: 0, lit: 0, glow: 0,
-        };
+        const place = places[index] ?? { elevation: 0.5, azimuth: Math.PI / 2 };
+        return { node, ...place, label, offset: null, lit: 0, glow: 0 };
       });
-      labels.classList.toggle("is-crowded", nodes.length > 6);
       resize();
       schedule();
     },
@@ -572,6 +607,7 @@ export function createGroupScene(
       stage.removeEventListener("click", handleClick);
       scheme.removeEventListener("change", handleScheme);
       motion.removeEventListener("change", handleMotion);
+      dome.getContext("webgl2")?.getExtension("WEBGL_lose_context")?.loseContext();
       host.replaceChildren();
     },
   };

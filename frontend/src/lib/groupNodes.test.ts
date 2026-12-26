@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { SourceSummaryDTO } from "../api/sourcesClient";
-import { buildGroupNodes, layoutNodes } from "./groupNodes";
+import { buildGroupNodes, placeOnDome } from "./groupNodes";
 
 function source(id: string, health: SourceSummaryDTO["health_state"] = "healthy"): SourceSummaryDTO {
   return {
@@ -27,17 +27,19 @@ describe("buildGroupNodes", () => {
   });
 });
 
-describe("layoutNodes", () => {
-  it("places every source without letting two discs, or a disc and the centre, touch", () => {
-    for (let count = 1; count <= 80; count += 1) {
-      const { places } = layoutNodes(count);
-      expect(places, `count ${count}`).toHaveLength(count);
-      places.forEach((a, i) => {
-        expect(Math.hypot(a.x, a.z), `count ${count}`).toBeGreaterThan(a.scale + 0.08);
-        for (const b of places.slice(i + 1)) {
-          expect(Math.hypot(a.x - b.x, a.z - b.z), `count ${count}`).toBeGreaterThan(
-            a.scale + b.scale,
-          );
+describe("placeOnDome", () => {
+  it("keeps sources apart and in front, however many there are", () => {
+    for (const count of [1, 2, 3, 8, 20, 40, 80]) {
+      const points = placeOnDome(count).map(({ elevation, azimuth }) => {
+        const flat = Math.cos(elevation);
+        return [flat * Math.cos(azimuth), Math.sin(elevation), flat * Math.sin(azimuth)] as const;
+      });
+      expect(points).toHaveLength(count);
+      points.forEach((a, i) => {
+        expect(a[2]).toBeGreaterThan(0);
+        for (const b of points.slice(i + 1)) {
+          const apart = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+          expect(apart, `count ${count}`).toBeGreaterThan(0.9 / Math.sqrt(count));
         }
       });
     }

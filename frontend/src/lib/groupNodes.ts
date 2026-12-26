@@ -10,18 +10,14 @@ export interface GroupNode {
   readonly name: string;
   readonly note: string;
   readonly state: "quiet" | "fresh" | "troubled";
+  /** Decides which names are written when there is not room for all. */
+  readonly weight: number;
 }
 
-export interface NodePlace {
-  /** Position on the ground around the centre, and the radius of the node's own disc. */
-  readonly x: number;
-  readonly z: number;
-  readonly scale: number;
-}
-
-export interface NodeLayout {
-  readonly orbits: readonly number[];
-  readonly places: readonly NodePlace[];
+/** A place on the dome: height above the horizon and direction, both in radians. */
+export interface DomePlace {
+  readonly elevation: number;
+  readonly azimuth: number;
 }
 
 /** "3 new, 1 changed"; `null` when the last check found nothing. */
@@ -48,7 +44,8 @@ export function buildGroupNodes(
   locale: Locale,
 ): readonly GroupNode[] {
   return sources.map((source) => {
-    const finding = describeFinding(findings[source.source_id], locale);
+    const found = findings[source.source_id];
+    const finding = describeFinding(found, locale);
     const troubled = source.health_state === "needs_attention";
     const count = source.active_record_count;
     return {
@@ -59,42 +56,25 @@ export function buildGroupNodes(
         : (finding ??
           `${formatCount(count, locale)} ${tx("kayıt", count === 1 ? "record" : "records", locale)}`),
       state: troubled ? "troubled" : finding !== null ? "fresh" : "quiet",
+      weight: troubled ? Infinity : (found?.added ?? 0) + (found?.changed ?? 0),
     };
   });
 }
 
-/**
- * Spreads any number of nodes over one or more orbits. Discs shrink as orbits fill up, so
- * neighbours never touch.
- */
-export function layoutNodes(count: number): NodeLayout {
-  if (count === 0) {
-    return { orbits: [], places: [] };
-  }
-  const rings = count <= 6 ? 1 : count <= 22 ? 2 : count <= 48 ? 3 : 4;
-  const orbits =
-    rings === 1 ? [0.8] : Array.from({ length: rings }, (_, i) => 0.52 + i * (rings === 2 ? 0.6 : 0.5));
-  const total = orbits.reduce((sum, radius) => sum + radius, 0);
-  // Longer orbits take more nodes; rounding leftovers go to the outermost one.
-  const shares = orbits.map((radius) => Math.floor((count * radius) / total));
-  shares[rings - 1] = (shares[rings - 1] ?? 0) + count - shares.reduce((sum, n) => sum + n, 0);
+const GOLDEN = 0.618034;
+const LOWEST = 0.2;
+const HIGHEST = 1.12;
+/** Half of the visible front, so no source hides behind the dome. */
+const REACH = 1.12;
 
-  const between = rings === 1 ? 0.5 : ((orbits[1] ?? 1) - (orbits[0] ?? 0)) * 0.36;
-  const scale = Math.min(
-    0.4,
-    between,
-    ...orbits.map((radius, i) => {
-      const n = shares[i] ?? 0;
-      return n < 2 ? 1 : Math.sin(Math.PI / n) * radius * 0.72;
-    }),
-  );
-  const places = orbits.flatMap((radius, ring) => {
-    const n = shares[ring] ?? 0;
-    const start = Math.PI / 2 + (n % 2 === 0 ? Math.PI / Math.max(1, n) : 0) + ring * 0.35;
-    return Array.from({ length: n }, (_, i) => {
-      const angle = start + (i / n) * Math.PI * 2;
-      return { x: radius * Math.cos(angle), z: radius * Math.sin(angle), scale };
-    });
+/** Spreads any number of sources evenly over the front of the dome, like stars. */
+export function placeOnDome(count: number): readonly DomePlace[] {
+  const low = Math.sin(LOWEST);
+  const high = Math.sin(HIGHEST);
+  return Array.from({ length: count }, (_, index) => {
+    // Equal steps in height give equal areas on a sphere; the golden ratio keeps columns apart.
+    const height = low + ((high - low) * (index + 0.5)) / count;
+    const side = ((index * GOLDEN + 0.28) % 1) * 2 - 1;
+    return { elevation: Math.asin(height), azimuth: Math.PI / 2 - side * REACH };
   });
-  return { orbits, places };
 }
