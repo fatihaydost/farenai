@@ -4603,7 +4603,7 @@ thead + tbody > .row-group:first-child th {
   min-width: 0;
 }
 
-:where(.radar-workspace[data-radar-mode="detail"]) > :where(:not(.page-head--band)) {
+:where(.radar-workspace[data-radar-mode="detail"]) > :where(:not(.page-head--band, .map)) {
   max-width: 1180px;
 }
 
