@@ -6857,8 +6857,19 @@ thead + tbody > .row-group:first-child th {
     padding-right: 0;
   }
 
+  /* A long name takes a second line instead of ending after one word. */
   .node-label {
-    max-width: 104px;
+    max-width: 124px;
+  }
+
+  .node-label strong {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    font-size: 15px;
+    line-height: 1.2;
+    white-space: normal;
+    text-wrap: balance;
   }
 
   /* M5: Mobile 360px hygiene & full-screen X-Ray drawer */
