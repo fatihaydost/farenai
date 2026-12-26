@@ -272,6 +272,11 @@ function isCalm(meta: SourceSidebarMeta): boolean {
   return meta.iconKind === "check" || meta.iconKind === "shield";
 }
 
+/** The source shows a warning in the menu: a failed check, a doubt or a waiting approval. */
+export function sourceNeedsAttention(source: SourceSummaryDTO, locale: Locale): boolean {
+  return ["warn", "bad", "attention"].includes(getSourceSidebarMeta(source, locale).tone);
+}
+
 /** Sources outside every known group, in their usual order. */
 export function getUngroupedSources(
   sources: readonly SourceSummaryDTO[],

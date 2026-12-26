@@ -33,6 +33,11 @@ export interface RadarScene {
   destroy(): void;
 }
 
+export interface RadarSceneOptions {
+  /** Draws the disc as a low band; points carry no labels, their names show on hover. */
+  readonly strip?: boolean;
+}
+
 interface View {
   /** Disc centre and size as shares of the stage, so they hold at any window size. */
   readonly x: number;
@@ -51,6 +56,13 @@ const WIDE: View = {
 };
 const NARROW: View = {
   x: 0.5, y: 0.62, widthShare: 0.46, heightShare: 0.6, tilt: 40, distance: 2.5, turn: -11, roll: 2,
+};
+/** A low band behind a headline: flatter, further right, and without labels. */
+const STRIP: View = {
+  x: 0.72, y: 0.66, widthShare: 0.4, heightShare: 1.45, tilt: 21, distance: 2.3, turn: -11, roll: 2.5,
+};
+const STRIP_NARROW: View = {
+  x: 0.6, y: 0.8, widthShare: 0.6, heightShare: 0.8, tilt: 24, distance: 2.5, turn: -11, roll: 2,
 };
 const NARROW_BELOW = 760;
 
@@ -174,6 +186,7 @@ export function createRadarScene(
   stage: HTMLElement,
   host: HTMLElement,
   onSelect: (key: string) => void,
+  { strip = false }: RadarSceneOptions = {},
 ): RadarScene | null {
   if (typeof ResizeObserver === "undefined" || typeof IntersectionObserver === "undefined") {
     return null;
@@ -224,7 +237,7 @@ export function createRadarScene(
   let reveal = still ? 1 : 0;
   let rate = SWEEP_RATE;
   let camera = -1;
-  const intro = !still && !introPlayed;
+  const intro = !still && !introPlayed && !strip;
 
   let palette: Palette = readPalette();
 
@@ -447,7 +460,7 @@ export function createRadarScene(
       canvas.height = Math.round(height * dpr);
     }
     const narrow = width < NARROW_BELOW;
-    view = narrow ? NARROW : WIDE;
+    view = strip ? (narrow ? STRIP_NARROW : STRIP) : narrow ? NARROW : WIDE;
     size = Math.min(width * view.widthShare, height * view.heightShare);
     turn = view.turn * RAD;
     sinRoll = Math.sin(view.roll * RAD);
@@ -622,7 +635,7 @@ export function createRadarScene(
     if (settled !== camera) {
       camera = settled;
       setTilt(view.tilt + (1 - settled) * (INTRO_TILT - view.tilt));
-      introPlayed ||= settled >= 1;
+      introPlayed ||= intro && settled >= 1;
     }
     reveal = still ? 1 : Math.min(1, reveal + step / 1.2);
 
@@ -829,8 +842,9 @@ export function createRadarScene(
       labels.replaceChildren();
       // When the whole list is new, a pole on every record would say nothing; colour is enough.
       const allNew = marks.length >= FEW && marks.every((mark) => mark.kind === "new");
+      const bare = strip || allNew;
       const labelled = new Set(
-        (allNew ? [] : marks)
+        (bare ? [] : marks)
           .filter((mark) => mark.kind !== null)
           .sort((a, b) => b.weight - a.weight)
           .slice(0, MAX_LABELS)
@@ -838,8 +852,11 @@ export function createRadarScene(
       );
       bodies = marks.map((mark, index) => {
         const r = 0.15 + 0.67 * Math.sqrt((index + 0.5) / marks.length);
-        const angle = wrap(index * GOLDEN_ANGLE + 0.9);
-        const wantsLabel = mark.kind === null ? marks.length < FEW : labelled.has(mark.key);
+        // The near half of a band is cut off by its edge, so points keep to the far half.
+        const angle = strip
+          ? Math.PI * (1.02 + 0.98 * ((index * 0.618034 + 0.2) % 1))
+          : wrap(index * GOLDEN_ANGLE + 0.9);
+        const wantsLabel = mark.kind === null ? !strip && marks.length < FEW : labelled.has(mark.key);
         return {
           mark,
           r,
@@ -857,7 +874,7 @@ export function createRadarScene(
           side: { left: false, dy: -13 },
         };
       });
-      hillBodies = (allNew ? [] : bodies)
+      hillBodies = (bare ? [] : bodies)
         .filter((body) => body.mark.kind !== null)
         .sort((a, b) => b.mark.weight - a.mark.weight)
         .slice(0, MAX_HILLS);

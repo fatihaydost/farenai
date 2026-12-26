@@ -6,6 +6,7 @@
  */
 
 export type RouteView =
+  | "today"
   | "source"
   | "radar"
   | "create-radar"
@@ -23,6 +24,7 @@ export interface AppRoute {
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
 const STATIC_VIEWS: Readonly<Record<string, RouteView>> = {
+  today: "today",
   alerts: "alerts",
   actions: "actions",
   settings: "settings",
@@ -74,6 +76,7 @@ export function parseRouteHash(hash: string): AppRoute | null {
 /** Format the hash for a route; `""` means "no specific route" (an empty workspace). */
 export function formatRouteHash(route: AppRoute): string {
   switch (route.view) {
+    case "today":
     case "alerts":
     case "actions":
     case "settings":

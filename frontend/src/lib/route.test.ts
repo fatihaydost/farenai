@@ -9,6 +9,7 @@ describe("route hash", () => {
       { view: "radar", sourceId: null, radarId: "rad_01XYZ" },
       { view: "explore", sourceId: null, radarId: null },
       { view: "create-radar", sourceId: null, radarId: null },
+      { view: "today", sourceId: null, radarId: null },
       { view: "alerts", sourceId: null, radarId: null },
       { view: "actions", sourceId: null, radarId: null },
       { view: "settings", sourceId: null, radarId: null },

@@ -1228,6 +1228,169 @@
   }
 }
 
+/* Today: a low radar band, then one section per group. */
+.page-head--band.stage.stage--strip {
+  height: 280px;
+  margin-bottom: 0;
+}
+
+.stage--strip .stage-copy {
+  justify-content: flex-start;
+  padding-top: 58px;
+}
+
+.page-head--band.stage--strip h1.stage-headline {
+  margin: 0;
+  font-size: clamp(30px, 3.2vw, 46px);
+  font-weight: 500;
+}
+
+.content:has(> .today) {
+  padding-top: 0;
+}
+
+/* The connection status lies over the band's corner; a warning above it needs its own room. */
+.content:has(> .today) > .state-banners:has(.state-banner) {
+  margin-top: 56px;
+}
+
+.today > .state-banner {
+  margin-top: 24px;
+}
+
+.today-group {
+  display: grid;
+  grid-template-columns: minmax(200px, 300px) minmax(0, 1fr);
+  gap: 0 48px;
+  margin: 0 -40px;
+  padding: 24px 40px;
+  border-bottom: 1px solid var(--hair);
+}
+
+.today-group:last-child {
+  border-bottom: 0;
+}
+
+.today-group h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 23px;
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: -0.03em;
+  color: var(--text);
+}
+
+.today-group button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.today-group a:hover,
+.today-group button:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.today-group a:focus-visible,
+.today-group button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+  border-radius: var(--radius-sm);
+}
+
+.today-count,
+.today-quiet {
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.today-count {
+  font-weight: 600;
+  color: var(--accent-text);
+}
+
+.today-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.today-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 24px;
+  padding: 11px 0;
+  border-top: 1px solid var(--hair);
+}
+
+.today-row:first-child {
+  padding-top: 3px;
+  border-top: 0;
+}
+
+.today-row-main {
+  min-width: 0;
+}
+
+.today-title {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--text);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.today-reason {
+  margin: 2px 0 0;
+  max-width: 68ch;
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.today-row-meta {
+  display: flex;
+  flex-shrink: 0;
+  align-items: baseline;
+  gap: 14px;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+
+.today-row-meta time {
+  min-width: 46px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.today-latest {
+  margin: 4px 0 0;
+  font-size: 15px;
+  color: var(--muted);
+}
+
+.today-latest a {
+  color: inherit;
+}
+
+.today-group .today-more {
+  min-height: 36px;
+  margin-top: 6px;
+  color: var(--primary);
+  font-size: 14px;
+  font-weight: 600;
+}
+
 /* Radar stage: the source page opens on a tilted radar, and the text stands on it. */
 .page-head--band.stage {
   align-items: stretch;
@@ -6919,6 +7082,44 @@ thead + tbody > .row-group:first-child th {
 
   .stage--group .radar-title-row {
     padding-right: 0;
+  }
+
+  .page-head--band.stage.stage--strip {
+    height: 290px;
+    min-height: 0;
+  }
+
+  .stage--strip .stage-copy {
+    padding-top: 26px;
+  }
+
+  .page-head--band.stage--strip h1.stage-headline {
+    font-size: 28px;
+  }
+
+  .today-group {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+    margin-inline: -16px;
+    padding: 20px 16px;
+  }
+
+  .today-row {
+    flex-direction: column;
+  }
+
+  .today-row-meta {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+
+  .today-row-meta time {
+    min-width: 0;
+  }
+
+  .today-row-meta button,
+  .today-group .today-more {
+    min-height: 40px;
   }
 
   /* A long name takes a second line instead of ending after one word. */

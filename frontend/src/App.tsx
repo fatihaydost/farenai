@@ -46,6 +46,7 @@ import { ScheduleBar } from "./components/ScheduleBar";
 import { SettingsView } from "./components/SettingsView";
 import { SourceHeader } from "./components/SourceHeader";
 import { StateBanner } from "./components/StateBanner";
+import { TodayView } from "./components/TodayView";
 import { XRayDrawer } from "./components/XRayDrawer";
 import { makeFeedbackKey, useRadarsAndAlerts } from "./hooks/useRadarsAndAlerts";
 import {
@@ -74,6 +75,7 @@ import {
 type WorkspaceTab = "records" | "changes" | "settings";
 const WORKSPACE_TABS: readonly WorkspaceTab[] = ["records", "changes", "settings"];
 type ActiveView =
+  | "today"
   | "source"
   | "radar"
   | "create-radar"
@@ -84,6 +86,8 @@ type ActiveView =
 
 export interface AppProps extends UseSourceMonitorOptions {
   readonly now?: Date;
+  /** Page shown when the address names none. */
+  readonly startView?: "today" | "source";
 }
 
 const MAX_FALLBACK_ERROR_LENGTH = 240;
@@ -116,7 +120,7 @@ function hasExplicitClientLocale(): boolean {
   return false;
 }
 
-function AppContent({ now, ...monitorOptions }: AppProps) {
+function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) {
   const { locale } = useLocale();
   const [initialRoute] = useState(readInitialRoute);
   const sseEventHandlerRef = useRef<((event: SSEEvent) => void) | null>(null);
@@ -299,7 +303,7 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
   };
 
   const [activeView, setActiveView] = useState<ActiveView>(
-    initialRoute?.view ?? "source",
+    initialRoute?.view ?? startView,
   );
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("records");
   const [query, setQuery] = useState("");
@@ -307,7 +311,11 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
   const [isXRayOpen, setIsXRayOpen] = useState(false);
 
   const effectiveView: ActiveView =
-    activeView === "radar" && selectedRadarId === null ? "source" : activeView;
+    (activeView === "radar" && selectedRadarId === null) ||
+    // Without any source there is nothing to report; the empty workspace says how to start.
+    (activeView === "today" && !isInitialLoading && sources.length === 0)
+      ? "source"
+      : activeView;
 
   const returnViewRef = useRef<"source" | "radar">("source");
   const prevEffectiveViewRef = useRef<ActiveView>(effectiveView);
@@ -374,6 +382,14 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
     setIsXRayOpen(false);
     setActiveView("settings");
   }, []);
+
+  const handleOpenToday = useCallback((): void => {
+    setIsXRayOpen(false);
+    setActiveView("today");
+  }, []);
+
+  // Every finished summary writes an alert, so the newest one tells when to read again.
+  const todaySummaryKey = `${alerts[0]?.alert_id ?? ""}:${unreadAlertCount}`;
 
   const handleOpenActions = useCallback((): void => {
     setIsXRayOpen(false);
@@ -543,7 +559,7 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
       const route = parseRouteHash(window.location.hash);
       setIsXRayOpen(false);
       if (route === null) {
-        setActiveView("source");
+        setActiveView(startView);
         return;
       }
       if (route.view === "source" && route.sourceId !== null) {
@@ -558,7 +574,7 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
     };
     window.addEventListener("popstate", applyLocationRoute);
     return () => window.removeEventListener("popstate", applyLocationRoute);
-  }, []);
+  }, [startView]);
 
   // A new page starts at the top instead of inheriting the previous page's scroll offset.
   const scrollKey = `${effectiveView}|${selectedSourceId ?? ""}|${selectedRadarId ?? ""}`;
@@ -980,6 +996,22 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
             error={radarActionError}
             onCreate={handleCreateRadar}
             onCancel={handleCancelCreateRadar}
+          />
+        </>
+      );
+    }
+
+    if (effectiveView === "today") {
+      return (
+        <>
+          {renderFallbackBanners({ includeApiError: true })}
+          <TodayView
+            sources={sources}
+            radars={radars}
+            summaryKey={todaySummaryKey}
+            onSelectSource={handleSelectSource}
+            onSelectRadar={handleSelectRadar}
+            now={now}
           />
         </>
       );
@@ -1499,6 +1531,7 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
       onSelectRadar={handleSelectRadar}
       onOpenCreateRadar={handleOpenCreateRadar}
       unreadAlertCount={unreadAlertCount}
+      onOpenToday={handleOpenToday}
       onOpenAlerts={handleOpenAlerts}
       pendingActionCount={pendingActionCount}
       onOpenActions={handleOpenActions}

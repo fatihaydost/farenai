@@ -47,6 +47,7 @@ import { McpServersTab } from "./McpServersTab";
 import { PreferencesTab } from "./PreferencesTab";
 import { Reveal } from "./Reveal";
 import { SkillsTab } from "./SkillsTab";
+import { SummarySetting } from "./SummarySetting";
 import { ThemeSetting } from "./ThemeSetting";
 
 type RadarSummaryDTO = components["schemas"]["RadarSummaryDTO"];
@@ -929,6 +930,7 @@ export function SettingsView({ radars = [], now, onLocaleChange }: SettingsViewP
         {activeTab === "models" ? (
           <div className="settings-stack" data-settings-panel="models">
             {renderPanelHead("models")}
+            <SummarySetting />
             {modelConfigs !== null ? (
               <div
                 className="xray-notice-bar"

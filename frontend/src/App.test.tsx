@@ -1186,6 +1186,29 @@ describe("App hash routing", () => {
     });
   });
 
+  it("starts on Today when asked to and the address names no page", async () => {
+    createMockBackend(buildStandardV2Fixture());
+    window.history.replaceState(null, "", "/");
+    const { container } = render(
+      <App startView="today" invalidationDebounceMs={0} now={FIXED_NOW} />,
+    );
+    await waitFor(() => {
+      expect(container.querySelector("[data-today-view]")).not.toBeNull();
+    });
+    expect(window.location.hash).toBe("#/today");
+
+    const sidebar = screen.getByRole("complementary", { name: "Gezinme" });
+    fireEvent.click(
+      (await within(sidebar).findAllByRole("button", { name: /Burs duyuruları/ }))[0]!,
+    );
+    await waitFor(() => {
+      expect(window.location.hash).toBe("#/sources/src_burs");
+    });
+    fireEvent.click(within(sidebar).getByRole("button", { name: "Bugün" }));
+    expect(container.querySelector("[data-today-view]")).not.toBeNull();
+    window.history.replaceState(null, "", "/");
+  });
+
   it("falls back to the first source when the address names an unknown source", async () => {
     createMockBackend(buildStandardV2Fixture());
     window.history.replaceState(null, "", "/#/sources/src_missing");

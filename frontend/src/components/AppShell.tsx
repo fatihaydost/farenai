@@ -20,6 +20,7 @@ import {
   PlayIcon,
   PlusIcon,
   SlidersIcon,
+  SunIcon,
   WifiOffIcon,
 } from "./Icons";
 import { GroupTree, SourceList, getUngroupedSources } from "./NavTree";
@@ -28,6 +29,7 @@ type SourceSummaryDTO = components["schemas"]["SourceSummaryDTO"];
 type RadarSummaryDTO = components["schemas"]["RadarSummaryDTO"];
 
 export type AppShellView =
+  | "today"
   | "source"
   | "create-source"
   | "radar"
@@ -49,6 +51,7 @@ export interface AppShellProps {
   readonly onSelectRadar?: (radarId: string) => void;
   readonly onOpenCreateRadar?: () => void;
   readonly unreadAlertCount?: number;
+  readonly onOpenToday?: () => void;
   readonly onOpenAlerts?: () => void;
   readonly pendingActionCount?: number;
   readonly onOpenActions?: () => void;
@@ -99,6 +102,7 @@ export function AppShell({
   onSelectRadar,
   onOpenCreateRadar,
   unreadAlertCount = 0,
+  onOpenToday,
   onOpenAlerts,
   pendingActionCount = 0,
   onOpenActions,
@@ -174,6 +178,8 @@ export function AppShell({
 
   const mobileSwitchLabel = (() => {
     switch (resolvedView) {
+      case "today":
+        return tx("Bugün", "Today");
       case "alerts":
         return tx("Uyarılar", "Alerts");
       case "actions":
@@ -468,11 +474,28 @@ export function AppShell({
             />
           </div>
 
-          {onOpenAlerts !== undefined || onOpenActions !== undefined ? (
+          {onOpenToday !== undefined ||
+          onOpenAlerts !== undefined ||
+          onOpenActions !== undefined ? (
             <nav
               className="nav nav--primary"
               aria-label={tx("Gelen kutusu", "Inbox")}
             >
+              {onOpenToday !== undefined ? (
+                <button
+                  type="button"
+                  className={
+                    resolvedView === "today"
+                      ? "nav-item nav-item--primary is-active"
+                      : "nav-item nav-item--primary"
+                  }
+                  aria-current={resolvedView === "today" ? "page" : undefined}
+                  onClick={onOpenToday}
+                >
+                  <SunIcon />
+                  <span>{tx("Bugün", "Today")}</span>
+                </button>
+              ) : null}
               {onOpenAlerts !== undefined ? (
                 <button
                   type="button"
@@ -578,6 +601,21 @@ export function AppShell({
 
               {isSwitcherOpen ? (
                 <div ref={menuRef} id={menuId} className="mbar-menu" onKeyDown={handleMenuKeyDown}>
+                  {onOpenToday !== undefined ? (
+                    <button
+                      type="button"
+                      className="nav-item nav-item--primary"
+                      data-nav-row="today"
+                      aria-current={resolvedView === "today" ? "page" : undefined}
+                      onClick={() => {
+                        onOpenToday();
+                        closeSwitcher(true);
+                      }}
+                    >
+                      <SunIcon />
+                      <span>{tx("Bugün", "Today")}</span>
+                    </button>
+                  ) : null}
                   {radars.length > 0 ? (
                     <>
                       <p className="mbar-section-label">{tx("Gruplar", "Groups")}</p>
@@ -741,7 +779,9 @@ export function AppShell({
 
           <header className="topbar">
             <div className="crumb">
-              {resolvedView === "alerts" ? (
+              {resolvedView === "today" ? (
+                <b>{tx("Bugün", "Today")}</b>
+              ) : resolvedView === "alerts" ? (
                 <b>{tx("Uyarılar", "Alerts")}</b>
               ) : resolvedView === "actions" ? (
                 <b>{tx("Onaylar", "Approvals")}</b>

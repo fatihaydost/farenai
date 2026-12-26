@@ -1,0 +1,293 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+
+import type { RadarSummaryDTO, SourceSummaryDTO } from "../api/sourcesClient";
+import { useToday } from "../hooks/useToday";
+import { useLocale } from "../i18n";
+import { formatCount, formatDayMonth, formatTimestampTr, isSafeHttpUrl } from "../lib/format";
+import type { RadarMark } from "../lib/radarMarks";
+import { createRadarScene, type RadarScene } from "../lib/radarScene";
+import { buildTodayGroups, type TodayGroup, type TodayItem } from "../lib/today";
+import { AlertOctagonIcon, ArrowRightIcon } from "./Icons";
+import { sourceNeedsAttention } from "./NavTree";
+
+/** Findings a group shows before the rest is asked for. */
+const SHOWN_AT_FIRST = 4;
+
+export interface TodayViewProps {
+  readonly sources: readonly SourceSummaryDTO[];
+  readonly radars: readonly RadarSummaryDTO[];
+  /** Changes when a summary has been written, so its sentence appears without a reload. */
+  readonly summaryKey?: string;
+  readonly onSelectSource: (sourceId: string) => void;
+  readonly onSelectRadar: (radarId: string) => void;
+  readonly now?: Date;
+}
+
+/** Every source is one point on the radar; those with news are lit. Decorative, `aria-hidden`. */
+function TodayBand({
+  marks,
+  children,
+}: {
+  readonly marks: readonly RadarMark[];
+  readonly children: ReactNode;
+}) {
+  const stageRef = useRef<HTMLElement>(null);
+  const hostRef = useRef<HTMLDivElement>(null);
+  const sceneRef = useRef<RadarScene | null>(null);
+
+  useEffect(() => {
+    if (stageRef.current === null || hostRef.current === null) {
+      return;
+    }
+    const scene = createRadarScene(stageRef.current, hostRef.current, () => {}, { strip: true });
+    sceneRef.current = scene;
+    return () => {
+      scene?.destroy();
+      sceneRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    sceneRef.current?.setMarks(marks, { changed: "", added: "", removed: "" });
+  }, [marks]);
+
+  return (
+    <header ref={stageRef} className="page-head page-head--band stage stage--strip">
+      <div ref={hostRef} className="stage-scene" aria-hidden="true" />
+      <div className="stage-copy">{children}</div>
+    </header>
+  );
+}
+
+export function TodayView({
+  sources,
+  radars,
+  summaryKey = "",
+  onSelectSource,
+  onSelectRadar,
+  now,
+}: TodayViewProps) {
+  const { locale, tx } = useLocale();
+  const reference = now ?? new Date();
+  const checks = sources.map((source) => source.last_run_at ?? "").join("|");
+  const { findings, failed, retry } = useToday(reference, `${checks}#${summaryKey}`);
+
+  const groups = useMemo(
+    () => buildTodayGroups(radars, sources, findings ?? []),
+    [radars, sources, findings],
+  );
+  const total = groups.reduce((sum, group) => sum + group.count, 0);
+  const count = (value: number): string => formatCount(value, locale);
+
+  const marks = useMemo<readonly RadarMark[]>(() => {
+    const news = new Map(
+      (findings ?? []).map((found) => [found.source_id, found.new_count + found.changed_count]),
+    );
+    return sources.map((source) => {
+      const amount = news.get(source.source_id) ?? 0;
+      return {
+        key: source.source_id,
+        title: source.name,
+        url: null,
+        value:
+          amount > 0
+            ? tx(`${formatCount(amount, "tr")} yenilik`, `${formatCount(amount, "en")} new`)
+            : tx("yenilik yok", "nothing new"),
+        before: null,
+        after: null,
+        kind: amount > 0 ? "new" : null,
+        weight: 0,
+        reason: null,
+      };
+    });
+  }, [findings, sources, tx]);
+
+  const headline =
+    findings === null
+      ? tx("Bugün", "Today")
+      : total === 0
+        ? tx("Bugün yeni bir şey yok", "Nothing new today")
+        : tx(
+            `Bugün ${count(total)} yenilik var`,
+            total === 1 ? "1 update today" : `${count(total)} updates today`,
+          );
+
+  const waiting = sources.filter((source) => sourceNeedsAttention(source, locale)).length;
+  const lastCheck = sources
+    .map((source) => source.last_run_at ?? "")
+    .reduce((latest, at) => (at > latest ? at : latest), "");
+
+  return (
+    <div className="today" data-today-view="true" aria-busy={findings === null && !failed}>
+      <TodayBand marks={marks}>
+        <h1 className="stage-headline" data-stage-keep="">
+          {headline}
+        </h1>
+        <p className="band-signal" data-stage-keep="">
+          {tx(
+            `${count(sources.length)} kaynak izleniyor, `,
+            `Watching ${count(sources.length)} ${sources.length === 1 ? "source" : "sources"}, `,
+          )}
+          {waiting === 0
+            ? tx("hepsi sağlıklı.", "all healthy.")
+            : tx(
+                `${count(waiting)} tanesi ilginizi bekliyor.`,
+                `${count(waiting)} ${waiting === 1 ? "needs" : "need"} your attention.`,
+              )}
+          {lastCheck !== ""
+            ? tx(
+                ` Son kontrol ${formatTimestampTr(lastCheck, reference, "tr")}.`,
+                ` Last check ${formatTimestampTr(lastCheck, reference, "en")}.`,
+              )
+            : null}
+        </p>
+      </TodayBand>
+
+      {failed ? (
+        <div className="state-banner state-banner--danger" role="alert" data-error="today">
+          <AlertOctagonIcon />
+          <div className="state-banner-body">
+            <p>{tx("Bugünün yenilikleri okunamadı.", "Today's updates could not be read.")}</p>
+          </div>
+          <button type="button" className="btn quiet" onClick={retry}>
+            {tx("Yeniden dene", "Try again")}
+          </button>
+        </div>
+      ) : null}
+
+      {findings !== null
+        ? groups.map((group) => (
+            <TodayGroupSection
+              key={group.radar?.radar_id ?? "ungrouped"}
+              group={group}
+              now={reference}
+              onSelectSource={onSelectSource}
+              onSelectRadar={onSelectRadar}
+            />
+          ))
+        : null}
+    </div>
+  );
+}
+
+function TodayGroupSection({
+  group,
+  now,
+  onSelectSource,
+  onSelectRadar,
+}: {
+  readonly group: TodayGroup;
+  readonly now: Date;
+  readonly onSelectSource: (sourceId: string) => void;
+  readonly onSelectRadar: (radarId: string) => void;
+}) {
+  const { locale, tx } = useLocale();
+  const [isOpen, setIsOpen] = useState(false);
+  const { radar, items, latest } = group;
+  const shown = isOpen ? items : items.slice(0, SHOWN_AT_FIRST);
+  const rest = items.length - shown.length;
+  const unlisted = group.count - items.length;
+
+  return (
+    <section className="today-group" data-today-group={radar?.radar_id ?? "ungrouped"}>
+      <div className="today-group-head">
+        <h2>
+          {radar !== null ? (
+            <button type="button" onClick={() => onSelectRadar(radar.radar_id)}>
+              {radar.name}
+            </button>
+          ) : (
+            tx("Grupsuz kaynaklar", "Ungrouped sources")
+          )}
+        </h2>
+        <p className={group.count > 0 ? "today-count num" : "today-quiet"}>
+          {group.count > 0
+            ? tx(
+                `${formatCount(group.count, "tr")} yenilik`,
+                `${formatCount(group.count, "en")} ${group.count === 1 ? "update" : "updates"}`,
+              )
+            : tx("Yenilik yok", "Nothing new")}
+        </p>
+      </div>
+
+      <div className="today-group-body">
+        {items.length > 0 ? (
+          <ul className="today-list">
+            {shown.map((item) => (
+              <TodayRow
+                key={`${item.source.source_id}:${item.record_key}`}
+                item={item}
+                now={now}
+                onSelectSource={onSelectSource}
+              />
+            ))}
+          </ul>
+        ) : latest !== null ? (
+          <p className="today-latest">
+            {tx("Son kayıt: ", "Latest record: ")}
+            {isSafeHttpUrl(latest.url) ? (
+              <a href={latest.url} target="_blank" rel="noopener noreferrer">
+                {latest.title}
+              </a>
+            ) : (
+              latest.title
+            )}
+            {` (${latest.sourceName}, ${formatDayMonth(latest.published, now, locale)})`}
+          </p>
+        ) : null}
+        {rest > 0 ? (
+          <button type="button" className="today-more" onClick={() => setIsOpen(true)}>
+            {tx(`${formatCount(rest, "tr")} tane daha göster`, `Show ${formatCount(rest, "en")} more`)}
+          </button>
+        ) : unlisted > 0 ? (
+          <p className="today-quiet">
+            {tx(
+              `${formatCount(unlisted, "tr")} yenilik daha kaynak sayfalarında.`,
+              `${formatCount(unlisted, "en")} more on the source pages.`,
+            )}
+          </p>
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
+function TodayRow({
+  item,
+  now,
+  onSelectSource,
+}: {
+  readonly item: TodayItem;
+  readonly now: Date;
+  readonly onSelectSource: (sourceId: string) => void;
+}) {
+  const { locale, tx } = useLocale();
+  return (
+    <li className="today-row">
+      <div className="today-row-main">
+        {isSafeHttpUrl(item.url) ? (
+          <a className="today-title" href={item.url} target="_blank" rel="noopener noreferrer">
+            {item.title}
+          </a>
+        ) : (
+          <span className="today-title">{item.title}</span>
+        )}
+        {item.reason !== null ? <p className="today-reason">{item.reason}</p> : null}
+      </div>
+      <div className="today-row-meta">
+        {item.kind === "changed" ? (
+          <span className="row-state row-state--changed">
+            <ArrowRightIcon />
+            <span>{tx("Değişti", "Changed")}</span>
+          </span>
+        ) : null}
+        <button type="button" onClick={() => onSelectSource(item.source.source_id)}>
+          {item.source.name}
+        </button>
+        {item.published !== null ? (
+          <time dateTime={item.published}>{formatDayMonth(item.published, now, locale)}</time>
+        ) : null}
+      </div>
+    </li>
+  );
+}
