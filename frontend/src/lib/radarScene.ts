@@ -101,8 +101,10 @@ const MIN_BAND = 0.14;
 /** With this few records every point can carry its title. */
 const FEW = 9;
 const RINGS = 42;
+/** One calm pace, always: a sweep that speeds up asks for attention it does not need. */
 const SWEEP_RATE = 0.48;
-const FAST_RATE = 1.9;
+/** Changed records rise by themselves after this long; the sweep may reach them sooner. */
+const RISE_AFTER_SECONDS = 1.4;
 const INTRO_SECONDS = 2.6;
 const INTRO_TILT = 74;
 const GLIDE_SECONDS = 0.42;
@@ -319,7 +321,6 @@ export function createRadarScene(
   let last = 0;
   let sweep = -2.2;
   let reveal = still ? 1 : 0;
-  let rate = SWEEP_RATE;
   let camera = -1;
   const intro = !still && !introPlayed && !strip;
 
@@ -835,10 +836,7 @@ export function createRadarScene(
       aim(seat(), settled);
     }
 
-    // A running check sweeps fast; a fresh result gets one quick turn, then the calm pace returns.
-    const quick = running || sinceMarks < TAU / FAST_RATE + 0.4;
-    rate += ((quick ? FAST_RATE : SWEEP_RATE) - rate) * (1 - Math.exp(-step * 2.4));
-    sweep = still ? STILL_SWEEP : sweep + step * rate;
+    sweep = still ? STILL_SWEEP : sweep + step * SWEEP_RATE;
 
     hillBodies.forEach((body, index) => {
       hills[index * 3] = body.x;
@@ -974,7 +972,7 @@ export function createRadarScene(
 
     if (running) {
       body.seen = false;
-    } else if (still || (near && time > 0.6) || sinceMarks > TAU / FAST_RATE + 1.5) {
+    } else if (still || (near && time > 0.6) || sinceMarks > RISE_AFTER_SECONDS) {
       body.seen = true;
     }
     const goal = body.seen ? 1 : 0;

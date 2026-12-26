@@ -53,7 +53,6 @@ const TILT = 0.24;
 const DISTANCE = 3.6;
 const SWAY = 0.09;
 const SWEEP_RATE = 0.55;
-const FAST_RATE = 2.4;
 const MAX_GLOWS = 12;
 const GLOW_WIDTH = 0.018;
 const GLOW_HEIGHT = 0.055;
@@ -183,7 +182,6 @@ export function createGroupScene(
   let last = performance.now();
   let time = 0;
   let reveal = still ? 1 : 0;
-  let rate = SWEEP_RATE;
   let sweep = 0.6;
   let sway = 0;
   let signature = "";
@@ -490,8 +488,7 @@ export function createGroupScene(
       sway = orbit.yaw;
     } else {
       reveal += (1 - reveal) * (1 - Math.exp(-step * 2.2));
-      rate += ((running ? FAST_RATE : SWEEP_RATE) - rate) * (1 - Math.exp(-step * 2.4));
-      sweep += step * rate;
+      sweep += step * SWEEP_RATE;
       sway = orbit.yaw + SWAY * Math.sin(time * 0.22);
     }
     glide = Math.min(1, glide + step / GLIDE_SECONDS);
