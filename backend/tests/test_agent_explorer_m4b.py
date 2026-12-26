@@ -8,6 +8,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import pytest
+from pydantic import ValidationError
+
 from faren.agent.explorer import ExplorerAgent
 from faren.agent.models import (
     FinishAction,
@@ -470,3 +473,36 @@ async def test_explorer_cross_domain_xhr_never_fetches_pre_approval_and_sets_dom
     assert sandbox.requests[0].snapshot.documents[0].url == cross_xhr_url
     remaining_dirs = sorted(p.name for p in (tmp_path / "snapshots" / "src_spa").iterdir())
     assert remaining_dirs == [bundle.bundle_id]
+
+
+def _proposal(*names: str, code: str = "pass") -> dict[str, object]:
+    return {
+        "action": "propose_spec",
+        "record_schema": {
+            "fields": [{"name": n, "type": "str", "required": True, "label": n} for n in names]
+        },
+        "record_key": [names[0]],
+        "extractor_code": code,
+    }
+
+
+def test_proposal_spells_turkish_field_names_in_ascii_everywhere() -> None:
+    action = ProposeSpecAction.model_validate(
+        _proposal(
+            "sürüm_adı",
+            "bağlantı",
+            code='rows.append({"sürüm_adı": a, "bağlantı": b, "sürüm_adı_eski": c})',
+        )
+    )
+    assert [f.name for f in action.record_schema.fields] == ["surum_adi", "baglanti"]
+    assert action.record_schema.fields[0].label == "sürüm_adı"
+    assert action.record_key == ["surum_adi"]
+    assert action.extractor_code == (
+        'rows.append({"surum_adi": a, "baglanti": b, "sürüm_adı_eski": c})'
+    )
+
+
+@pytest.mark.parametrize("names", [("başlık", "baslik"), ("yayın tarihi", "url")])
+def test_proposal_keeps_rejecting_names_it_cannot_spell_safely(names: tuple[str, str]) -> None:
+    with pytest.raises(ValidationError):
+        ProposeSpecAction.model_validate(_proposal(*names))
