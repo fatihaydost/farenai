@@ -11,7 +11,7 @@ export interface GroupStageProps {
 }
 
 /**
- * Group page opening: a night sky over the sources, so it never reads as the ground radar of a
+ * Group page opening: a dome over the sources, so it never reads as the ground radar of a
  * source page. The drawing is decorative (`aria-hidden`); the same sources are buttons in the
  * list below it.
  */

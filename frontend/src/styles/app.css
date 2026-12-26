@@ -1370,21 +1370,8 @@
   color: var(--stage-text);
 }
 
-/* Group stage: a dome in a petrol night, apart from the green ground radar of a source. */
-.stage--group {
-  --stage-bg: var(--night-bg);
-  --stage-lit: var(--night-lit);
-  --stage-edge: var(--night-edge);
-  --stage-dot: var(--night-dot);
-  --stage-dot-lit: var(--night-dot-lit);
-  --stage-muted: var(--night-muted);
-  --band-muted: var(--night-muted);
-  --band-dot: var(--night-dot-lit);
-  --band-bg: var(--night-edge);
-}
-
+/* Group stage: a dome instead of the ground radar of a source, lit from its foot. */
 .page-head--band.stage--group {
-  background-color: var(--night-edge);
   background-image: radial-gradient(
     ellipse 62% 78% at 64% 82%,
     var(--stage-lit) 0,
