@@ -107,8 +107,8 @@ const INTRO_SECONDS = 2.6;
 const INTRO_TILT = 74;
 const GLIDE_SECONDS = 0.42;
 /** Degrees above the horizon the disc can be turned to by hand. */
-const MIN_TILT = 13;
-const MAX_TILT = 84;
+const MIN_TILT = 18;
+const MAX_TILT = 82;
 /** Seconds between two label layouts while the disc is being turned. */
 const RELAYOUT_SECONDS = 0.09;
 const STILL_SWEEP = 5.2;

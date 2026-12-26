@@ -59,9 +59,9 @@ const GLOW_WIDTH = 0.018;
 const GLOW_HEIGHT = 0.055;
 const NARROW_BELOW = 760;
 const GLIDE_SECONDS = 0.42;
-/** How far the dome can be tipped by hand, in radians from its resting tilt. */
-const MIN_PITCH = -0.19;
-const MAX_PITCH = 1;
+/** How far the dome can be tipped by hand, in radians from its resting tilt; beyond it reads as a ball. */
+const MIN_PITCH = -0.12;
+const MAX_PITCH = 0.5;
 /** Seconds between two label layouts while the dome is being turned. */
 const RELAYOUT_SECONDS = 0.09;
 /** With this few sources every name is written, news or not. */
@@ -408,7 +408,7 @@ export function createGroupScene(
     const tilt = TILT + orbit.pitch;
     sin = Math.sin(tilt);
     cos = Math.cos(tilt);
-    size = place.size * (1 - 0.2 * Math.max(0, Math.min(1, orbit.pitch / MAX_PITCH)));
+    size = place.size * (1 - 0.12 * Math.max(0, Math.min(1, orbit.pitch / MAX_PITCH)));
     cx = place.cx;
     cy = place.middle + size * 0.55 * (1 - sin);
   }

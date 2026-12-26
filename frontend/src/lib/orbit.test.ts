@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createOrbit, type Orbit } from "./orbit";
+import { MAX_GIVE, createOrbit, type Orbit } from "./orbit";
 
 let stage: HTMLElement;
 let calm = false;
@@ -88,10 +88,34 @@ describe("createOrbit", () => {
     send("pointermove", 0, 10, 10);
     send("pointermove", 0, 160, 30);
     expect(orbit.pitch).toBeGreaterThan(0.5);
-    expect(orbit.pitch).toBeLessThan(0.8);
+    expect(orbit.pitch).toBeLessThan(0.5 + MAX_GIVE);
     send("pointerup", 0, 160, 400);
     settle(orbit);
     expect(orbit.pitch).toBe(0.5);
+  });
+
+  it("never goes past a limit by more than the give, however far or fast it is pulled", () => {
+    const orbit = make();
+    for (const y of [40_000, -40_000]) {
+      send("pointerdown", 0, 0, 0);
+      send("pointermove", 0, Math.sign(y) * 10, 10);
+      send("pointermove", 0, y, 20);
+      expect(orbit.pitch).toBeLessThan(0.5 + MAX_GIVE);
+      expect(orbit.pitch).toBeGreaterThan(-0.3 - MAX_GIVE);
+      send("pointerup", 0, y, 25);
+      settle(orbit);
+    }
+    // A flick from the middle runs into the limit and stops there.
+    orbit.reset();
+    settle(orbit);
+    send("pointerdown", 0, 0, 0);
+    send("pointermove", 0, 10, 10);
+    send("pointermove", 0, 40, 14);
+    send("pointerup", 0, 40, 16);
+    for (let i = 0; i < 40; i += 1) {
+      orbit.step(0.05);
+      expect(orbit.pitch).toBeLessThanOrEqual(0.5);
+    }
   });
 
   it("goes back to the resting view the short way", () => {

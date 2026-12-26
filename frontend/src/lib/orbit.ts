@@ -34,8 +34,8 @@ export interface Orbit {
 const TAU = Math.PI * 2;
 /** Pixels before a press counts as a drag. */
 const SLOP = 4;
-/** Share of the way that is left once a limit is passed. */
-const RESISTANCE = 0.22;
+/** The most a limit gives way, in radians, however far the pointer goes: the view can never flip. */
+export const MAX_GIVE = 0.05;
 const SAMPLE_MS = 90;
 const YAW_FRICTION = 2.8;
 const PITCH_FRICTION = 5;
@@ -68,6 +68,12 @@ export function createOrbit(stage: HTMLElement, options: OrbitOptions): Orbit {
   let samples: Sample[] = [];
 
   const clamp = (value: number): number => Math.min(maxPitch, Math.max(minPitch, value));
+  /** Gives less and less past a limit and stops short of `MAX_GIVE`. */
+  const resist = (value: number): number => {
+    const inside = clamp(value);
+    const over = Math.abs(value - inside);
+    return inside + Math.sign(value - inside) * ((MAX_GIVE * over) / (MAX_GIVE * 4 + over));
+  };
 
   function report(): void {
     const next = Math.abs(yaw) > 0.02 || Math.abs(pitch) > 0.02;
@@ -122,9 +128,7 @@ export function createOrbit(stage: HTMLElement, options: OrbitOptions): Orbit {
     yaw = startYaw - (event.clientX - start.x) / radius;
     // A finger moves the page up and down, so it only turns the drawing sideways.
     if (event.pointerType !== "touch") {
-      const wanted = startPitch + (event.clientY - start.y) / radius;
-      const inside = clamp(wanted);
-      pitch = inside + (wanted - inside) * RESISTANCE;
+      pitch = resist(startPitch + (event.clientY - start.y) / radius);
     }
     changeNow();
   };
@@ -208,8 +212,10 @@ export function createOrbit(stage: HTMLElement, options: OrbitOptions): Orbit {
           pitch = Math.abs(pitch - inside) < REST ? inside : pitch;
           moved = true;
         } else if (pitchSpeed !== 0) {
-          pitch += pitchSpeed * seconds;
-          pitchSpeed *= Math.exp(-seconds * PITCH_FRICTION);
+          const next = pitch + pitchSpeed * seconds;
+          pitch = clamp(next);
+          // Momentum ends at a limit; only a hand can lean on it.
+          pitchSpeed = pitch === next ? pitchSpeed * Math.exp(-seconds * PITCH_FRICTION) : 0;
           pitchSpeed = Math.abs(pitchSpeed) < 0.02 ? 0 : pitchSpeed;
           moved = true;
         }
