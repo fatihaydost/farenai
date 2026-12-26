@@ -711,7 +711,7 @@ async def test_xray_specs_manual_edit_rollback_snapshots_usage_and_preferences(
             # 1. Preferences GET/PUT
             res_pref = await c.get("/api/preferences", headers=LOCAL_READ_HEADERS)
             assert res_pref.status_code == 200
-            assert res_pref.json() == {"ui_locale": "tr"}
+            assert res_pref.json() == {"ui_locale": "tr", "summarize_changes": True}
 
             res_pref_put = await c.put(
                 "/api/preferences",
@@ -719,7 +719,17 @@ async def test_xray_specs_manual_edit_rollback_snapshots_usage_and_preferences(
                 json={"ui_locale": "en"},
             )
             assert res_pref_put.status_code == 200
-            assert res_pref_put.json() == {"ui_locale": "en"}
+            assert res_pref_put.json() == {"ui_locale": "en", "summarize_changes": True}
+
+            # One setting at a time: the other keeps its value.
+            res_quiet = await c.put(
+                "/api/preferences",
+                headers=LOCAL_ORIGIN_HEADERS,
+                json={"summarize_changes": False},
+            )
+            assert res_quiet.json() == {"ui_locale": "en", "summarize_changes": False}
+            res_empty = await c.put("/api/preferences", headers=LOCAL_ORIGIN_HEADERS, json={})
+            assert res_empty.status_code == 422
 
             # 2. Manual dry-run (unlocked, zero DB writes!)
             res_dry = await c.post(

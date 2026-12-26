@@ -7,7 +7,7 @@ import copy
 import os
 import sqlite3
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import SecretStr
@@ -224,6 +224,13 @@ def _list_role_configs_tx(conn: sqlite3.Connection) -> list[RoleModelConfigDTO]:
             ]
             roles_out.append(RoleModelConfigDTO(role=role, source="default", targets=dto_targets))
     return roles_out
+
+
+def _load_preferences(conn: sqlite3.Connection) -> PreferencesDTO:
+    return PreferencesDTO(
+        ui_locale=AppSettingsRepository.get_ui_locale(conn),
+        summarize_changes=AppSettingsRepository.get_summarize_changes(conn),
+    )
 
 
 def create_settings_router() -> APIRouter:
@@ -529,14 +536,13 @@ def create_settings_router() -> APIRouter:
         )
 
     # ------------------------------------------------------------------
-    # Workspace Preferences (ui_locale: tr | en, S8)
+    # Workspace Preferences (interface language, AI change summaries)
     # ------------------------------------------------------------------
 
     @router.get("/preferences", response_model=PreferencesDTO)
     async def get_preferences(request: Request) -> PreferencesDTO:
         db = _require_db(request)
-        locale = await db.run(AppSettingsRepository.get_ui_locale)
-        return PreferencesDTO(ui_locale=locale)
+        return await db.run(_load_preferences)
 
     @router.put("/preferences", response_model=PreferencesDTO)
     async def update_preferences(
@@ -546,23 +552,28 @@ def create_settings_router() -> APIRouter:
         db = _require_db(request)
         active_secrets = _current_redaction_secrets(request)
 
-        def _tx(conn: sqlite3.Connection) -> Literal["tr", "en"]:
+        def _tx(conn: sqlite3.Connection) -> PreferencesDTO:
             now = datetime.now(UTC)
-            saved = AppSettingsRepository.set_ui_locale(conn, payload.ui_locale, updated_at=now)
+            if payload.ui_locale is not None:
+                AppSettingsRepository.set_ui_locale(conn, payload.ui_locale, updated_at=now)
+            if payload.summarize_changes is not None:
+                AppSettingsRepository.set_summarize_changes(
+                    conn, payload.summarize_changes, updated_at=now
+                )
+            changed = payload.model_dump(exclude_none=True)
             AuditLogRepository.insert(
                 conn,
                 actor="user",
                 action="preferences.updated",
                 resource_type="app_settings",
-                resource_id="ui_locale",
-                detail={"ui_locale": saved},
+                resource_id=",".join(changed),
+                detail=changed,
                 created_at=now,
                 secrets=active_secrets,
             )
-            return saved
+            return _load_preferences(conn)
 
-        saved_locale = await db.run(_tx)
-        return PreferencesDTO(ui_locale=saved_locale)
+        return await db.run(_tx)
 
     # ------------------------------------------------------------------
     # Workspace-Wide Usage Summary (GET /api/usage, C6)

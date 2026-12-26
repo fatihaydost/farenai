@@ -1077,6 +1077,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/today": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Today */
+        get: operations["get_today_api_today_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/usage": {
         parameters: {
             query?: never;
@@ -2927,6 +2944,11 @@ export interface components {
          */
         PreferencesDTO: {
             /**
+             * Summarize Changes
+             * @description Whether a model writes the change summaries; off means $0 templates.
+             */
+            summarize_changes: boolean;
+            /**
              * Ui Locale
              * @enum {string}
              */
@@ -2934,14 +2956,13 @@ export interface components {
         };
         /**
          * PreferencesUpdateRequest
-         * @description Request payload for ``PUT /api/preferences``.
+         * @description Request payload for ``PUT /api/preferences``; a setting left out keeps its value.
          */
         PreferencesUpdateRequest: {
-            /**
-             * Ui Locale
-             * @enum {string}
-             */
-            ui_locale: "tr" | "en";
+            /** Summarize Changes */
+            summarize_changes?: boolean | null;
+            /** Ui Locale */
+            ui_locale?: ("tr" | "en") | null;
         };
         /**
          * ProbationStatusResponse
@@ -4667,6 +4688,81 @@ export interface components {
         TemplateListResponse: {
             /** Items */
             items?: components["schemas"]["TemplateCardDTO"][];
+        };
+        /**
+         * TodayItemDTO
+         * @description One record that arrived or changed since the start of the reader's day.
+         */
+        TodayItemDTO: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "new" | "changed";
+            /**
+             * Published
+             * @description The record's own date, when it has one.
+             */
+            published: string | null;
+            /**
+             * Reason
+             * @description Sentence from an already written AI summary.
+             */
+            reason: string | null;
+            /** Record Key */
+            record_key: string;
+            /**
+             * Seen At
+             * Format: date-time
+             */
+            seen_at: string;
+            /** Title */
+            title: string;
+            /** Url */
+            url: string | null;
+        };
+        /**
+         * TodayLatestDTO
+         * @description Newest dated record of a source with nothing to report today.
+         */
+        TodayLatestDTO: {
+            /**
+             * Published
+             * Format: date
+             */
+            published: string;
+            /** Title */
+            title: string;
+            /** Url */
+            url: string | null;
+        };
+        /**
+         * TodayResponse
+         * @description Response payload for ``GET /api/today``.
+         */
+        TodayResponse: {
+            /**
+             * Since
+             * Format: date-time
+             */
+            since: string;
+            /** Sources */
+            sources: components["schemas"]["TodaySourceDTO"][];
+        };
+        /**
+         * TodaySourceDTO
+         * @description What one source found today; counts cover items beyond the returned ones.
+         */
+        TodaySourceDTO: {
+            /** Changed Count */
+            changed_count: number;
+            /** Items */
+            items: components["schemas"]["TodayItemDTO"][];
+            latest: components["schemas"]["TodayLatestDTO"] | null;
+            /** New Count */
+            new_count: number;
+            /** Source Id */
+            source_id: string;
         };
         /**
          * UrlTemplatePagination
@@ -7533,6 +7629,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SkillDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_today_api_today_get: {
+        parameters: {
+            query: {
+                /** @description Start of the reader's day, in UTC. */
+                since: string;
+                /** @description The reader's calendar day. */
+                today: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TodayResponse"];
                 };
             };
             /** @description Validation Error */

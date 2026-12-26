@@ -169,6 +169,7 @@ from faren.api.sources_router import create_sources_router
 from faren.api.sse import EventBus, create_sse_router
 from faren.api.telegram_router import create_telegram_router
 from faren.api.templates_router import create_templates_router
+from faren.api.today_router import create_today_router
 from faren.api.xray_router import create_xray_router
 from faren.browser.config import (
     DEFAULT_BROWSER_DOCKER_BIN,
@@ -1144,6 +1145,7 @@ def create_app(
                         event_publisher=bus,
                         secrets=analyst_secrets,
                         locale_resolver=AppSettingsRepository.get_ui_locale,
+                        summaries_enabled=AppSettingsRepository.get_summarize_changes,
                         secrets_provider=redaction_registry.snapshot,
                         telegram_notifier=telegram_service,
                     )
@@ -1684,6 +1686,7 @@ def create_app(
     app.include_router(create_sources_router())
     app.include_router(create_xray_router())
     app.include_router(create_radars_router())
+    app.include_router(create_today_router())
     app.include_router(create_settings_router())
     app.include_router(create_mcp_router())
     app.include_router(create_actions_router())

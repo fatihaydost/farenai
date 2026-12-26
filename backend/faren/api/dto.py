@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import unicodedata
+from datetime import date
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
@@ -1768,14 +1769,74 @@ class PreferencesDTO(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     ui_locale: AppLocale
+    summarize_changes: bool = Field(
+        ..., description="Whether a model writes the change summaries; off means $0 templates."
+    )
 
 
 class PreferencesUpdateRequest(BaseModel):
-    """Request payload for ``PUT /api/preferences``."""
+    """Request payload for ``PUT /api/preferences``; a setting left out keeps its value."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    ui_locale: AppLocale
+    ui_locale: AppLocale | None = None
+    summarize_changes: bool | None = None
+
+    @model_validator(mode="after")
+    def _require_a_setting(self) -> PreferencesUpdateRequest:
+        if self.ui_locale is None and self.summarize_changes is None:
+            raise ValueError("at least one preference is required")
+        return self
+
+
+# ---------------------------------------------------------------------------
+# Today page
+# ---------------------------------------------------------------------------
+
+
+class TodayItemDTO(BaseModel):
+    """One record that arrived or changed since the start of the reader's day."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    record_key: str
+    kind: Literal["new", "changed"]
+    title: str
+    url: str | None
+    seen_at: UtcDatetime
+    published: date | None = Field(..., description="The record's own date, when it has one.")
+    reason: str | None = Field(..., description="Sentence from an already written AI summary.")
+
+
+class TodayLatestDTO(BaseModel):
+    """Newest dated record of a source with nothing to report today."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    title: str
+    url: str | None
+    published: date
+
+
+class TodaySourceDTO(BaseModel):
+    """What one source found today; counts cover items beyond the returned ones."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    source_id: str
+    new_count: int = Field(..., ge=0)
+    changed_count: int = Field(..., ge=0)
+    items: list[TodayItemDTO]
+    latest: TodayLatestDTO | None
+
+
+class TodayResponse(BaseModel):
+    """Response payload for ``GET /api/today``."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    since: UtcDatetime
+    sources: list[TodaySourceDTO]
 
 
 # ---------------------------------------------------------------------------

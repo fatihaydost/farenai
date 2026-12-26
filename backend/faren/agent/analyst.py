@@ -1252,6 +1252,7 @@ class AnalystService:
         secrets_provider: Callable[[], Sequence[str]] | None = None,
         default_locale: Locale = "tr",
         locale_resolver: Callable[[sqlite3.Connection], Locale] | None = None,
+        summaries_enabled: Callable[[sqlite3.Connection], bool] | None = None,
         call_deadline_s: float = DEFAULT_ANALYST_DEADLINE_S,
         now_fn: Callable[[], datetime] | None = None,
         daily_token_budget: int | None = None,
@@ -1278,6 +1279,7 @@ class AnalystService:
         self._secrets_provider: Callable[[], Sequence[str]] | None = secrets_provider
         self._default_locale: Locale = validated_locale
         self._locale_resolver: Callable[[sqlite3.Connection], Locale] | None = locale_resolver
+        self._summaries_enabled: Callable[[sqlite3.Connection], bool] | None = summaries_enabled
         self._call_deadline_s: float = validated_deadline
         self._now_fn: Callable[[], datetime] = (
             now_fn if now_fn is not None else lambda: datetime.now(UTC)
@@ -1961,6 +1963,9 @@ class AnalystService:
         final_summary: str
         final_items: list[ItemScore]
         grounded_proposals: list[_GroundedActionProposal] = []
+
+        if allow_llm and self._summaries_enabled is not None:
+            allow_llm = await self._db.run(self._summaries_enabled)
 
         if not allow_llm or not llm_record_events or self._llm is None:
             commit_secrets = self._active_secrets()

@@ -4262,6 +4262,11 @@
         "additionalProperties": false,
         "description": "Workspace preferences returned by ``GET /api/preferences``.",
         "properties": {
+          "summarize_changes": {
+            "description": "Whether a model writes the change summaries; off means $0 templates.",
+            "title": "Summarize Changes",
+            "type": "boolean"
+          },
           "ui_locale": {
             "enum": [
               "tr",
@@ -4272,27 +4277,43 @@
           }
         },
         "required": [
-          "ui_locale"
+          "ui_locale",
+          "summarize_changes"
         ],
         "title": "PreferencesDTO",
         "type": "object"
       },
       "PreferencesUpdateRequest": {
         "additionalProperties": false,
-        "description": "Request payload for ``PUT /api/preferences``.",
+        "description": "Request payload for ``PUT /api/preferences``; a setting left out keeps its value.",
         "properties": {
-          "ui_locale": {
-            "enum": [
-              "tr",
-              "en"
+          "summarize_changes": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Ui Locale",
-            "type": "string"
+            "title": "Summarize Changes"
+          },
+          "ui_locale": {
+            "anyOf": [
+              {
+                "enum": [
+                  "tr",
+                  "en"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ui Locale"
           }
         },
-        "required": [
-          "ui_locale"
-        ],
         "title": "PreferencesUpdateRequest",
         "type": "object"
       },
@@ -8447,6 +8468,183 @@
         "title": "TemplateListResponse",
         "type": "object"
       },
+      "TodayItemDTO": {
+        "additionalProperties": false,
+        "description": "One record that arrived or changed since the start of the reader's day.",
+        "properties": {
+          "kind": {
+            "enum": [
+              "new",
+              "changed"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "published": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The record's own date, when it has one.",
+            "title": "Published"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Sentence from an already written AI summary.",
+            "title": "Reason"
+          },
+          "record_key": {
+            "title": "Record Key",
+            "type": "string"
+          },
+          "seen_at": {
+            "format": "date-time",
+            "title": "Seen At",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "record_key",
+          "kind",
+          "title",
+          "url",
+          "seen_at",
+          "published",
+          "reason"
+        ],
+        "title": "TodayItemDTO",
+        "type": "object"
+      },
+      "TodayLatestDTO": {
+        "additionalProperties": false,
+        "description": "Newest dated record of a source with nothing to report today.",
+        "properties": {
+          "published": {
+            "format": "date",
+            "title": "Published",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "title",
+          "url",
+          "published"
+        ],
+        "title": "TodayLatestDTO",
+        "type": "object"
+      },
+      "TodayResponse": {
+        "additionalProperties": false,
+        "description": "Response payload for ``GET /api/today``.",
+        "properties": {
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/TodaySourceDTO"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "since",
+          "sources"
+        ],
+        "title": "TodayResponse",
+        "type": "object"
+      },
+      "TodaySourceDTO": {
+        "additionalProperties": false,
+        "description": "What one source found today; counts cover items beyond the returned ones.",
+        "properties": {
+          "changed_count": {
+            "minimum": 0.0,
+            "title": "Changed Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TodayItemDTO"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "latest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TodayLatestDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "new_count": {
+            "minimum": 0.0,
+            "title": "New Count",
+            "type": "integer"
+          },
+          "source_id": {
+            "title": "Source Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_id",
+          "new_count",
+          "changed_count",
+          "items",
+          "latest"
+        ],
+        "title": "TodaySourceDTO",
+        "type": "object"
+      },
       "UrlTemplatePagination": {
         "additionalProperties": false,
         "description": "Pagination strategy expanding an absolute URL template with ``{page}``.",
@@ -12575,6 +12773,60 @@
         "tags": [
           "templates"
         ]
+      }
+    },
+    "/api/today": {
+      "get": {
+        "operationId": "get_today_api_today_get",
+        "parameters": [
+          {
+            "description": "Start of the reader's day, in UTC.",
+            "in": "query",
+            "name": "since",
+            "required": true,
+            "schema": {
+              "description": "Start of the reader's day, in UTC.",
+              "format": "date-time",
+              "title": "Since",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The reader's calendar day.",
+            "in": "query",
+            "name": "today",
+            "required": true,
+            "schema": {
+              "description": "The reader's calendar day.",
+              "format": "date",
+              "title": "Today",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TodayResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Today"
       }
     },
     "/api/usage": {

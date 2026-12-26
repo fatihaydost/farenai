@@ -292,6 +292,17 @@ def extract_record_display_title(
                 if cleaned:
                     return _truncate(cleaned, MAX_RECORD_DISPLAY_TITLE_LENGTH)
 
+        # A key joined from several fields reads worse than the text field among them.
+        if KEY_SEPARATOR in record_key:
+            for field in schema.fields:
+                if field.type != "str" or field.name.lower() in _KEY_LIKE_FIELD_NAMES:
+                    continue
+                candidate = data.get(field.name)
+                if isinstance(candidate, str):
+                    cleaned = _clean_record_display_title(candidate)
+                    if cleaned:
+                        return _truncate(cleaned, MAX_RECORD_DISPLAY_TITLE_LENGTH)
+
     formatted_key = record_key.replace(KEY_SEPARATOR, " · ")
     cleaned_key = _clean_record_display_title(formatted_key)
     if cleaned_key:

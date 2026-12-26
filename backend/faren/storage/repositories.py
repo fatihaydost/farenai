@@ -78,6 +78,7 @@ PendingActionStatus = Literal[
 ]
 
 UI_LOCALE_SETTING_KEY: str = "ui_locale"
+SUMMARIZE_CHANGES_SETTING_KEY: str = "summarize_changes"
 DEFAULT_UI_LOCALE: AppLocale = "tr"
 RUN_EVENT_PAYLOAD_MAX_BYTES: int = 16_384
 AUDIT_LOG_DETAIL_MAX_BYTES: int = 8_192
@@ -5137,6 +5138,24 @@ class AppSettingsRepository:
             raise ValueError(f"Unsupported ui_locale {locale!r}; expected 'tr' or 'en'")
         AppSettingsRepository.set(conn, UI_LOCALE_SETTING_KEY, locale, updated_at=updated_at)
         return locale
+
+    @staticmethod
+    def get_summarize_changes(conn: sqlite3.Connection) -> bool:
+        """Return whether the Analyst may call a model for change summaries (default: yes)."""
+        return AppSettingsRepository.get(conn, SUMMARIZE_CHANGES_SETTING_KEY) != "off"
+
+    @staticmethod
+    def set_summarize_changes(
+        conn: sqlite3.Connection,
+        enabled: bool,
+        *,
+        updated_at: datetime | None = None,
+    ) -> bool:
+        """Persist whether change summaries may use a model."""
+        AppSettingsRepository.set(
+            conn, SUMMARIZE_CHANGES_SETTING_KEY, "on" if enabled else "off", updated_at=updated_at
+        )
+        return enabled
 
 
 class McpServerNameConflictError(Exception):
