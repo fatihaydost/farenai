@@ -321,7 +321,7 @@ function RadarCreateView({
       <p className="radar-panel-lead">
         {t(
           "İlgili kaynakları tek bir grup altında toplayın. Bağlı kaynaklarda değişiklik yakalandığında ortak özet ve uyarılar burada birleşir.",
-          "Group related sources under one radar. When a change shows up on a linked source, the shared summary and alerts come together here.",
+          "Group related sources in one group. When a change shows up on a linked source, the shared summary and alerts come together here.",
         )}
       </p>
 
@@ -420,7 +420,7 @@ function RadarCreateView({
             <p className="radar-empty-note">
               {t(
                 "Henüz eklenmiş kaynak yok; grubu oluşturduktan sonra kaynak bağlayabilirsiniz.",
-                "No sources added yet; you can link sources after creating the radar.",
+                "No sources added yet; you can link sources after creating the group.",
               )}
             </p>
           ) : (

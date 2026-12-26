@@ -1,5 +1,5 @@
 import { tx, type Locale } from "../i18n";
-import { formatCount, formatFieldValue } from "./format";
+import { areTimestampsSameRun, formatCount, formatFieldValue } from "./format";
 import {
   deriveTableColumns,
   getRecordTitle,
@@ -9,6 +9,7 @@ import {
   type LatestRunDiffs,
   type RecordDiffKind,
   type RecordDTO,
+  type RecordLatestDiff,
   type SourceDetailDTO,
 } from "./recordView";
 
@@ -32,11 +33,39 @@ export const MAX_RADAR_MARKS = 150;
 const MAX_POLE_VALUE_LENGTH = 14;
 
 export function showsLatestDiffs(diffs: LatestRunDiffs): boolean {
-  return (
-    diffs.isFromLatestRun &&
-    !diffs.latestBulkSummaryFromLatestRun &&
-    !diffs.latestIncidentFromLatestRun
-  );
+  return diffs.isFromLatestRun && !diffs.latestIncidentFromLatestRun;
+}
+
+/**
+ * When most of a list turns over, the server writes one event with counts instead of one per
+ * record. The records that arrived with it are the ones first seen in that same check.
+ */
+export function markTurnover(
+  diffs: LatestRunDiffs,
+  records: readonly RecordDTO[],
+): LatestRunDiffs {
+  const event = diffs.latestBulkSummary;
+  if (
+    event === null ||
+    !diffs.latestBulkSummaryFromLatestRun ||
+    diffs.latestIncidentFromLatestRun
+  ) {
+    return diffs;
+  }
+  const arrived = records
+    .filter(
+      (record) =>
+        record.status !== "gone" && areTimestampsSameRun(record.first_seen, event.created_at),
+    )
+    .map((record): [string, RecordLatestDiff] => [
+      record.record_key,
+      { kind: "new", event, changedFields: [], before: null, after: null },
+    ]);
+  return {
+    ...diffs,
+    isFromLatestRun: true,
+    byRecordKey: { ...Object.fromEntries(arrived), ...diffs.byRecordKey },
+  };
 }
 
 /**

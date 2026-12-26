@@ -60,7 +60,7 @@ import {
   useLocale,
   type Locale,
 } from "./i18n";
-import { buildRadarMarks, buildStageHeadline, showsLatestDiffs } from "./lib/radarMarks";
+import { buildRadarMarks, buildStageHeadline, markTurnover, showsLatestDiffs } from "./lib/radarMarks";
 import { formatCount, sanitizeSingleLine } from "./lib/format";
 import { formatRouteHash, parseRouteHash, readInitialRoute } from "./lib/route";
 import {
@@ -768,12 +768,15 @@ function AppContent({ now, ...monitorOptions }: AppProps) {
 
   const latestRunDiffs = useMemo(
     () =>
-      deriveLatestRunDiffs(
-        changeEvents,
-        detail?.last_run_at,
-        detail?.latest_run_summary,
+      markTurnover(
+        deriveLatestRunDiffs(
+          changeEvents,
+          detail?.last_run_at,
+          detail?.latest_run_summary,
+        ),
+        records,
       ),
-    [changeEvents, detail?.last_run_at, detail?.latest_run_summary],
+    [changeEvents, detail?.last_run_at, detail?.latest_run_summary, records],
   );
 
   const operationalState = useMemo(

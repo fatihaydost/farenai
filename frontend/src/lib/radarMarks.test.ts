@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { MAX_RADAR_MARKS, buildRadarMarks, buildStageHeadline } from "./radarMarks";
+import {
+  MAX_RADAR_MARKS,
+  buildRadarMarks,
+  buildStageHeadline,
+  markTurnover,
+} from "./radarMarks";
 import type {
   BriefDTO,
   LatestRunDiffs,
@@ -116,6 +121,33 @@ describe("buildRadarMarks", () => {
     const marks = buildRadarMarks(detail, many, diffs({ [last]: changed }), null, "en");
     expect(marks).toHaveLength(MAX_RADAR_MARKS);
     expect(marks.some((mark) => mark.key === last)).toBe(true);
+  });
+});
+
+describe("markTurnover", () => {
+  const RUN = "2026-12-25T23:38:48.803837Z";
+  const bulk = diffs({}, {
+    isFromLatestRun: false,
+    latestBulkSummaryFromLatestRun: true,
+    latestBulkSummary: { kind: "bulk_summary", created_at: RUN, after: { new_count: 1 } },
+  });
+  const fresh = { ...record("fresh", 5), first_seen: RUN } as RecordDTO;
+
+  it("marks the records that arrived with a list that turned over", () => {
+    const marked = markTurnover(bulk, [fresh, record("kept", 6), record("left", 7, "gone")]);
+    expect(Object.keys(marked.byRecordKey)).toEqual(["fresh"]);
+    const marks = buildRadarMarks(detail, [fresh, record("kept", 6)], marked, null, "tr");
+    expect(marks.map((mark) => [mark.key, mark.kind])).toEqual([
+      ["kept", null],
+      ["fresh", "new"],
+    ]);
+  });
+
+  it("leaves an ordinary check and an incident alone", () => {
+    const ordinary = diffs({ b: changed });
+    expect(markTurnover(ordinary, [fresh])).toBe(ordinary);
+    const incident = { ...bulk, latestIncidentFromLatestRun: true };
+    expect(markTurnover(incident, [fresh])).toBe(incident);
   });
 });
 

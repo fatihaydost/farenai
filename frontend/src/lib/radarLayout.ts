@@ -158,3 +158,64 @@ export function layoutLabels(
   const placements = winner?.done ?? [];
   return { placements, clashes: placements.filter((item) => item.clashes).length };
 }
+
+export interface TitleItem {
+  /** Screen position of the record's own dot. */
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface TitlePlacement {
+  readonly left: boolean;
+  /** Top of the title relative to its dot. */
+  readonly dy: number;
+  readonly box: Box;
+  readonly hidden: boolean;
+}
+
+const TITLE_GAP = 14;
+const TITLE_BLOCKED = 500;
+/** Half the size of a drawn dot, with a little air. */
+const DOT_REACH = 7;
+
+/**
+ * Side and height for the title of a quiet record. A title that could only stand on the text, on
+ * another label or on another record's dot stays hidden; hovering the dot still tells it.
+ */
+export function placeTitle(
+  item: TitleItem,
+  bounds: LabelBounds,
+  taken: readonly Box[],
+): TitlePlacement {
+  const { x, y, width: w, height: h } = item;
+  const others = bounds.dots.filter(([px, py]) => Math.hypot(px - x, py - y) > 2);
+  let best: TitlePlacement & { readonly cost: number } = {
+    cost: Infinity, left: false, dy: -13, box: [0, 0, 0, 0], hidden: true,
+  };
+  for (const left of [false, true]) {
+    for (const dy of [-13, 12 - h, -h / 2, -h - 12, 14]) {
+      const start = left ? x - w - TITLE_GAP : x + TITLE_GAP;
+      const box: Box = [start, y + dy, start + w, y + dy + h];
+      const padded: Box = [box[0] - 8, box[1] - 6, box[2] + 8, box[3] + 6];
+      let cost = (left ? 3 : 0) + Math.abs(dy + 13) * 0.1;
+      if (box[0] < 8 || box[2] > bounds.width - 8 || box[3] > bounds.height - 10) {
+        cost += 900;
+      }
+      cost += 900 * bounds.keep.filter((area) => boxesOverlap(padded, area)).length;
+      cost += TITLE_BLOCKED * taken.filter((area) => boxesOverlap(padded, area)).length;
+      for (const [px, py] of others) {
+        if (boxesOverlap(box, [px - DOT_REACH, py - DOT_REACH, px + DOT_REACH, py + DOT_REACH])) {
+          cost += TITLE_BLOCKED;
+        } else if (boxesOverlap(padded, [px, py, px + 1, py + 1])) {
+          cost += DOT_CLASH;
+        }
+      }
+      if (cost < best.cost) {
+        best = { cost, left, dy, box, hidden: cost >= TITLE_BLOCKED };
+      }
+    }
+  }
+  return { left: best.left, dy: best.dy, box: best.box, hidden: best.hidden };
+}

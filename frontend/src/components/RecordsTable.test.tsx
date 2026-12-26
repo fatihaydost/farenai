@@ -15,6 +15,7 @@ import {
   type RecordsFilterMode,
   type SourceDetailDTO,
 } from "../lib/recordView";
+import { markTurnover } from "../lib/radarMarks";
 import { RecordsTable } from "./RecordsTable";
 import { RecordsToolbar, deriveRecordsFilterCounts } from "./RecordsToolbar";
 
@@ -893,6 +894,41 @@ describe("RecordsTable", () => {
       />,
     );
     expect(screen.getByText("Kaldırılan kayıt yok.")).toBeInTheDocument();
+  });
+
+  it("says once that everything is new when the whole list turned over", () => {
+    const detail = makeSourceDetail();
+    const records = ["a", "b", "c", "d"].map((key) =>
+      makeRecord({ record_key: key, first_seen: V2_TS }),
+    );
+    const bulkEvent = makeChangeEvent({
+      event_id: "evt_bulk",
+      record_key: null,
+      kind: "bulk_summary",
+      changed_fields: [],
+      before: null,
+      after: { new_count: 4, gone_count: 4, changed_count: 0 },
+    });
+    const show = (rows: readonly RecordDTO[]) =>
+      render(
+        <RecordsTable
+          detail={detail}
+          records={rows}
+          latestRunDiffs={markTurnover(deriveLatestRunDiffs([bulkEvent], V2_TS), rows)}
+          operationalState={deriveSourceOperationalState(detail, [bulkEvent], "connected")}
+          now={FIXED_NOW}
+        />,
+      );
+
+    const whole = show(records);
+    expect(whole.container.querySelector("[data-all-new]")).toHaveTextContent("Hepsi yeni");
+    expect(whole.container.querySelectorAll(".row--new")).toHaveLength(0);
+    whole.unmount();
+
+    // A record that stayed makes the new ones worth marking one by one.
+    const mixed = show([...records, makeRecord({ record_key: "kept", first_seen: V1_TS })]);
+    expect(mixed.container.querySelector("[data-all-new]")).toBeNull();
+    expect(mixed.container.querySelectorAll(".row--new")).toHaveLength(4);
   });
 });
 

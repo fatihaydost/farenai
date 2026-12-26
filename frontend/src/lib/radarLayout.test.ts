@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { boxesOverlap, layoutLabels, type Box, type LabelItem } from "./radarLayout";
+import {
+  boxesOverlap,
+  layoutLabels,
+  placeTitle,
+  type Box,
+  type LabelItem,
+  type Point,
+} from "./radarLayout";
 
 function item(key: string, x: number, base: number): LabelItem {
   return { key, x, base, width: 220, height: 44, topAt: (lift) => base - lift * 500 };
@@ -51,5 +58,28 @@ describe("layoutLabels", () => {
   it("reports labels it cannot place instead of hiding the problem", () => {
     const layout = layoutLabels([item("wide", 100, 300)], { ...bounds, width: 150 });
     expect(layout.clashes).toBe(1);
+  });
+});
+
+describe("placeTitle", () => {
+  const title = { x: 200, y: 200, width: 120, height: 40 };
+  const area = { width: 400, height: 400, keep: [] as Box[], dots: [[200, 200]] as Point[] };
+
+  it("hangs to the right of its own dot when nothing is in the way", () => {
+    expect(placeTitle(title, area, [])).toMatchObject({ left: false, dy: -13, hidden: false });
+  });
+
+  it("moves to the other side when another record is there", () => {
+    const dots: Point[] = [[200, 200], [260, 170], [260, 200], [260, 230]];
+    const placed = placeTitle(title, { ...area, dots }, []);
+    expect(placed).toMatchObject({ left: true, hidden: false });
+  });
+
+  it("steps back rather than cover another record", () => {
+    const dots: Point[] = [[200, 200]];
+    for (let y = 130; y <= 270; y += 15) {
+      dots.push([140, y], [260, y]);
+    }
+    expect(placeTitle(title, { ...area, dots }, []).hidden).toBe(true);
   });
 });

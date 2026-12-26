@@ -1246,6 +1246,17 @@
   margin-top: auto;
 }
 
+/* Buttons stand on the drawing: a solid ground under the tint keeps its dots out of the text. */
+.stage .stage-actions .btn:not(.primary) {
+  background-color: var(--stage-bg);
+  background-image: linear-gradient(var(--band-hair), var(--band-hair));
+}
+
+.stage .stage-actions .btn:not(.primary):hover:not(:disabled) {
+  background-color: var(--stage-bg);
+  background-image: linear-gradient(var(--band-press), var(--band-press));
+}
+
 .stage-label {
   position: absolute;
   top: 0;
@@ -4288,13 +4299,11 @@ thead + tbody > .row-group:first-child th {
 }
 
 /* M3 Multi-Source Radar Workspace */
+/* Like the new source form: the form is the page itself, not a card. */
 .radar-panel,
 .radar-create-panel {
-  max-width: 680px;
-  padding: 28px;
-  border: 1px solid var(--hair);
-  border-radius: var(--radius-lg);
-  background-color: var(--surface);
+  max-width: 720px;
+  padding: 8px 0 0;
   min-width: 0;
 }
 
@@ -4382,15 +4391,13 @@ thead + tbody > .row-group:first-child th {
 
 .radar-member-fieldset {
   margin: 0;
-  padding: 14px 16px;
-  border: 1px solid var(--hair);
-  border-radius: var(--radius-md);
-  background-color: var(--bg);
+  padding: 0;
+  border: 0;
   min-width: 0;
 }
 
 .radar-member-fieldset legend {
-  padding: 0 4px;
+  padding: 0;
 }
 
 .radar-member-checklist {
@@ -4409,7 +4416,6 @@ thead + tbody > .row-group:first-child th {
   justify-content: space-between;
   gap: 8px;
   min-height: 44px;
-  padding: 0 4px;
   border-bottom: 1px solid var(--hair);
 }
 

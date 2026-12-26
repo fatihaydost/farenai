@@ -700,8 +700,14 @@ export function RecordsTable({
     detail.record_key,
     locale,
   );
+  // When the whole list arrived in the last check, one sentence says it instead of every row.
+  const isAllNew =
+    showLatestDiffs &&
+    latestRunDiffs.latestBulkSummaryFromLatestRun &&
+    records.length >= SHARED_DATE_MIN_ROWS &&
+    records.every((record) => latestRunDiffs.byRecordKey[record.record_key]?.kind === "new");
   const pageRows = records.map((record) =>
-    deriveRowPresentation(record, columns, showLatestDiffs, latestRunDiffs),
+    deriveRowPresentation(record, columns, showLatestDiffs && !isAllNew, latestRunDiffs),
   );
   const rows = sort === null ? pageRows : sortRows(pageRows, sort, locale);
 
@@ -790,10 +796,21 @@ export function RecordsTable({
       aria-label={tx("Kayıt listesi", "Records list")}
     >
       {sharedSeenDay !== null ? (
-        <p className="records-note">
+        <p className="records-note" data-all-new={isAllNew ? "true" : undefined}>
+          {isAllNew ? (
+            <span className="row-state row-state--new">
+              <span className="diff-dot" aria-hidden="true" />
+              <span>{tx("Hepsi yeni", "All new")}</span>
+            </span>
+          ) : null}
+          {isAllNew ? " " : null}
           {tx(
-            `Hepsi ilk kez ${sharedSeenDay} tarihinde görüldü.`,
-            `All first seen on ${sharedSeenDay}.`,
+            isAllNew
+              ? `Son kontrolde geldi, ${sharedSeenDay}.`
+              : `Hepsi ilk kez ${sharedSeenDay} tarihinde görüldü.`,
+            isAllNew
+              ? `Arrived in the last check, ${sharedSeenDay}.`
+              : `All first seen on ${sharedSeenDay}.`,
           )}
         </p>
       ) : null}

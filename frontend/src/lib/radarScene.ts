@@ -11,6 +11,7 @@
 import {
   boxesOverlap,
   layoutLabels,
+  placeTitle,
   type Box,
   type LabelItem,
   type LabelLayout,
@@ -552,41 +553,36 @@ export function createRadarScene(
 
   /** Titles of quiet records take the side and height that stay clear of everything else. */
   function placeTitles(taken: Box[], keep: readonly Box[], quiet: readonly Point[]): void {
+    const dots: readonly Point[] = [
+      ...quiet,
+      ...bodies
+        .filter((body) => body.mark.kind !== null)
+        .map((body): Point => {
+          const [x, y] = project(body.r, body.angle, settledGround(body));
+          return [x, y];
+        }),
+    ];
     const titled = bodies
       .filter((body) => body.mark.kind === null && body.label !== null)
       .map((body) => ({ body, at: project(body.r, body.angle, 0) }))
       .sort((a, b) => b.at[1] - a.at[1]);
     for (const { body, at } of titled) {
-      const w = body.label?.offsetWidth ?? 0;
-      const h = body.label?.offsetHeight ?? 0;
-      let best = { cost: Infinity, left: false, dy: -13, box: [0, 0, 0, 0] as Box };
-      for (const left of [false, true]) {
-        for (const dy of [-13, 12 - h, -h / 2, -h - 12, 14]) {
-          const x = left ? at[0] - w - 14 : at[0] + 14;
-          const box: Box = [x, at[1] + dy, x + w, at[1] + dy + h];
-          const padded: Box = [box[0] - 8, box[1] - 6, box[2] + 8, box[3] + 6];
-          let cost = (left ? 3 : 0) + Math.abs(dy + 13) * 0.1;
-          if (box[0] < 8 || box[2] > width - 8 || box[3] > height - 10) {
-            cost += 900;
-          }
-          cost += 900 * keep.filter((area) => boxesOverlap(padded, area)).length;
-          cost += 500 * taken.filter((area) => boxesOverlap(padded, area)).length;
-          cost +=
-            60 *
-            quiet.filter(
-              ([px, py]) =>
-                Math.hypot(px - at[0], py - at[1]) > 2 &&
-                boxesOverlap(padded, [px, py, px + 1, py + 1]),
-            ).length;
-          if (cost < best.cost) {
-            best = { cost, left, dy, box };
-          }
-        }
+      const placed = placeTitle(
+        {
+          x: at[0],
+          y: at[1],
+          width: body.label?.offsetWidth ?? 0,
+          height: body.label?.offsetHeight ?? 0,
+        },
+        { width, height, keep, dots },
+        taken,
+      );
+      if (!placed.hidden) {
+        taken.push(placed.box);
       }
-      taken.push(best.box);
-      body.side = { left: best.left, dy: best.dy };
-      body.hidden = best.cost >= 500;
-      body.label?.classList.toggle("is-flipped", best.left);
+      body.side = { left: placed.left, dy: placed.dy };
+      body.hidden = placed.hidden;
+      body.label?.classList.toggle("is-flipped", placed.left);
     }
   }
 
@@ -831,8 +827,10 @@ export function createRadarScene(
       }
       signature = nextSignature;
       labels.replaceChildren();
+      // When the whole list is new, a pole on every record would say nothing; colour is enough.
+      const allNew = marks.length >= FEW && marks.every((mark) => mark.kind === "new");
       const labelled = new Set(
-        marks
+        (allNew ? [] : marks)
           .filter((mark) => mark.kind !== null)
           .sort((a, b) => b.weight - a.weight)
           .slice(0, MAX_LABELS)
@@ -859,7 +857,7 @@ export function createRadarScene(
           side: { left: false, dy: -13 },
         };
       });
-      hillBodies = bodies
+      hillBodies = (allNew ? [] : bodies)
         .filter((body) => body.mark.kind !== null)
         .sort((a, b) => b.mark.weight - a.mark.weight)
         .slice(0, MAX_HILLS);
