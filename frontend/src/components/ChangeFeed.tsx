@@ -354,9 +354,9 @@ function renderRecordEvent(
       ? event.record_key
       : null;
   const recordKey = rawRecordKey !== null ? rawRecordKey.trim() : null;
-  // A web address repeats what the title already says; other keys can tell records apart.
+  // A web address or a key that starts with the title says nothing new; other keys tell records apart.
   const showRecordKey =
-    recordKey !== null && recordKey !== title && !isSafeHttpUrl(recordKey);
+    recordKey !== null && !recordKey.startsWith(title) && !isSafeHttpUrl(recordKey);
   const link = event.kind !== "gone" && recordKey !== null && isSafeHttpUrl(recordKey)
     ? recordKey
     : null;

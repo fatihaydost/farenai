@@ -182,13 +182,12 @@ const REQUIRED_M0_ALIASES = [
 ] as const;
 
 describe("Self-hosted fonts and brand assets", () => {
-  it("ships compressed Saira and Jura variable woff2 files with their OFL texts, and zero .ttf files", async () => {
+  it("ships the compressed Google Sans Flex variable woff2 with its OFL text, and zero .ttf files", async () => {
     const { fs, path, publicFontsDir } = await loadTestFs();
     expect(fs.existsSync(publicFontsDir)).toBe(true);
 
     const fontFiles = [
-      "saira-400-700.woff2",
-      "jura-400-600.woff2",
+      "google-sans-flex-400-700.woff2",
     ];
 
     for (const fileName of fontFiles) {
@@ -208,8 +207,9 @@ describe("Self-hosted fonts and brand assets", () => {
       "uncompressed .ttf files must not be left in public/fonts",
     ).toEqual([]);
 
-    for (const family of ["Saira", "Jura"]) {
-      const oflPath = path.resolve(publicFontsDir, `${family.toLowerCase()}-OFL.txt`);
+    for (const family of ["Google Sans Flex"]) {
+      const slug = family.toLowerCase().replaceAll(" ", "-");
+      const oflPath = path.resolve(publicFontsDir, `${slug}-OFL.txt`);
       expect(fs.existsSync(oflPath), `missing licence for ${family}`).toBe(true);
       const oflText = fs.readFileSync(oflPath, "utf8");
       expect(oflText).toMatch(/OFL-1\.1|SIL Open Font License/i);
@@ -283,18 +283,17 @@ describe("index.html local-only Turkish shell contract", () => {
 });
 
 describe("tokens.css Set A dual-theme and accessibility contract", () => {
-  it("contains zero external URLs and declares local variable woff2 @font-face rules for Saira and Jura", async () => {
+  it("contains zero external URLs and declares local variable woff2 @font-face rule for Google Sans Flex", async () => {
     const { fs, tokensCssPath } = await loadTestFs();
     const css = stripCssComments(fs.readFileSync(tokensCssPath, "utf8"));
 
     expect(findDisallowedExternalUrls(css)).toEqual([]);
 
     for (const [family, min, max] of [
-      ["Saira", 400, 700],
-      ["Jura", 400, 600],
+      ["Google Sans Flex", 400, 700],
     ] as const) {
       const pattern = new RegExp(
-        `@font-face\\s*\\{[^}]*font-family:\\s*["']${family}["'][^}]*url\\(["']\\/fonts\\/${family.toLowerCase()}-${min}-${max}\\.woff2["']\\)\\s*format\\(["']woff2["']\\)[^}]*font-weight:\\s*${min} ${max}[^}]*\\}`,
+        `@font-face\\s*\\{[^}]*font-family:\\s*["']${family}["'][^}]*url\\(["']\\/fonts\\/${family.toLowerCase().replaceAll(" ", "-")}-${min}-${max}\\.woff2["']\\)\\s*format\\(["']woff2["']\\)[^}]*font-weight:\\s*${min} ${max}[^}]*\\}`,
         "i",
       );
       expect(css, `missing @font-face for ${family}`).toMatch(pattern);

@@ -1,0 +1,744 @@
+/* A radar page works like a map: the drawing fills the page, the list lies over it in a panel.
+ * Side by side when there is room; otherwise the list slides over the radar while it scrolls.
+ */
+
+.map-stage {
+  --stage-fill: radial-gradient(
+    circle at 50% 50%,
+    var(--stage-lit) 0,
+    var(--stage-bg) 68%
+  );
+  overflow: hidden;
+  background-color: var(--stage-bg);
+  background-image: var(--stage-fill);
+}
+
+.map-stage.is-pointing {
+  cursor: pointer;
+}
+
+.map-pane {
+  container: page / inline-size;
+  background-color: var(--surface);
+}
+
+.shell--map .content {
+  padding: 0;
+}
+
+/* ---- What is written on the radar ---- */
+
+.stage-ring {
+  position: absolute;
+  top: 0;
+  left: 0;
+  color: var(--stage-muted);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.stage-ring.is-off {
+  visibility: hidden;
+}
+
+.stage-tip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: max-content;
+  max-width: 280px;
+  padding: 9px 12px 10px;
+  border-radius: var(--radius-lg);
+  background-color: var(--stage-text);
+  color: var(--stage-bg);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.stage-tip strong {
+  font-weight: 500;
+  text-wrap: pretty;
+}
+
+.stage-tip span:empty {
+  display: none;
+}
+
+.stage-tip span {
+  opacity: 0.72;
+}
+
+.stage-tip.is-on {
+  opacity: 1;
+}
+
+/* The newest record, or whatever changed, stands on a pin. */
+.stage-label--pole {
+  max-width: 230px;
+  font-size: var(--fs-sm);
+}
+
+.stage-label--pole b {
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+.stage-label--pole.is-quiet {
+  white-space: normal;
+}
+
+.stage-label--pole.is-quiet b {
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  color: var(--stage-muted);
+}
+
+.stage-label--pole.is-quiet span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  max-width: 230px;
+  font-size: var(--fs-md);
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.node-label {
+  text-shadow: 0 0 4px var(--stage-bg), 0 0 9px var(--stage-bg), 0 0 14px var(--stage-bg);
+}
+
+.node-label strong {
+  font-size: var(--fs-md);
+  font-weight: 500;
+}
+
+/* ---- Panel ---- */
+
+.pane-head {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  margin: 0;
+  padding: 20px 20px 16px;
+}
+
+.pane-head h1 {
+  margin: 0;
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+
+.pane-head .meta {
+  flex-direction: row;
+  align-items: center;
+  gap: 2px 14px;
+  margin-top: 4px;
+  font-size: var(--fs-sm);
+}
+
+.pane-head .meta {
+  flex-wrap: nowrap;
+}
+
+.pane-head .meta-item {
+  flex: 0 0 auto;
+}
+
+/* The address gives way first; its site is at the start. */
+.pane-head .meta-item:has(> a) {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.pane-head .meta a {
+  display: block;
+  min-height: 0;
+  overflow: hidden;
+  margin: 0;
+  line-height: 28px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.pane-head .meta-item + .meta-item::before {
+  content: none;
+}
+
+/* Working as it should needs no sign; only trouble does. The words stay for screen readers. */
+.pane-head .meta-item:has(> .st.ok),
+.pane-head .meta-item:has(> .grad--probation, > .grad--scripted) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.pane-lead {
+  margin: 14px 0 0;
+  font-size: var(--fs-lg);
+  font-weight: 500;
+  line-height: 1.4;
+  text-wrap: pretty;
+}
+
+.pane-head .band-signal {
+  margin: 10px 0 0;
+  padding: 0;
+  border: 0;
+  font-size: var(--fs-md);
+  text-wrap: pretty;
+}
+
+.pane-head .band-signal strong {
+  font-weight: 500;
+}
+
+.pane-head .page-head-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.pane-head .btn.primary,
+.pane-head .btn.quiet {
+  flex: 0 1 auto;
+  width: auto;
+  min-height: 38px;
+  padding: 0 14px;
+  border-color: transparent;
+  background-color: var(--band-hair);
+  color: var(--text);
+}
+
+.pane-head .btn.primary:hover:not(:disabled),
+.pane-head .btn.quiet:hover:not(:disabled) {
+  background-color: var(--band-press);
+  opacity: 1;
+}
+
+.map-pane > .state-banners {
+  margin: 0;
+  padding: 0 20px 16px;
+}
+
+/* A plain note does not need a box; warnings keep theirs. */
+.map-pane .state-banner--info {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+.map-pane .state-banner--info > .i {
+  display: none;
+}
+
+.map-pane .state-banner .num {
+  font-variant-numeric: normal;
+}
+
+.map-pane .state-banner--info strong {
+  font-weight: 500;
+}
+
+.map-pane .tabs--page {
+  gap: 22px;
+  margin: 0;
+  padding: 0 20px;
+  background-color: var(--surface);
+}
+
+.map-pane .tab {
+  flex: 0 0 auto;
+  min-height: 44px;
+}
+
+.map-pane .tab[aria-selected="true"] {
+  border-bottom-color: var(--text);
+}
+
+.map-pane #tab-settings .tab-count {
+  display: none;
+}
+
+.map-pane .tabpanel {
+  padding: 14px 20px 28px;
+}
+
+.map-pane .toolbar {
+  margin-bottom: 6px;
+}
+
+.map-pane .toolbar-controls {
+  flex-flow: row wrap;
+  gap: 8px;
+}
+
+.map-pane .search {
+  flex: 1 1 0;
+  min-width: 140px;
+  width: auto;
+  min-height: 38px;
+  box-shadow: none;
+  background-color: var(--band-hair);
+}
+
+.map-pane .search-input {
+  min-height: 38px;
+}
+
+.map-pane .search .i {
+  color: var(--muted);
+}
+
+.map-pane .seg {
+  flex: 0 0 auto;
+  width: auto;
+  padding: 2px;
+  background-color: var(--band-hair);
+}
+
+.map-pane .seg-btn {
+  min-height: 34px;
+  padding: 0 11px;
+  border-radius: var(--radius-md);
+}
+
+.map-pane .seg-btn.is-active {
+  background-color: var(--bg);
+}
+
+/* How much of the list is loaded matters once somebody searches in it. */
+.map-pane .toolbar-scope {
+  flex-basis: 100%;
+}
+
+/* The sentence above and the first heading of the list already say it. */
+.map-pane .toolbar-summary[data-summary-mode="latest-run"],
+.map-pane .toolbar:not(:has(.search-input:not(:placeholder-shown))) .toolbar-scope,
+.map-pane .records-note:not([data-all-new]) {
+  display: none;
+}
+
+/* ---- Records in the panel ---- */
+
+.map-pane .cards {
+  margin: 0 -10px;
+}
+
+.map-pane .cards-head {
+  position: sticky;
+  top: var(--tabs-height, 45px);
+  z-index: 1;
+  padding: 16px 10px 6px;
+  background-color: var(--surface);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+
+.map-pane .card.card {
+  gap: 4px;
+  min-height: 0;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  box-shadow: none;
+}
+
+.map-pane .card-head {
+  align-items: baseline;
+  gap: 16px;
+}
+
+.map-pane .card.card .row-title {
+  font-size: var(--fs-md);
+  font-weight: 400;
+  line-height: 1.4;
+  text-wrap: pretty;
+}
+
+.map-pane .card--new .row-title,
+.map-pane .card--changed .row-title {
+  font-weight: 500;
+}
+
+.card-day {
+  flex-shrink: 0;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+
+/* The whole row is the link, so its arrow has nothing left to say. */
+.map-pane .card .icon-link {
+  position: static;
+  width: 0;
+  min-width: 0;
+  min-height: 0;
+  margin-left: -16px;
+  overflow: hidden;
+}
+
+.map-pane .card .icon-link:focus-visible {
+  outline: none;
+}
+
+.map-pane .card:has(.icon-link:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.map-pane .card[data-lit],
+.map-pane .card:active {
+  background-color: var(--row-hover);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .map-pane .card:has(.icon-link):hover {
+    background-color: var(--row-hover);
+  }
+}
+
+.map-pane .card.card .card-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+}
+
+.map-pane .card.card .card-field {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
+  text-align: left;
+}
+
+.map-pane .card-field-label,
+.map-pane .card-field-value {
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+
+.map-pane .table-footer .btn {
+  width: 100%;
+}
+
+/* ---- Changes in the panel ---- */
+
+.map-pane .feed-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 12px;
+}
+
+.map-pane .feed-body {
+  grid-row: 2;
+  grid-column: 1 / -1;
+}
+
+.map-pane .feed-item-feedback {
+  grid-row: 1;
+  grid-column: 2;
+  margin: 0;
+}
+
+.map-pane .feed-kind {
+  align-self: center;
+}
+
+.map-pane .btn.quiet.feedback-btn {
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  background-color: transparent;
+}
+
+.map-pane .btn.quiet.feedback-btn:hover:not(:disabled) {
+  background-color: var(--band-hair);
+}
+
+.map-pane .feed-title {
+  font-size: var(--fs-md);
+  font-weight: 500;
+}
+
+/* ---- Group panel ---- */
+
+.map-pane .radar-title-row {
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+}
+
+/* A running group is the normal case; only a paused one is marked. */
+.map-pane .radar-status--active {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.map-pane .radar-description {
+  margin: 6px 0 0;
+  font-size: var(--fs-md);
+  color: var(--muted);
+  text-wrap: pretty;
+}
+
+.map-pane .radar-actions {
+  flex-flow: row wrap;
+  width: auto;
+  margin-top: 16px;
+}
+
+.map-pane .radar-section,
+.map-pane .radar-edit-card {
+  padding: 12px 20px;
+}
+
+.map-pane .radar-edit-card {
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+
+.map-pane .radar-section {
+  gap: 4px;
+}
+
+.map-pane .radar-section-title {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+
+.map-pane .radar-members-list {
+  margin: 0 -10px;
+}
+
+.map-pane .radar-member-item {
+  border-radius: var(--radius-md);
+}
+
+.map-pane .radar-member-item[data-lit] {
+  background-color: var(--row-hover);
+}
+
+.map-pane .radar-member-card {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 1px;
+  min-height: 0;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+}
+
+.map-pane .radar-member-card:active {
+  background-color: var(--row-hover);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .map-pane .radar-member-card:hover {
+    background-color: var(--row-hover);
+  }
+}
+
+.map-pane .radar-member-name {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-weight: 500;
+}
+
+.map-pane .radar-member-news {
+  flex-shrink: 0;
+  font-size: var(--fs-sm);
+}
+
+.map-pane .radar-member-meta > .st.ok,
+.map-pane .radar-member-meta > .st.ok + .sep,
+.map-pane .radar-member-meta .grad .i {
+  display: none;
+}
+
+.map-pane .radar-member-meta .grad {
+  color: inherit;
+  font-weight: 400;
+}
+
+.map-pane .radar-empty-note {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: var(--fs-md);
+  color: var(--muted);
+}
+
+.map-pane .radar-danger {
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 12px;
+  padding-bottom: 24px;
+}
+
+.map-pane .btn.quiet.radar-btn-danger {
+  min-height: 38px;
+  margin-left: -14px;
+  padding: 0 14px;
+  border-color: transparent;
+  background-color: transparent;
+}
+
+.map-pane .btn.quiet.radar-btn-danger:hover:not(:disabled) {
+  background-color: var(--band-danger-press);
+}
+
+.map-pane .radar-member-meta .num {
+  font-variant-numeric: normal;
+}
+
+/* ---- Side by side ---- */
+
+@media (min-width: 1160px) {
+  .shell--map .main {
+    position: relative;
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  /* The connection status stands in the corner of the map. */
+  .shell--map .topbar {
+    position: absolute;
+    top: 0;
+    right: 0;
+    z-index: 2;
+    padding: 0 24px;
+    background: none;
+    pointer-events: none;
+  }
+
+  .shell--map .crumb {
+    display: none;
+  }
+
+  .shell--map .content,
+  .shell--map .page,
+  .shell--map .radar-workspace,
+  .map {
+    height: 100%;
+  }
+
+  .map {
+    position: relative;
+  }
+
+  .map-stage {
+    --stage-fill: radial-gradient(
+      circle at calc(50% + 220px) 50%,
+      var(--stage-lit) 0,
+      var(--stage-bg) 60%
+    );
+    position: absolute;
+    inset: 0;
+  }
+
+  .map-pane {
+    position: absolute;
+    top: 12px;
+    bottom: 12px;
+    left: 12px;
+    width: clamp(420px, 37%, 500px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-radius: var(--radius-pane);
+    box-shadow: 0 0 0 1px var(--pane-edge), var(--pane-shadow);
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+
+  .shell--map .content .page > .state-banners {
+    position: absolute;
+    top: 48px;
+    right: 24px;
+    z-index: 3;
+    width: 360px;
+  }
+}
+
+/* ---- One above the other ---- */
+
+@media (max-width: 1159.98px) {
+  .shell--map .topbar {
+    display: none;
+  }
+
+  .map-stage {
+    position: sticky;
+    top: 0;
+    height: clamp(270px, 40svh, 460px);
+  }
+
+  .map-pane {
+    position: relative;
+    z-index: 1;
+    min-height: 60svh;
+    margin-top: -18px;
+    border-radius: var(--radius-pane) var(--radius-pane) 0 0;
+    box-shadow: 0 -1px 0 var(--pane-edge), var(--pane-shadow);
+  }
+}
+
+@media (max-width: 720px) {
+  .map-stage {
+    top: 60px;
+  }
+
+  .map-pane {
+    --tabs-height: 107px;
+  }
+
+  .map-pane .search,
+  .map-pane .search-input,
+  .pane-head .btn.primary,
+  .pane-head .btn.quiet {
+    min-height: 44px;
+  }
+
+  .map-pane .seg-btn {
+    min-height: 40px;
+  }
+
+  .map-pane .btn.quiet.feedback-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .map-pane .card.card {
+    padding-block: 12px;
+  }
+}
+
+/* ---- Today ---- */
+
+/* The band has no lower edge: the disc sinks into the page. */
+.stage--strip .stage-scene {
+  -webkit-mask-image: linear-gradient(black 55%, transparent);
+  mask-image: linear-gradient(black 55%, transparent);
+}
+
+.page-head--band.stage--strip {
+  background: none;
+}

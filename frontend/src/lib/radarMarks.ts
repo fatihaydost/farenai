@@ -1,4 +1,5 @@
 import { tx, type Locale } from "../i18n";
+import type { RecordBands } from "./recordBands";
 import { areTimestampsSameRun, formatCount, formatFieldValue } from "./format";
 import {
   deriveTableColumns,
@@ -101,6 +102,7 @@ export function buildRadarMarks(
   diffs: LatestRunDiffs,
   brief: BriefDTO | null,
   locale: Locale,
+  bands: RecordBands | null = null,
 ): readonly RadarMark[] {
   const columns = deriveTableColumns(detail.record_schema, detail.record_key, locale);
   const numeric = columns.columns.find((column) => column.align === "right") ?? null;
@@ -150,6 +152,14 @@ export function buildRadarMarks(
     return [{ mark, rank: typeof raw === "number" && Number.isFinite(raw) ? raw : null }];
   });
 
+  // With bands the nearest day sits closest to the centre, whatever order the page uses.
+  if (bands !== null) {
+    const order = new Map(
+      bands.bands.flatMap((band) => band.recordKeys).map((key, index) => [key, index]),
+    );
+    const at = (key: string): number => order.get(key) ?? order.size;
+    rows.sort((a, b) => at(a.mark.key) - at(b.mark.key));
+  }
   // Largest values sit closest to the centre; without a number the page order is kept.
   if (numeric !== null) {
     rows.sort((a, b) => (b.rank ?? -Infinity) - (a.rank ?? -Infinity) || 0);

@@ -2157,7 +2157,28 @@ describe("deriveTableColumns list-like fields", () => {
       ["text", "author"],
       "tr",
     );
-    expect(derived.titleField).toBeNull();
-    expect(derived.columns.map((column) => column.name)).toEqual(["tags"]);
+    expect(derived.titleField?.name).toBe("text");
+    expect(derived.columns.map((column) => column.name)).toEqual(["author", "tags"]);
+  });
+
+  it("titles records by the name in their key instead of the next text field", () => {
+    const field = (name: string, type: "str" | "date") => ({
+      name, type, required: true, track_changes: true, label: null,
+    });
+    const calendar = deriveTableColumns(
+      { fields: [field("exam_name", "str"), field("exam_date", "date"), field("application_dates", "str")] },
+      ["exam_name"],
+      "tr",
+    );
+    expect(calendar.titleField?.name).toBe("exam_name");
+    expect(calendar.columns.map((column) => column.name)).toEqual(["exam_date", "application_dates"]);
+
+    const notices = deriveTableColumns(
+      { fields: [field("baslik", "str"), field("tarih", "date")] },
+      ["baslik", "tarih"],
+      "tr",
+    );
+    expect(notices.titleField?.name).toBe("baslik");
+    expect(notices.columns.map((column) => column.name)).toEqual(["tarih"]);
   });
 });

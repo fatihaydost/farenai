@@ -1,19 +1,11 @@
 @import "tailwindcss";
 
-/* Self-hosted variable fonts (OFL-1.1), EN+TR glyphs. Same files as the website. */
+/* Self-hosted variable font (OFL-1.1), EN+TR glyphs. One family; its optical size axis draws
+   titles tighter and small text more open. */
 @font-face {
-  font-family: "Saira";
-  src: url("/fonts/saira-400-700.woff2") format("woff2");
+  font-family: "Google Sans Flex";
+  src: url("/fonts/google-sans-flex-400-700.woff2") format("woff2");
   font-weight: 400 700;
-  font-style: normal;
-  font-display: swap;
-}
-
-/* Page titles only: the same squared curves as Saira, drawn thinner. */
-@font-face {
-  font-family: "Jura";
-  src: url("/fonts/jura-400-600.woff2") format("woff2");
-  font-weight: 400 600;
   font-style: normal;
   font-display: swap;
 }
@@ -147,27 +139,30 @@
   --sidebar: color-mix(in srgb, var(--bi-background) 45%, var(--bi-surface-alt));
   /* M8 hybrid redesign: radar band, card depth, sidebar selection */
   --nav-selected: var(--bi-surface);
-  --band-bg: var(--bi-primary-900);
-  --band-bg-deep: #163a34;
-  --band-text: #ffffff;
-  --band-muted: #d4e4e0;
-  --band-faint: #a9c7c0;
-  --band-hair: rgba(255, 255, 255, 0.16);
-  --band-press: rgba(255, 255, 255, 0.08);
-  --band-danger-press: rgba(254, 132, 110, 0.12);
-  --band-dot: var(--bi-primary-300);
-  --band-echo: var(--bi-brand-2);
-  --band-echo-text: #ff9aa5;
+  --band-bg: var(--bg);
+  --band-bg-deep: var(--bg);
+  --band-text: var(--text);
+  --band-muted: var(--muted);
+  --band-faint: var(--faint);
+  --band-hair: color-mix(in srgb, var(--text) 8%, transparent);
+  --band-press: color-mix(in srgb, var(--text) 13%, transparent);
+  --band-danger-press: color-mix(in srgb, var(--danger) 12%, transparent);
+  --band-dot: var(--bi-primary-600);
+  --band-echo: var(--mark);
+  --band-echo-text: var(--accent-text);
   /* Radar stage: the source page opening. The ground is lit off-centre and sinks at the edges. */
-  --stage-bg: #1d4b43;
-  --stage-lit: #285a51;
-  --stage-edge: #163b35;
-  --stage-dot: #80c2b3;
-  --stage-dot-lit: #ade3d4;
-  --stage-echo: #ff5c72;
-  --stage-alert: #f3bd7f;
-  --stage-text: #f1f4f3;
-  --stage-muted: #b9cdc8;
+  --stage-bg: var(--bg);
+  --stage-lit: #ffffff;
+  --stage-edge: #edf0ef;
+  --stage-dot: #6da499;
+  --stage-dot-lit: #1d4b43;
+  --stage-echo: #e0304e;
+  --stage-alert: #ad6e0a;
+  --stage-text: #171d1c;
+  --stage-muted: #505755;
+  --pane-edge: color-mix(in srgb, var(--bi-neutral-950) 8%, transparent);
+  --pane-shadow: 0 1px 2px color-mix(in srgb, var(--bi-neutral-950) 6%, transparent), 0 12px 32px color-mix(in srgb, var(--bi-neutral-950) 8%, transparent);
+  --row-hover: color-mix(in srgb, var(--text) 5%, transparent);
   --shadow-pop: 0 10px 30px color-mix(in srgb, var(--bi-neutral-950) 14%, transparent);
   --status-ok-bg: var(--bi-success-50);
   --banner-warn-bg: var(--bi-warning-50);
@@ -180,16 +175,25 @@
   --drawer-shadow: -12px 0 32px color-mix(in srgb, var(--bi-neutral-950) 16%, transparent);
 
   /* Typography & Radii */
-  --font-display: "Jura", "Saira", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-text: "Saira", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-text: "Google Sans Flex", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-display: var(--font-text);
   --font-sans: var(--font-text);
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  /* The type scale. Nothing on a page uses a size outside it. */
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-md: 14px;
+  --fs-lg: 16px;
+  --fs-xl: 22px;
+  --fs-2xl: 32px;
   /* One small curve for controls, a slightly larger one for panels; switches and badges are full. */
   --radius-sm: 5px;
   --radius-md: 8px;
   --radius-lg: 10px;
+  --radius-pane: 16px;
   --radius-pill: 999px;
   --radius-dot: 50%;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 
   /* M0 Compatibility Aliases (mapped to Set A semantic tokens) */
   --color-bg: var(--bg);
@@ -251,20 +255,29 @@
   --nav-active: var(--bi-surface);
   --sidebar: #050707;
   --nav-selected: var(--bi-surface-alt);
-  --band-bg: #12302b;
-  --band-bg-deep: #0e2420;
-  --band-text: #f1f4f3;
-  --band-muted: #b9cdc8;
-  --band-faint: #93b0a9;
-  --band-hair: rgba(255, 255, 255, 0.12);
-  --band-press: rgba(255, 255, 255, 0.07);
-  --band-danger-press: rgba(254, 132, 110, 0.12);
+  --band-bg: var(--bg);
+  --band-bg-deep: var(--bg);
+  --band-text: var(--text);
+  --band-muted: var(--muted);
+  --band-faint: var(--faint);
+  --band-hair: color-mix(in srgb, var(--text) 10%, transparent);
+  --band-press: color-mix(in srgb, var(--text) 16%, transparent);
+  --band-danger-press: color-mix(in srgb, var(--danger) 14%, transparent);
   --band-dot: var(--bi-primary-400);
-  --band-echo: var(--bi-accent-500);
-  --band-echo-text: #ff9aa5;
-  --stage-bg: #0e2420;
-  --stage-lit: #1b3630;
-  --stage-edge: #0b1110;
+  --band-echo: var(--mark);
+  --band-echo-text: var(--accent-text);
+  --stage-bg: var(--bg);
+  --stage-lit: #14231f;
+  --stage-edge: #080c0b;
+  --stage-dot: #6da499;
+  --stage-dot-lit: #b3ecdf;
+  --stage-echo: #ff5c72;
+  --stage-alert: #f3bd7f;
+  --stage-text: #f1f4f3;
+  --stage-muted: #9ea3a1;
+  --pane-edge: color-mix(in srgb, var(--text) 9%, transparent);
+  --pane-shadow: 0 16px 48px rgba(0, 0, 0, 0.36);
+  --row-hover: color-mix(in srgb, var(--text) 6%, transparent);
   --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.5);
   --status-ok-bg: var(--bi-success-950);
   --banner-warn-bg: var(--bi-warning-950);
@@ -334,20 +347,29 @@
     --nav-active: var(--bi-surface);
     --sidebar: #050707;
     --nav-selected: var(--bi-surface-alt);
-    --band-bg: #12302b;
-    --band-bg-deep: #0e2420;
-    --band-text: #f1f4f3;
-    --band-muted: #b9cdc8;
-    --band-faint: #93b0a9;
-    --band-hair: rgba(255, 255, 255, 0.12);
-    --band-press: rgba(255, 255, 255, 0.07);
-    --band-danger-press: rgba(254, 132, 110, 0.12);
+    --band-bg: var(--bg);
+    --band-bg-deep: var(--bg);
+    --band-text: var(--text);
+    --band-muted: var(--muted);
+    --band-faint: var(--faint);
+    --band-hair: color-mix(in srgb, var(--text) 10%, transparent);
+    --band-press: color-mix(in srgb, var(--text) 16%, transparent);
+    --band-danger-press: color-mix(in srgb, var(--danger) 14%, transparent);
     --band-dot: var(--bi-primary-400);
-    --band-echo: var(--bi-accent-500);
-    --band-echo-text: #ff9aa5;
-    --stage-bg: #0e2420;
-    --stage-lit: #1b3630;
-    --stage-edge: #0b1110;
+    --band-echo: var(--mark);
+    --band-echo-text: var(--accent-text);
+    --stage-bg: var(--bg);
+    --stage-lit: #14231f;
+    --stage-edge: #080c0b;
+    --stage-dot: #6da499;
+    --stage-dot-lit: #b3ecdf;
+    --stage-echo: #ff5c72;
+    --stage-alert: #f3bd7f;
+    --stage-text: #f1f4f3;
+    --stage-muted: #9ea3a1;
+    --pane-edge: color-mix(in srgb, var(--text) 9%, transparent);
+    --pane-shadow: 0 16px 48px rgba(0, 0, 0, 0.36);
+    --row-hover: color-mix(in srgb, var(--text) 6%, transparent);
     --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.5);
     --status-ok-bg: var(--bi-success-950);
     --banner-warn-bg: var(--bi-warning-950);
@@ -390,7 +412,8 @@
     background-color: var(--bg);
     color: var(--text);
     font-family: var(--font-sans);
-    font-size: 15px;
+    font-size: var(--fs-md);
+    font-optical-sizing: auto;
     line-height: 1.5;
     -webkit-font-smoothing: antialiased;
   }
@@ -400,7 +423,6 @@
     font-family: var(--font-mono);
   }
 
-  time,
   .num,
   .tabular-nums {
     font-variant-numeric: tabular-nums;
@@ -411,6 +433,11 @@
     text-decoration: underline;
     text-underline-offset: 3px;
     text-decoration-thickness: 1px;
+    text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  }
+
+  a:hover {
+    text-decoration-color: currentColor;
   }
 
   :focus-visible {
@@ -446,5 +473,16 @@
       transition-duration: 0.01ms !important;
       scroll-behavior: auto !important;
     }
+  }
+}
+
+/* Read at arm's length and touched with a finger: one step up. */
+@media (max-width: 720px) {
+  :root {
+    --fs-xs: 13px;
+    --fs-sm: 14px;
+    --fs-md: 16px;
+    --fs-lg: 17px;
+    --fs-2xl: 28px;
   }
 }

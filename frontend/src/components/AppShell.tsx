@@ -46,6 +46,8 @@ export interface AppShellProps {
   readonly isCreatingSource?: boolean;
   readonly onStartCreate?: () => void;
   readonly activeView?: AppShellView;
+  /** The page is a radar with a panel over it and takes the whole room. */
+  readonly isMap?: boolean;
   readonly radars?: readonly RadarSummaryDTO[];
   readonly selectedRadarId?: string | null;
   readonly onSelectRadar?: (radarId: string) => void;
@@ -97,6 +99,7 @@ export function AppShell({
   isCreatingSource = false,
   onStartCreate,
   activeView,
+  isMap = false,
   radars = [],
   selectedRadarId = null,
   onSelectRadar,
@@ -455,7 +458,7 @@ export function AppShell({
         {tx("İçeriğe geç", "Skip to content")}
       </a>
 
-      <div className="shell">
+      <div className={isMap ? "shell shell--map" : "shell"}>
         <aside className="sidebar" aria-label={tx("Gezinme", "Navigation")}>
           <div className="brand">
             <img

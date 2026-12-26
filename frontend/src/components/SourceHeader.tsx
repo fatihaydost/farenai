@@ -7,7 +7,6 @@ import {
   formatTimestampTr,
   isSafeHttpUrl,
 } from "../lib/format";
-import type { RadarMark } from "../lib/radarMarks";
 import {
   getAcquisitionModeLabel,
   getGraduationBadgeLabelTr,
@@ -28,7 +27,6 @@ import {
   ShieldCheckIcon,
 } from "./Icons";
 import { MAX_SCOPE_MARKS, RadarScope, type RadarScopeMark } from "./RadarScope";
-import { RadarStage } from "./RadarStage";
 
 export interface SourceHeaderProps {
   readonly detail: SourceDetailDTO;
@@ -37,8 +35,8 @@ export interface SourceHeaderProps {
   readonly onTriggerRun: () => void;
   readonly onOpenXRay?: () => void;
   readonly xRayButtonRef?: RefObject<HTMLButtonElement | null>;
-  /** Records for the radar stage; without them the header stays a plain band. */
-  readonly marks?: readonly RadarMark[];
+  /** The header opens the panel beside the radar instead of standing on its own band. */
+  readonly inPane?: boolean;
   /** What the latest check found, in one sentence. */
   readonly headline?: string | null;
   readonly now?: Date;
@@ -255,7 +253,7 @@ export function SourceHeader({
   onTriggerRun,
   onOpenXRay,
   xRayButtonRef,
-  marks,
+  inPane = false,
   headline = null,
   now,
 }: SourceHeaderProps) {
@@ -401,30 +399,17 @@ export function SourceHeader({
       </div>
     ) : null;
 
-  if (marks !== undefined && marks.length > 0 && detail.graduation_state !== "exploring") {
-    const lead = headline ?? signal;
+  if (inPane) {
+    // The tab below counts the records; a sentence is worth it once a check has something to say.
+    const said = (detail.latest_run_summary ?? null) !== null ? signal : null;
     return (
-      <RadarStage key={detail.source_id} marks={marks} isRunning={isRunning}>
-        <div className="stage-top" data-stage-keep="">
-          <h1>{detail.name}</h1>
-          {meta}
-        </div>
-        {lead !== null ? (
-          <p className="stage-headline" data-stage-keep="">
-            {lead}
-          </p>
-        ) : null}
-        {headline !== null && signal !== null ? (
-          <p className="band-signal" data-stage-keep="">
-            {signal}
-          </p>
-        ) : null}
-        {actions !== null ? (
-          <div className="stage-actions" data-stage-keep="">
-            {actions}
-          </div>
-        ) : null}
-      </RadarStage>
+      <div className="page-head pane-head">
+        <h1>{detail.name}</h1>
+        {meta}
+        {headline !== null ? <p className="pane-lead">{headline}</p> : null}
+        {said !== null ? <p className="band-signal">{said}</p> : null}
+        {actions}
+      </div>
     );
   }
 

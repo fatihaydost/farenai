@@ -44,6 +44,7 @@ import {
 } from "./components/RecordsToolbar";
 import { ScheduleBar } from "./components/ScheduleBar";
 import { SettingsView } from "./components/SettingsView";
+import { RecordMap } from "./components/RecordMap";
 import { SourceHeader } from "./components/SourceHeader";
 import { StateBanner } from "./components/StateBanner";
 import { TodayView } from "./components/TodayView";
@@ -61,6 +62,7 @@ import {
   useLocale,
   type Locale,
 } from "./i18n";
+import { buildRecordBands, countBands } from "./lib/recordBands";
 import { buildRadarMarks, buildStageHeadline, markTurnover, showsLatestDiffs } from "./lib/radarMarks";
 import { formatCount, sanitizeSingleLine } from "./lib/format";
 import { formatRouteHash, parseRouteHash, readInitialRoute } from "./lib/route";
@@ -835,13 +837,26 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
       (brief) => brief.run_id !== null && brief.run_id === latestRunDiffs.latestRunId,
     ) ?? null;
 
+  const recordBands = useMemo(
+    () =>
+      detail !== null ? buildRecordBands(detail, records, now ?? new Date(), locale) : null,
+    [detail, records, now, locale],
+  );
+
   const radarMarks = useMemo(
     () =>
       detail !== null
-        ? buildRadarMarks(detail, records, latestRunDiffs, currentBrief, locale)
+        ? buildRadarMarks(detail, records, latestRunDiffs, currentBrief, locale, recordBands)
         : [],
-    [detail, records, latestRunDiffs, currentBrief, locale],
+    [detail, records, latestRunDiffs, currentBrief, locale, recordBands],
   );
+
+  const radarBands = useMemo(
+    () => countBands(radarMarks, recordBands),
+    [radarMarks, recordBands],
+  );
+
+  const showRecordsTab = useCallback(() => setActiveTab("records"), []);
 
   /** Reasons and feedback move under the changed records, so no change is explained twice. */
   const annotations = useMemo<Readonly<Record<string, ReactNode>>>(() => {
@@ -903,6 +918,14 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
     () => sanitizeSingleLineError(radarDetailError),
     [radarDetailError],
   );
+
+  const onMap =
+    effectiveView === "source"
+      ? detail !== null &&
+        operationalState !== null &&
+        detail.graduation_state !== "exploring" &&
+        radarMarks.length > 0
+      : effectiveView === "radar" && radarDetail !== null && radarDetail.sources.length > 0;
 
   const renderFallbackBanners = (options?: {
     readonly includeApiError?: boolean;
@@ -1212,7 +1235,7 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
           : tx("otomatik kapalı", "manual", locale),
       };
 
-      return (
+      const page = (
         <>
           <SourceHeader
             detail={detail}
@@ -1221,7 +1244,7 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
             onTriggerRun={handleTriggerRun}
             onOpenXRay={handleOpenXRay}
             xRayButtonRef={xRayButtonRef}
-            marks={radarMarks}
+            inPane={onMap}
             headline={headline}
             now={now}
           />
@@ -1357,6 +1380,7 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
                       isRunning={isRunning}
                       onTriggerRun={isExploring ? undefined : handleTriggerRun}
                       annotations={annotations}
+                      bands={recordBands}
                       now={now}
                     />
                   </>
@@ -1423,6 +1447,19 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
             </>
           ) : null}
         </>
+      );
+      return onMap ? (
+        <RecordMap
+          key={detail.source_id}
+          marks={radarMarks}
+          bands={radarBands}
+          isRunning={isRunning}
+          onShowRecords={showRecordsTab}
+        >
+          {page}
+        </RecordMap>
+      ) : (
+        page
       );
     }
 
@@ -1526,6 +1563,7 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
       isCreatingSource={effectiveView === "explore"}
       onStartCreate={handleStartCreate}
       activeView={shellView}
+      isMap={onMap}
       radars={radars}
       selectedRadarId={selectedRadarId}
       onSelectRadar={handleSelectRadar}
@@ -1538,7 +1576,7 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
       onOpenSettings={handleOpenSettings}
       liveAnnouncement={liveAnnouncement}
     >
-      {renderWorkspaceContent()}
+      <div className="page">{renderWorkspaceContent()}</div>
       {detail !== null ? (
         <XRayDrawer
           isOpen={isXRayOpen && effectiveView === "source"}

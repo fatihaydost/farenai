@@ -28,7 +28,7 @@ import { type Locale, tx, useLocale } from "../i18n";
 import { formatCount, sanitizeSingleLine as sanitizeSingleLineShared } from "../lib/format";
 import { BriefCard } from "./BriefCard";
 import { buildGroupNodes, describeFinding } from "../lib/groupNodes";
-import { GroupStage } from "./GroupStage";
+import { GroupMap } from "./GroupMap";
 import { MAX_SCOPE_MARKS, RadarScope } from "./RadarScope";
 import {
   AlertOctagonIcon,
@@ -760,75 +760,18 @@ function RadarDetailView({
       >
         {t("Düzenle", "Edit")}
       </button>
-
-      <button
-        type="button"
-        className="btn quiet radar-btn-danger"
-        aria-expanded={confirmDelete}
-        disabled={batchRunning || busy}
-        onClick={() => {
-          setIsEditing(false);
-          setConfirmDelete((prev) => !prev);
-        }}
-      >
-        {t("Sil", "Delete")}
-      </button>
     </div>
   );
 
-  return (
-    <div
-      className="radar-workspace"
-      data-radar-mode="detail"
-      data-radar-id={radar.radar_id}
-      data-radar-status={isActive ? "active" : "paused"}
-    >
-      {radar.sources.length > 0 ? (
-        <GroupStage
-          nodes={nodes}
-          isRunning={batchRunning}
-          onSelectSource={onSelectSource}
-        >
-          <div className="stage-top" data-stage-keep="">
-            {titleRow}
-            {description}
-          </div>
-          <p className="stage-headline" data-stage-keep="">
-            {foundCount > 0
-              ? locale === "en"
-                ? `${formatCount(foundCount, locale)} updates from ${formatCount(freshCount, locale)} ${freshCount === 1 ? "source" : "sources"}`
-                : `${formatCount(freshCount, locale)} kaynaktan ${formatCount(foundCount, locale)} yenilik geldi`
-              : locale === "en"
-                ? `Watching ${formatCount(radar.sources.length, locale)} ${radar.sources.length === 1 ? "source" : "sources"} together`
-                : `${formatCount(radar.sources.length, locale)} kaynak birlikte izleniyor`}
-          </p>
-          <div data-stage-keep="">{signal}</div>
-          <div className="stage-actions" data-stage-keep="">
-            {actions}
-          </div>
-        </GroupStage>
-      ) : (
-        <header className="page-head page-head--band radar-head">
-          <div className="grow">
-            {titleRow}
-            {description}
-            {signal}
-            {actions}
-          </div>
+  const lead =
+    foundCount > 0
+      ? locale === "en"
+        ? `${formatCount(foundCount, locale)} updates from ${formatCount(freshCount, locale)} ${freshCount === 1 ? "source" : "sources"}`
+        : `${formatCount(freshCount, locale)} kaynaktan ${formatCount(foundCount, locale)} yenilik geldi`
+      : null;
 
-          <RadarScope
-            className="page-head-scope"
-            blips={radar.sources.map((item) => ({ key: item.source_id }))}
-            echoes={Array.from(
-              { length: Math.min(MAX_SCOPE_MARKS, radar.unread_alert_count) },
-              (_, i) => ({
-                key: `${radar.radar_id}:alert:${i}`,
-              }),
-            )}
-          />
-        </header>
-      )}
-
+  const body = (
+    <>
       {normalizedError !== null || normalizedNotice !== null ? (
         <div className="state-banners">
           {normalizedError !== null ? (
@@ -868,56 +811,6 @@ function RadarDetailView({
               ) : null}
             </div>
           ) : null}
-        </div>
-      ) : null}
-
-      {confirmDelete ? (
-        <div
-          className="radar-confirm-delete"
-          role="region"
-          aria-label={t("Grup silme onayı", "Confirm group deletion")}
-          data-confirm-delete="true"
-        >
-          <div className="radar-confirm-body">
-            <AlertTriangleIcon />
-            <p className="radar-confirm-copy">
-              {t(
-                "Bu grup ve gruba bağlı özetler ile uyarılar silinir. Bağlı kaynaklar ve kayıtlar korunur, yalnızca bağımsız kaynak hâline gelir.",
-                "This deletes the group along with its summaries and alerts. Linked sources and their records are kept; they simply stop belonging to a group.",
-              )}
-            </p>
-          </div>
-
-          {batchRunning ? (
-            <p className="radar-edit-notice" role="status">
-              {t(
-                "Toplu kontrol sürerken grup silinemez.",
-                "The group can't be deleted while a check is running.",
-              )}
-            </p>
-          ) : null}
-
-          <div className="radar-form-actions">
-            <button
-              type="button"
-              className="btn quiet radar-btn-danger"
-              disabled={busy || batchRunning}
-              aria-busy={localSubmitting}
-              onClick={() => {
-                void handleConfirmDelete();
-              }}
-            >
-              {t("Grubu sil", "Delete group")}
-            </button>
-            <button
-              type="button"
-              className="btn quiet"
-              disabled={busy}
-              onClick={() => setConfirmDelete(false)}
-            >
-              {t("Vazgeç", "Cancel")}
-            </button>
-          </div>
         </div>
       ) : null}
 
@@ -1120,7 +1013,11 @@ function RadarDetailView({
                 : t("Otomatik kontrol kapalı", "Automatic checks off");
 
               return (
-                <li key={source.source_id} className="radar-member-item">
+                <li
+                  key={source.source_id}
+                  className="radar-member-item"
+                  data-map-key={source.source_id}
+                >
                   <button
                     type="button"
                     className="radar-member-card"
@@ -1202,6 +1099,117 @@ function RadarDetailView({
           </div>
         )}
       </section>
+
+      {/* Deleting is rare and final, so it stands apart from the everyday buttons. */}
+      <section className="radar-section radar-danger">
+        <button
+          type="button"
+          className="btn quiet radar-btn-danger"
+          aria-expanded={confirmDelete}
+          disabled={batchRunning || busy}
+          onClick={() => {
+            setIsEditing(false);
+            setConfirmDelete((prev) => !prev);
+          }}
+        >
+          {t("Sil", "Delete")}
+        </button>
+
+        {confirmDelete ? (
+          <div
+            className="radar-confirm-delete"
+            role="region"
+            aria-label={t("Grup silme onayı", "Confirm group deletion")}
+            data-confirm-delete="true"
+          >
+            <div className="radar-confirm-body">
+              <AlertTriangleIcon />
+              <p className="radar-confirm-copy">
+                {t(
+                  "Bu grup ve gruba bağlı özetler ile uyarılar silinir. Bağlı kaynaklar ve kayıtlar korunur, yalnızca bağımsız kaynak hâline gelir.",
+                  "This deletes the group along with its summaries and alerts. Linked sources and their records are kept; they simply stop belonging to a group.",
+                )}
+              </p>
+            </div>
+
+            {batchRunning ? (
+              <p className="radar-edit-notice" role="status">
+                {t(
+                  "Toplu kontrol sürerken grup silinemez.",
+                  "The group can't be deleted while a check is running.",
+                )}
+              </p>
+            ) : null}
+
+            <div className="radar-form-actions">
+              <button
+                type="button"
+                className="btn quiet radar-btn-danger"
+                disabled={busy || batchRunning}
+                aria-busy={localSubmitting}
+                onClick={() => {
+                  void handleConfirmDelete();
+                }}
+              >
+                {t("Grubu sil", "Delete group")}
+              </button>
+              <button
+                type="button"
+                className="btn quiet"
+                disabled={busy}
+                onClick={() => setConfirmDelete(false)}
+              >
+                {t("Vazgeç", "Cancel")}
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </section>
+    </>
+  );
+
+  return (
+    <div
+      className="radar-workspace"
+      data-radar-mode="detail"
+      data-radar-id={radar.radar_id}
+      data-radar-status={isActive ? "active" : "paused"}
+    >
+      {radar.sources.length > 0 ? (
+        <GroupMap nodes={nodes} isRunning={batchRunning} onSelectSource={onSelectSource}>
+          <header className="page-head pane-head">
+            {titleRow}
+            {description}
+            {lead !== null ? <p className="pane-lead">{lead}</p> : null}
+            {signal}
+            {actions}
+          </header>
+          {body}
+        </GroupMap>
+      ) : (
+        <>
+          <header className="page-head page-head--band radar-head">
+            <div className="grow">
+              {titleRow}
+              {description}
+              {signal}
+              {actions}
+            </div>
+
+            <RadarScope
+              className="page-head-scope"
+              blips={radar.sources.map((item) => ({ key: item.source_id }))}
+              echoes={Array.from(
+                { length: Math.min(MAX_SCOPE_MARKS, radar.unread_alert_count) },
+                (_, i) => ({
+                  key: `${radar.radar_id}:alert:${i}`,
+                }),
+              )}
+            />
+          </header>
+          {body}
+        </>
+      )}
     </div>
   );
 }

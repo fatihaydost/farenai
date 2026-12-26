@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 
 import { useLocale, type Locale } from "../i18n";
 import {
@@ -9,6 +9,7 @@ import {
   isSafeHttpUrl,
 } from "../lib/format";
 import { showsLatestDiffs } from "../lib/radarMarks";
+import { formatRecordDay, type RecordBands } from "../lib/recordBands";
 import {
   deriveTableColumns,
   getRecordTitle,
@@ -50,6 +51,8 @@ export interface RecordsTableProps {
   readonly onTriggerRun?: () => void;
   /** Extra content under records that changed in the latest check, keyed by record key. */
   readonly annotations?: Readonly<Record<string, ReactNode>>;
+  /** Age bands of the radar; the narrow list uses them as its headings. */
+  readonly bands?: RecordBands | null;
   readonly now?: Date;
 }
 
@@ -221,8 +224,10 @@ function getHost(url: string): string | null {
 /** A web address says little under a title; its site does, when it is another site. */
 function getRowOrigin(row: RowPresentation, sourceHost: string | null): string | null {
   const key = row.record.record_key;
+  // A key that starts with the title only repeats it.
+  const repeatsTitle = key.startsWith(row.title);
   if (!isSafeHttpUrl(key)) {
-    return key;
+    return repeatsTitle ? null : key;
   }
   const host = getHost(row.safeUrl ?? key);
   return host === sourceHost ? null : host;
@@ -537,6 +542,36 @@ function sortRows(
   });
 }
 
+function hasValue(value: unknown): boolean {
+  return value !== null && value !== undefined && value !== "";
+}
+
+/** Splits the quiet rows by age; what changed in the last check keeps its place at the top. */
+function groupByBand(
+  groups: readonly RowGroup[],
+  bands: RecordBands | null,
+): readonly RowGroup[] {
+  if (bands === null) {
+    return groups;
+  }
+  return groups.flatMap((group) => {
+    if (group.key === "fresh") {
+      return [group];
+    }
+    const byKey = new Map(group.rows.map((row) => [row.record.record_key, row]));
+    return bands.bands
+      .map((band) => ({
+        key: band.key,
+        label: band.label,
+        rows: band.recordKeys.flatMap((key) => {
+          const row = byKey.get(key);
+          return row === undefined ? [] : [row];
+        }),
+      }))
+      .filter((band) => band.rows.length > 0);
+  });
+}
+
 export function RecordsTable({
   detail,
   records,
@@ -553,6 +588,7 @@ export function RecordsTable({
   isRunning = false,
   onTriggerRun,
   annotations,
+  bands = null,
   now,
 }: RecordsTableProps) {
   const { locale, tx } = useLocale();
@@ -739,6 +775,9 @@ export function RecordsTable({
             rows: rows.filter((row) => row.latestDiff === null),
           },
         ];
+  /** The narrow list is read top to bottom like the rings from the centre out. */
+  const listGroups = groupByBand(groups, sort === null ? bands : null);
+  const dayField = bands?.field ?? null;
   const columnCount =
     1 +
     columns.columns.length +
@@ -922,63 +961,86 @@ export function RecordsTable({
         className="cards"
         aria-label={tx("Kayıt listesi (mobil)", "Records list (mobile)")}
       >
-        {groups.flatMap((group) => group.rows).map((row) => (
-          <li
-            key={row.record.record_key}
-            className={getRowModifierClass("card", row)}
-            data-record-key={row.record.record_key}
-            data-status={row.record.status}
-            data-diff={row.latestDiff?.kind}
-            data-accent={row.hasMarkAccent ? "mark" : undefined}
-          >
-            <div className="card-head">
-              <div className="card-title-block">
-                {renderRowPrimaryBlock(
-                  row,
-                  columns,
-                  sourceHost,
-                  locale,
-                  row.latestDiff !== null ? annotations?.[row.record.record_key] : null,
-                )}
-              </div>
-              {columns.urlField !== null
-                ? renderExternalLink(row, locale)
-                : null}
-            </div>
-
-            {columns.columns.length > 0 ? (
-              <dl className="card-fields">
-                {columns.columns.map((column) => {
-                  const isNumeric = column.align === "right";
-                  const isTabular = isNumeric || column.field.type === "date";
-                  const changed = isColumnChanged(row, column);
-                  const valueClasses = [
-                    "card-field-value",
-                    isTabular ? "num" : "",
-                    changed ? "cell-changed" : "",
-                  ]
-                    .filter((name) => name.length > 0)
-                    .join(" ");
-
-                  return (
-                    <div
-                      key={column.name}
-                      className={
-                        isNumeric
-                          ? "card-field card-field--num"
-                          : "card-field"
-                      }
-                    >
-                      <dt className="card-field-label">{column.label}</dt>
-                      <dd className={valueClasses}>
-                        {renderColumnValue(row, column, locale)}
-                      </dd>
-                    </div>
-                  );
-                })}
-              </dl>
+        {listGroups.map((group) => (
+          <Fragment key={group.key}>
+            {group.label !== null ? (
+              <li className="cards-head" data-group={group.key}>
+                {group.label}
+              </li>
             ) : null}
-          </li>
+            {group.rows.map((row) => {
+              const day =
+                dayField !== null
+                  ? formatRecordDay(row.record.data[dayField], now ?? new Date(), locale)
+                  : "";
+              const dayColumn = columns.columns.find((column) => column.name === dayField);
+              const dayChanged = dayColumn !== undefined && isColumnChanged(row, dayColumn);
+              // A day that moved needs room for both dates, so it joins the fields below the title.
+              const fields = columns.columns.filter(
+                (column) =>
+                  isColumnChanged(row, column) ||
+                  (column.name !== dayField && hasValue(row.record.data[column.name])),
+              );
+              return (
+                <li
+                  key={row.record.record_key}
+                  className={getRowModifierClass("card", row)}
+                  data-record-key={row.record.record_key}
+                  data-status={row.record.status}
+                  data-diff={row.latestDiff?.kind}
+                  data-accent={row.hasMarkAccent ? "mark" : undefined}
+                >
+                  <div className="card-head">
+                    <div className="card-title-block">
+                      {renderRowPrimaryBlock(
+                        row,
+                        columns,
+                        sourceHost,
+                        locale,
+                        row.latestDiff !== null ? annotations?.[row.record.record_key] : null,
+                      )}
+                    </div>
+                    {dayColumn !== undefined && day.length > 0 && !dayChanged ? (
+                      <span className="card-day num">
+                        <span className="sr-only">{dayColumn.label}: </span>
+                        {day}
+                      </span>
+                    ) : null}
+                    {columns.urlField !== null ? renderExternalLink(row, locale) : null}
+                  </div>
+
+                  {fields.length > 0 ? (
+                    <dl className="card-fields">
+                      {fields.map((column) => {
+                        const isNumeric = column.align === "right";
+                        const isTabular = isNumeric || column.field.type === "date";
+                        const changed = isColumnChanged(row, column);
+                        const valueClasses = [
+                          "card-field-value",
+                          isTabular ? "num" : "",
+                          changed ? "cell-changed" : "",
+                        ]
+                          .filter((name) => name.length > 0)
+                          .join(" ");
+
+                        return (
+                          <div
+                            key={column.name}
+                            className={isNumeric ? "card-field card-field--num" : "card-field"}
+                          >
+                            <dt className="card-field-label">{column.label}</dt>
+                            <dd className={valueClasses}>
+                              {renderColumnValue(row, column, locale)}
+                            </dd>
+                          </div>
+                        );
+                      })}
+                    </dl>
+                  ) : null}
+                </li>
+              );
+            })}
+          </Fragment>
         ))}
       </ul>
 

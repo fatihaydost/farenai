@@ -1,7 +1,8 @@
 /**
- * The radar stage: a tilted halftone disc seen from a low camera.
+ * The radar: a tilted halftone disc seen from above.
  *
- * Each record is a point on the disc. Records that changed in the latest check lift the ground
+ * Each record is a point on the disc. With bands the distance from the centre is the record's age:
+ * every band ends in a ring that carries its name, like the height lines of a map. Records that changed in the latest check lift the ground
  * under them and carry a pole with the old and new value. The dots are drawn with WebGL2; records,
  * poles and the sweep share the same projection on a 2D canvas above it.
  *
@@ -11,13 +12,13 @@
 import {
   boxesOverlap,
   layoutLabels,
-  placeTitle,
   type Box,
   type LabelItem,
   type LabelLayout,
   type LabelPlacement,
   type Point,
 } from "./radarLayout";
+import { coveredLeft } from "./mapLink";
 import type { RadarMark } from "./radarMarks";
 
 export interface RadarSceneText {
@@ -26,20 +27,31 @@ export interface RadarSceneText {
   readonly removed: string;
 }
 
+/** Neighbouring marks that share a ring; the marks come in band order. */
+export interface RadarBand {
+  readonly label: string;
+  readonly count: number;
+}
+
 export interface RadarScene {
-  setMarks(marks: readonly RadarMark[], text: RadarSceneText): void;
+  setMarks(marks: readonly RadarMark[], text: RadarSceneText, bands?: readonly RadarBand[]): void;
   setRunning(running: boolean): void;
-  setSelected(key: string | null): void;
+  /** Singles out one record, for example the one under the pointer in the list. */
+  setPointed(key: string | null): void;
   destroy(): void;
 }
 
 export interface RadarSceneOptions {
   /** Draws the disc as a low band; points carry no labels, their names show on hover. */
   readonly strip?: boolean;
+  /** Panel lying over the left part of the stage; the disc settles in the room beside it. */
+  readonly pane?: HTMLElement;
+  /** Called when the pointer reaches or leaves a record on the disc. */
+  readonly onHover?: (key: string | null) => void;
 }
 
 interface View {
-  /** Disc centre and size as shares of the stage, so they hold at any window size. */
+  /** Middle and size of the disc as shares of its room, so they hold at any window size. */
   readonly x: number;
   readonly y: number;
   readonly widthShare: number;
@@ -51,11 +63,13 @@ interface View {
   readonly roll: number;
 }
 
+/** Beside the panel: steep enough to read the rings, low enough to keep the depth. */
 const WIDE: View = {
-  x: 0.6, y: 0.54, widthShare: 0.47, heightShare: 0.7, tilt: 27, distance: 2.3, turn: -11, roll: 2.5,
+  x: 0.5, y: 0.5, widthShare: 0.57, heightShare: 0.66, tilt: 37, distance: 2.7, turn: -11, roll: 0,
 };
+/** Above the list on a phone: a short, wide window. */
 const NARROW: View = {
-  x: 0.5, y: 0.62, widthShare: 0.46, heightShare: 0.6, tilt: 40, distance: 2.5, turn: -11, roll: 2,
+  x: 0.5, y: 0.47, widthShare: 0.5, heightShare: 0.6, tilt: 36, distance: 2.7, turn: -11, roll: 0,
 };
 /** A low band behind a headline: flatter, further right, and without labels. */
 const STRIP: View = {
@@ -73,6 +87,10 @@ const HILL_HEIGHT = 0.08;
 const HILL_WIDTH = 0.13;
 const MAX_HILLS = 16;
 const MAX_LABELS = 8;
+/** Share of the disc records may use; the rim beyond it stays empty. */
+const INNER = 0.12;
+const OUTER = 0.88;
+const MIN_BAND = 0.14;
 /** With this few records every point can carry its title. */
 const FEW = 9;
 const RINGS = 42;
@@ -145,7 +163,15 @@ interface Body {
   /** Shows only the value; the title appears on hover. */
   short: boolean;
   seen: boolean;
-  side: { readonly left: boolean; readonly dy: number };
+  /** Older bands step back. */
+  readonly strength: number;
+}
+
+interface Ring {
+  readonly r: number;
+  readonly label: HTMLElement;
+  /** Screen box of the name; the line pauses there. */
+  box: Box;
 }
 
 interface Palette {
@@ -166,12 +192,33 @@ function wrap(angle: number): number {
   return ((angle % TAU) + TAU) % TAU;
 }
 
+/** Outer edge of every band: by the number of records, but never too thin to carry a name. */
+function bandEdges(bands: readonly RadarBand[]): readonly number[] {
+  const total = bands.reduce((sum, band) => sum + band.count, 0);
+  const room = OUTER - INNER;
+  const least = Math.min(MIN_BAND, room / bands.length);
+  let before = 0;
+  const wanted = bands.map((band) => {
+    const from = Math.sqrt(before / total);
+    before += band.count;
+    return (Math.sqrt(before / total) - from) * room;
+  });
+  const thin = wanted.filter((width) => width < least).length;
+  const wide = wanted.filter((width) => width >= least).reduce((sum, width) => sum + width, 0);
+  const scale = wide > 0 ? (room - thin * least) / wide : 1;
+  let edge = INNER;
+  return wanted.map((width) => {
+    edge += width < least ? least : Math.max(least, width * scale);
+    return Math.min(edge, 0.94);
+  });
+}
+
 function discPoints(): Float32Array {
   const points: number[] = [];
   for (let i = 2; i <= RINGS; i += 1) {
     const r = i / RINGS;
     const count = Math.round(r * 236);
-    const marked = i === RINGS || (i % 10 === 2 && i > 2) ? 1 : 0;
+    const marked = i === RINGS ? 1 : 0;
     for (let j = 0; j < count; j += 1) {
       points.push(r, ((j + (i % 2) * 0.5) / count) * TAU, marked);
     }
@@ -186,7 +233,7 @@ export function createRadarScene(
   stage: HTMLElement,
   host: HTMLElement,
   onSelect: (key: string) => void,
-  { strip = false }: RadarSceneOptions = {},
+  { strip = false, pane, onHover }: RadarSceneOptions = {},
 ): RadarScene | null {
   if (typeof ResizeObserver === "undefined" || typeof IntersectionObserver === "undefined") {
     return null;
@@ -201,6 +248,9 @@ export function createRadarScene(
   const labels = document.createElement("div");
   const tip = document.createElement("div");
   tip.className = "stage-tip";
+  const tipTitle = document.createElement("strong");
+  const tipValue = document.createElement("span");
+  tip.append(tipTitle, tipValue);
   host.append(ground, overlay, labels, tip);
 
   const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -222,8 +272,12 @@ export function createRadarScene(
 
   let bodies: Body[] = [];
   let hillBodies: Body[] = [];
+  let rings: Ring[] = [];
   let signature = "";
-  let selected: string | null = null;
+  let pointed: Body | null = null;
+  let hovered: Body | null = null;
+  /** 0..1: how far the other records have stepped back behind the pointed one. */
+  let focus = 0;
   let running = false;
   let destroyed = false;
   let visible = true;
@@ -440,7 +494,11 @@ export function createRadarScene(
 
   function keepAreas(): readonly Box[] {
     const origin = stage.getBoundingClientRect();
-    return Array.from(stage.querySelectorAll<HTMLElement>("[data-stage-keep]"), (element) => {
+    const areas = Array.from(stage.querySelectorAll<HTMLElement>("[data-stage-keep]"));
+    if (pane !== undefined) {
+      areas.push(pane);
+    }
+    return areas.map((element) => {
       const box = element.getBoundingClientRect();
       return [
         box.left - origin.left - 6,
@@ -459,9 +517,11 @@ export function createRadarScene(
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
     }
-    const narrow = width < NARROW_BELOW;
+    const covered = coveredLeft(stage, pane);
+    const free = width - covered;
+    const narrow = covered === 0 && width < NARROW_BELOW;
     view = strip ? (narrow ? STRIP_NARROW : STRIP) : narrow ? NARROW : WIDE;
-    size = Math.min(width * view.widthShare, height * view.heightShare);
+    size = Math.min(free * view.widthShare, height * view.heightShare);
     turn = view.turn * RAD;
     sinRoll = Math.sin(view.roll * RAD);
     cosRoll = Math.cos(view.roll * RAD);
@@ -469,12 +529,20 @@ export function createRadarScene(
     const [heldSin, heldCos] = [sinTilt, cosTilt];
     setTilt(view.tilt);
     cx = 0;
-    cy = height * view.y;
+    cy = 0;
+    if (strip) {
+      cy = height * view.y;
+    } else {
+      // The near half is drawn larger, so the disc is centred by its edges and not by its middle.
+      const far = project(1.045, -Math.PI / 2 - turn, 0)[1];
+      const near = project(1.045, Math.PI / 2 - turn, 0)[1];
+      cy = height * view.y - (far + near) / 2;
+    }
     const reach = bodies.map((body) => project(body.r, body.angle, 0)[0]);
     const right = Math.max(0, ...reach);
     const left = Math.min(0, ...reach);
     // The empty rim may run off the edge, a record may not.
-    cx = Math.max(24 - left, Math.min(width * view.x, width - 34 - right));
+    cx = Math.max(covered + 24 - left, Math.min(covered + free * view.x, width - 34 - right));
     placeLabels();
     if (camera >= 0 && camera < 1) {
       sinTilt = heldSin;
@@ -486,16 +554,52 @@ export function createRadarScene(
     }
   }
 
-  function placeLabels(): void {
-    const narrow = width < NARROW_BELOW;
-    const poles = bodies.filter((body) => body.mark.kind !== null && body.label !== null);
-    for (const body of poles) {
-      const f = project(body.r, body.angle, 0)[2];
-      const scale = narrow ? 1 : Math.min(1.2, 0.68 + 0.32 * f);
-      body.label?.style.setProperty("--k", scale.toFixed(3));
-      setShort(body, narrow);
+  /** A ring's name sits on its line, on the near side, where no record is in the way. */
+  function placeRings(points: readonly Point[]): readonly Box[] {
+    const taken: Box[] = [];
+    for (const ring of rings) {
+      const w = ring.label.offsetWidth / 2 + 7;
+      const h = ring.label.offsetHeight / 2 + 1;
+      let best: { readonly cost: number; readonly box: Box } | null = null;
+      for (let off = 0; off <= 60; off += 4) {
+        for (const side of off === 0 ? [1] : [1, -1]) {
+          const [x, y] = project(ring.r, (90 + off * side) * RAD - turn, 0);
+          const box: Box = [x - w, y - h, x + w, y + h];
+          const cost =
+            off +
+            80 * points.filter(([px, py]) => boxesOverlap(box, [px - 7, py - 7, px + 7, py + 7])).length +
+            (box[3] > height - 6 || box[2] > width - 8 ? 2000 : 0) +
+            1000 * taken.filter((area) => boxesOverlap(box, area)).length;
+          if (best === null || cost < best.cost) {
+            best = { cost, box };
+          }
+        }
+      }
+      if (best !== null) {
+        const { box, cost } = best;
+        const fits = cost < 1000;
+        ring.box = fits ? box : [0, 0, 0, 0];
+        ring.label.style.transform = `translate(${box[0] + 7}px, ${box[1] + 1}px)`;
+        ring.label.classList.toggle("is-off", !fits);
+        if (fits) {
+          taken.push(box);
+        }
+      }
     }
-    const keep = keepAreas();
+    return taken;
+  }
+
+  function placeLabels(): void {
+    const narrow = view === NARROW;
+    // Above the list there is no room for a name the first row says anyway; a tap still tells it.
+    const crowded = narrow && bodies.length >= FEW;
+    for (const body of bodies) {
+      body.hidden = crowded && body.mark.kind === null;
+    }
+    const poles = bodies.filter((body) => body.label !== null && !body.hidden);
+    for (const body of poles) {
+      setShort(body, narrow && poles.length > 1);
+    }
     const quiet: Point[] = bodies
       .filter((body) => body.mark.kind === null)
       .map((body) => {
@@ -504,6 +608,11 @@ export function createRadarScene(
       });
     const [mx, my] = project(0, 0, 0);
     quiet.push([mx, my]);
+    const bases = poles.map((body): Point => {
+      const [x, y] = project(body.r, body.angle, settledGround(body));
+      return [x, y];
+    });
+    const keep = [...keepAreas(), ...placeRings([...quiet, ...bases])];
 
     const arrange = (): LabelLayout =>
       layoutLabels(
@@ -550,13 +659,15 @@ export function createRadarScene(
       }
       body.top = placement.lift;
       body.flip = placement.flip;
-      body.hidden = placement.clashes && taken.some((box) => boxesOverlap(box, placement.box));
+      // An empty box means that no spot inside the stage was free.
+      body.hidden =
+        placement.box[2] <= 0 ||
+        (placement.clashes && taken.some((box) => boxesOverlap(box, placement.box)));
       if (!body.hidden) {
         taken.push(placement.box);
       }
       body.label?.classList.toggle("is-flipped", placement.flip);
     }
-    placeTitles(taken, keep, quiet);
   }
 
   function setShort(body: Body, short: boolean): void {
@@ -564,63 +675,28 @@ export function createRadarScene(
     body.label?.classList.toggle("is-short", short);
   }
 
-  /** Titles of quiet records take the side and height that stay clear of everything else. */
-  function placeTitles(taken: Box[], keep: readonly Box[], quiet: readonly Point[]): void {
-    const dots: readonly Point[] = [
-      ...quiet,
-      ...bodies
-        .filter((body) => body.mark.kind !== null)
-        .map((body): Point => {
-          const [x, y] = project(body.r, body.angle, settledGround(body));
-          return [x, y];
-        }),
-    ];
-    const titled = bodies
-      .filter((body) => body.mark.kind === null && body.label !== null)
-      .map((body) => ({ body, at: project(body.r, body.angle, 0) }))
-      .sort((a, b) => b.at[1] - a.at[1]);
-    for (const { body, at } of titled) {
-      const placed = placeTitle(
-        {
-          x: at[0],
-          y: at[1],
-          width: body.label?.offsetWidth ?? 0,
-          height: body.label?.offsetHeight ?? 0,
-        },
-        { width, height, keep, dots },
-        taken,
-      );
-      if (!placed.hidden) {
-        taken.push(placed.box);
-      }
-      body.side = { left: placed.left, dy: placed.dy };
-      body.hidden = placed.hidden;
-      body.label?.classList.toggle("is-flipped", placed.left);
-    }
-  }
-
   function makeLabel(mark: RadarMark, text: RadarSceneText): HTMLElement {
     const label = document.createElement("div");
-    label.className = mark.kind === null ? "stage-label" : "stage-label stage-label--pole num";
+    label.className = "stage-label stage-label--pole";
+    if (mark.kind === null) {
+      label.classList.add("is-quiet");
+    }
     const title = document.createElement("span");
     title.textContent = mark.title;
-    if (mark.kind === null) {
-      const value = document.createElement("small");
-      value.textContent = mark.value;
-      label.append(title, value);
+    const value = document.createElement("b");
+    if (mark.before !== null && mark.after !== null) {
+      const old = document.createElement("s");
+      old.textContent = mark.before;
+      value.append(old, mark.after);
     } else {
-      const value = document.createElement("b");
-      if (mark.before !== null && mark.after !== null) {
-        const old = document.createElement("s");
-        old.textContent = mark.before;
-        value.append(old, mark.after);
-      } else {
-        value.textContent =
-          mark.kind === "new" ? text.added : mark.kind === "gone" ? text.removed : text.changed;
-      }
-      label.append(value, title);
+      value.textContent =
+        mark.kind === null ? mark.value : mark.kind === "new" ? text.added : mark.kind === "gone" ? text.removed : text.changed;
     }
-    label.addEventListener("click", () => onSelect(mark.key));
+    label.append(value, title);
+    label.addEventListener("click", (event) => {
+      event.stopPropagation();
+      onSelect(mark.key);
+    });
     labels.append(label);
     return label;
   }
@@ -648,17 +724,61 @@ export function createRadarScene(
       hills[index * 3] = body.x;
       hills[index * 3 + 1] = body.z;
       hills[index * 3 + 2] =
-        body.lift * (selected !== null && selected !== body.mark.key ? 0.35 : 1);
+        body.lift * (pointed !== null && pointed !== body ? 1 - 0.5 * focus : 1);
     });
     dots.draw(hills, sweep, time, reveal);
 
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, width, height);
+    const goal = pointed === null ? 0 : 1;
+    focus = still ? goal : focus + (goal - focus) * (1 - Math.exp(-step * 16));
+    drawRings();
     drawSweep();
+    clearUnderLabels();
     for (const body of bodies) {
       drawBody(body, step);
     }
+    if (pointed !== null) {
+      drawPointed(pointed);
+    }
     g.globalAlpha = 1;
+  }
+
+  function drawRings(): void {
+    g.strokeStyle = fade(palette.lit, 0.34 * reveal);
+    g.lineWidth = 1;
+    for (const { r, box } of rings) {
+      g.beginPath();
+      let open = false;
+      for (let i = 0; i <= 180; i += 1) {
+        const [x, y] = project(r, (i / 180) * TAU, 0);
+        const named = x > box[0] && x < box[2] && y > box[1] - 2 && y < box[3] + 2;
+        if (named) {
+          open = false;
+        } else if (open) {
+          g.lineTo(x, y);
+        } else {
+          g.moveTo(x, y);
+          open = true;
+        }
+      }
+      g.stroke();
+    }
+  }
+
+  function drawPointed(body: Body): void {
+    const [x, y, f] = project(body.r, body.angle, groundAt(body));
+    const colour = body.mark.kind === null ? palette.text : palette.echo;
+    g.globalAlpha = focus;
+    g.fillStyle = colour;
+    g.beginPath();
+    g.arc(x, y, 5.5 * f, 0, TAU);
+    g.fill();
+    g.strokeStyle = colour;
+    g.lineWidth = 1.5;
+    g.beginPath();
+    g.arc(x, y, (16 - 4 * focus) * f, 0, TAU);
+    g.stroke();
   }
 
   function drawSweep(): void {
@@ -688,7 +808,7 @@ export function createRadarScene(
     g.stroke();
     g.fillStyle = palette.text;
     g.beginPath();
-    g.arc(centre[0], centre[1], 4.5 * reveal, 0, TAU);
+    g.arc(centre[0], centre[1], 2.5 * reveal, 0, TAU);
     g.fill();
   }
 
@@ -706,22 +826,17 @@ export function createRadarScene(
     const h = groundAt(body);
     const [x, y, f] = project(body.r, body.angle, h);
 
+    const back = pointed === null || pointed === body ? 1 : 1 - 0.62 * focus;
     if (body.mark.kind === null) {
-      g.globalAlpha = (0.8 + 0.2 * body.lit) * reveal;
+      g.globalAlpha = Math.min(1, body.strength + 0.35 * body.lit) * reveal * back;
       g.fillStyle = palette.text;
       g.beginPath();
-      g.arc(x, y, (4 + 1.4 * body.lit) * f, 0, TAU);
+      g.arc(x, y, (3.1 + 0.9 * body.lit) * f, 0, TAU);
       g.fill();
       g.globalAlpha = 1;
-      if (body.lit > 0.02) {
-        ring(x, y, (8 + 12 * (1 - body.lit)) * f, fade(palette.text, 0.5 * body.lit));
-      }
       if (body.label !== null) {
-        const left = body.side.left ? x - body.label.offsetWidth - 14 : x + 14;
-        body.label.style.transform = `translate(${left}px, ${y + body.side.dy}px)`;
-        body.label.style.opacity = body.hidden
-          ? "0"
-          : String((0.76 + 0.24 * body.lit) * reveal * (selected === null || selected === body.mark.key ? 1 : 0.4));
+        body.lift = still ? 1 : body.lift + (reveal - body.lift) * (1 - Math.exp(-step * 5));
+        drawPole(body, h, fade(palette.text, 0.55 * reveal * back), reveal * back);
       }
       return;
     }
@@ -733,7 +848,7 @@ export function createRadarScene(
     }
     const goal = body.seen ? 1 : 0;
     body.lift = still ? goal : body.lift + (goal - body.lift) * (1 - Math.exp(-step * 4.2));
-    const dim = selected !== null && selected !== body.mark.key ? 0.35 : 1;
+    const dim = back;
     const pulse = still ? 0.4 : (time * 0.35 + body.angle) % 1;
     ring(
       x,
@@ -742,23 +857,53 @@ export function createRadarScene(
       fade(palette.echo, 0.5 * (1 - pulse) * Math.max(0, body.lift) * dim),
     );
     g.globalAlpha = dim * reveal;
-    if (body.label !== null) {
-      const topY = project(body.r, body.angle, h + body.top * body.lift)[1];
-      g.strokeStyle = palette.echo;
-      g.lineWidth = 2;
-      g.beginPath();
-      g.moveTo(x, y);
-      g.lineTo(x, topY);
-      g.stroke();
-      const left = body.flip ? x - body.label.offsetWidth : x;
-      body.label.style.transform = `translate(${left}px, ${topY}px)`;
-      body.label.style.opacity = body.hidden || body.lift < 0.6 ? "0" : String(dim);
-    }
+    drawPole(body, h, palette.echo, dim);
     g.fillStyle = palette.echo;
     g.beginPath();
     g.ellipse(x, y, 5.5 * f, 4 * f, 0, 0, TAU);
     g.fill();
     g.globalAlpha = 1;
+  }
+
+  /** Lines stop short of a label, so nothing ever runs through its text. */
+  function clearUnderLabels(): void {
+    g.save();
+    g.globalCompositeOperation = "destination-out";
+    g.fillStyle = palette.text;
+    g.shadowColor = palette.text;
+    g.shadowBlur = 14 * dpr;
+    for (const body of bodies) {
+      if (body.label === null || body.hidden || body.lift < 0.6) {
+        continue;
+      }
+      const [x] = project(body.r, body.angle, 0);
+      const top = project(body.r, body.angle, groundAt(body) + body.top * body.lift)[1];
+      const w = body.label.offsetWidth;
+      g.fillRect(body.flip ? x - w : x, top + 2, w, body.label.offsetHeight - 6);
+    }
+    g.restore();
+  }
+
+  function drawPole(body: Body, h: number, colour: string, opacity: number): void {
+    if (body.label === null || (body.hidden && body.mark.kind === null)) {
+      if (body.label !== null) {
+        body.label.style.opacity = "0";
+      }
+      return;
+    }
+    const [x, y] = project(body.r, body.angle, h);
+    const topY = project(body.r, body.angle, h + body.top * body.lift)[1];
+    g.strokeStyle = colour;
+    g.lineWidth = 1.5;
+    g.beginPath();
+    g.moveTo(x, y);
+    g.lineTo(x, topY);
+    g.stroke();
+    const left = body.flip ? x - body.label.offsetWidth : x;
+    body.label.style.transform = `translate(${left}px, ${topY}px)`;
+    // The name arrives with the last part of the pole's rise.
+    const shown = body.hidden ? 0 : Math.max(0, Math.min(1, (body.lift - 0.6) / 0.3));
+    body.label.style.opacity = String(shown * opacity);
   }
 
   function loop(now: number): void {
@@ -776,29 +921,90 @@ export function createRadarScene(
     }
   }
 
-  const handlePointer = (event: PointerEvent): void => {
+  /** The record under the pointer; a finger needs more room than a cursor. */
+  function bodyAt(event: MouseEvent, reach: number): Body | null {
     const origin = stage.getBoundingClientRect();
     const px = event.clientX - origin.left;
     const py = event.clientY - origin.top;
-    const over = bodies.find((body) => {
-      if (body.label !== null && !body.hidden && !body.short) {
-        return false;
-      }
+    let best: Body | null = null;
+    let nearest = reach;
+    for (const body of bodies) {
       const [x, y] = project(body.r, body.angle, groundAt(body));
-      return Math.hypot(x - px, y - py) < 13;
-    });
-    if (over !== undefined) {
-      const { mark } = over;
-      const value =
-        mark.before !== null && mark.after !== null ? `${mark.before} → ${mark.after}` : mark.value;
-      tip.textContent = value.length > 0 ? `${mark.title}, ${value}` : mark.title;
-      const [x, y] = project(over.r, over.angle, groundAt(over));
-      const left = Math.max(8, Math.min(width - tip.offsetWidth - 10, x + 12));
-      tip.style.transform = `translate(${left}px, ${y - 36}px)`;
+      const distance = Math.hypot(x - px, y - py);
+      if (distance < nearest) {
+        nearest = distance;
+        best = body;
+      }
     }
-    tip.classList.toggle("is-on", over !== undefined);
+    return best;
+  }
+
+  function point(body: Body | null): void {
+    if (body === pointed) {
+      return;
+    }
+    if (body !== null && pointed !== null) {
+      // Moving straight to the next record needs no second fade.
+      focus = Math.max(focus, 0.6);
+    }
+    pointed = body;
+    if (still) {
+      draw(performance.now());
+    }
+  }
+
+  function hover(body: Body | null): void {
+    if (body === hovered) {
+      return;
+    }
+    hovered = body;
+    stage.classList.toggle("is-pointing", body !== null);
+    // A label that is written out already says it.
+    const told = body !== null && body.label !== null && !body.hidden && !body.short;
+    tip.classList.toggle("is-on", body !== null && !told);
+    if (body !== null && !told) {
+      const { mark } = body;
+      tipTitle.textContent = mark.title;
+      tipValue.textContent =
+        mark.before !== null && mark.after !== null ? `${mark.before} → ${mark.after}` : mark.value;
+      const [x, y, f] = project(body.r, body.angle, groundAt(body));
+      const gap = 16 * f;
+      const w = tip.offsetWidth;
+      const h = tip.offsetHeight;
+      const onRight = x + gap + w <= width - 12;
+      const beside = onRight || x - gap - w >= 12;
+      const left = beside
+        ? onRight ? x + gap : x - gap - w
+        : Math.max(12, Math.min(width - w - 12, x - w / 2));
+      // Without room on either side it stands above the point, so it never covers it.
+      const wanted = beside ? y - h / 2 : y - gap - h >= 12 ? y - gap - h : y + gap;
+      const top = beside ? Math.max(12, Math.min(height - h - 12, wanted)) : wanted;
+      tip.style.transform = `translate(${left}px, ${top}px)`;
+    }
+    point(body);
+    onHover?.(body?.mark.key ?? null);
+  }
+
+  const handlePointer = (event: PointerEvent): void => {
+    if (event.pointerType !== "touch") {
+      hover(bodyAt(event, 16));
+    }
   };
-  const handleLeave = (): void => tip.classList.remove("is-on");
+  const handleLeave = (event: PointerEvent): void => {
+    if (event.pointerType !== "touch") {
+      hover(null);
+    }
+  };
+  /** A click goes to the record; a tap first says what the point is. */
+  const handleClick = (event: MouseEvent): void => {
+    const touch = event instanceof PointerEvent && event.pointerType === "touch";
+    const body = bodyAt(event, touch ? 26 : 16);
+    if (touch) {
+      hover(body);
+    } else if (body !== null) {
+      onSelect(body.mark.key);
+    }
+  };
   const handleScheme = (): void => {
     palette = readPalette();
     dots.palette();
@@ -815,6 +1021,7 @@ export function createRadarScene(
 
   stage.addEventListener("pointermove", handlePointer);
   stage.addEventListener("pointerleave", handleLeave);
+  stage.addEventListener("click", handleClick);
   scheme.addEventListener("change", handleScheme);
   motion.addEventListener("change", handleMotion);
   const sizes = new ResizeObserver(resize);
@@ -833,13 +1040,34 @@ export function createRadarScene(
   });
 
   return {
-    setMarks(marks, text) {
-      const nextSignature = JSON.stringify([marks, text]);
+    setMarks(marks, text, bands = []) {
+      const nextSignature = JSON.stringify([marks, text, bands]);
       if (nextSignature === signature) {
         return;
       }
       signature = nextSignature;
       labels.replaceChildren();
+      hover(null);
+      point(null);
+      const edges = bands.length > 0 ? bandEdges(bands) : [];
+      rings = bands.map((band, index) => {
+        const label = document.createElement("span");
+        label.className = "stage-ring";
+        label.textContent = band.label;
+        labels.append(label);
+        return { r: edges[index] ?? OUTER, label, box: [0, 0, 0, 0] };
+      });
+      const places = bands.flatMap((band, index) =>
+        Array.from({ length: band.count }, (_, i) => {
+          // Clear of both lines, evenly spread over the area between them.
+          const from = (index === 0 ? 0.06 : (edges[index - 1] ?? 0)) + 0.03;
+          const to = (edges[index] ?? OUTER) - 0.03;
+          return {
+            r: Math.sqrt(from * from + (to * to - from * from) * ((i + 0.5) / band.count)),
+            strength: Math.max(0.42, 1 - index * 0.2),
+          };
+        }),
+      );
       // When the whole list is new, a pole on every record would say nothing; colour is enough.
       const allNew = marks.length >= FEW && marks.every((mark) => mark.kind === "new");
       const bare = strip || allNew;
@@ -851,12 +1079,16 @@ export function createRadarScene(
           .map((mark) => mark.key),
       );
       bodies = marks.map((mark, index) => {
-        const r = 0.15 + 0.67 * Math.sqrt((index + 0.5) / marks.length);
+        const place = places[index];
+        const r = place?.r ?? 0.15 + 0.67 * Math.sqrt((index + 0.5) / marks.length);
         // The near half of a band is cut off by its edge, so points keep to the far half.
         const angle = strip
           ? Math.PI * (1.02 + 0.98 * ((index * 0.618034 + 0.2) % 1))
           : wrap(index * GOLDEN_ANGLE + 0.9);
-        const wantsLabel = mark.kind === null ? !strip && marks.length < FEW : labelled.has(mark.key);
+        // The newest record is always named, so the picture says something before it is touched.
+        // While nothing changed the newest record is named, and a short list names all of them.
+        const quietName = marks.length < FEW || (index === 0 && place !== undefined && labelled.size === 0);
+        const wantsLabel = mark.kind === null ? !strip && quietName : labelled.has(mark.key);
         return {
           mark,
           r,
@@ -871,7 +1103,7 @@ export function createRadarScene(
           hidden: false,
           short: false,
           seen: false,
-          side: { left: false, dy: -13 },
+          strength: place?.strength ?? 0.85,
         };
       });
       hillBodies = (bare ? [] : bodies)
@@ -889,11 +1121,8 @@ export function createRadarScene(
       }
       running = value;
     },
-    setSelected(key) {
-      selected = key;
-      if (still) {
-        draw(performance.now());
-      }
+    setPointed(key) {
+      point(key === null ? null : (bodies.find((body) => body.mark.key === key) ?? null));
     },
     destroy() {
       destroyed = true;
@@ -902,6 +1131,7 @@ export function createRadarScene(
       sight.disconnect();
       stage.removeEventListener("pointermove", handlePointer);
       stage.removeEventListener("pointerleave", handleLeave);
+      stage.removeEventListener("click", handleClick);
       scheme.removeEventListener("change", handleScheme);
       motion.removeEventListener("change", handleMotion);
       ground.removeEventListener("webglcontextlost", handleContextLost);

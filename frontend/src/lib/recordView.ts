@@ -250,6 +250,7 @@ export function getFieldLabel(
 }
 
 /** Comma-list style fields (tags, categories) make poor row titles; prefer the record key. */
+const NAME_LIKE_FIELD_NAME = /(?:^|_)(?:name|title|ad|adi|isim|baslik)$/i;
 const LIST_LIKE_FIELD_NAME =
   /^(?:tags?|labels?|categor(?:y|ies)|keywords?|topics?|etiket(?:ler)?|kategori(?:ler)?)$/i;
 
@@ -275,6 +276,15 @@ export function deriveTableColumns(
   const keySet = new Set(recordKey);
   const trackedFields = schema.fields.filter((field) => field.track_changes);
 
+  const keyTexts = trackedFields.filter(
+    (field) =>
+      field.type === "str" && keySet.has(field.name) && !LIST_LIKE_FIELD_NAME.test(field.name),
+  );
+  // Records known by their name ("exam_name") are titled by it, not by the next text beside it.
+  const keyName = keyTexts.find((field) => NAME_LIKE_FIELD_NAME.test(field.name)) ?? null;
+  // A key made of several fields ("name date") reads badly as a title; its text part reads well.
+  const keyTitle = keyName ?? (keySet.size > 1 ? (keyTexts[0] ?? null) : null);
+
   const titleField =
     trackedFields.find(
       (field) =>
@@ -282,6 +292,7 @@ export function deriveTableColumns(
         field.type !== "url" &&
         !keySet.has(field.name),
     ) ??
+    keyName ??
     trackedFields.find(
       (field) =>
         field.type === "str" &&
@@ -291,7 +302,7 @@ export function deriveTableColumns(
     trackedFields.find(
       (field) => field.name === "title" && field.type !== "url",
     ) ??
-    null;
+    keyTitle;
 
   const urlField =
     trackedFields.find(
@@ -302,8 +313,10 @@ export function deriveTableColumns(
 
   const columns: TableColumn[] = [];
   for (const field of trackedFields) {
+    // Once the key's text is the title, its other parts have no other place to be read.
+    const saidByKey = keySet.has(field.name) && (keyTitle === null || titleField !== keyTitle);
     if (
-      keySet.has(field.name) ||
+      saidByKey ||
       field.name === titleField?.name ||
       field.name === urlField?.name
     ) {

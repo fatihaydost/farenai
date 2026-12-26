@@ -9,11 +9,14 @@
  */
 
 import { placeOnDome, type DomePlace, type GroupNode } from "./groupNodes";
+import { coveredLeft } from "./mapLink";
 import { boxesOverlap, type Box } from "./radarLayout";
 
 export interface GroupScene {
   setNodes(nodes: readonly GroupNode[]): void;
   setRunning(running: boolean): void;
+  /** Singles out one source, for example the one under the pointer in the list. */
+  setPointed(key: string | null): void;
   destroy(): void;
 }
 
@@ -114,6 +117,8 @@ export function createGroupScene(
   stage: HTMLElement,
   host: HTMLElement,
   onOpen: (key: string) => void,
+  pane?: HTMLElement,
+  onHover?: (key: string | null) => void,
 ): GroupScene | null {
   if (typeof ResizeObserver === "undefined" || typeof IntersectionObserver === "undefined") {
     return null;
@@ -312,8 +317,11 @@ export function createGroupScene(
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
     }
-    const keep = keepAreas();
-    if (width < NARROW_BELOW) {
+    const covered = coveredLeft(stage, pane);
+    const free = width - covered;
+    const keep: readonly Box[] =
+      covered > 0 ? [...keepAreas(), [0, 0, covered, height]] : keepAreas();
+    if (covered === 0 && width < NARROW_BELOW) {
       const top = Math.max(0, ...keep.filter((b) => b[1] < height / 2).map((b) => b[3]));
       const bottom = Math.min(height, ...keep.filter((b) => b[1] >= height / 2).map((b) => b[1]));
       size = Math.min(width * 0.4, (bottom - top - 60) / 1.35);
@@ -321,9 +329,9 @@ export function createGroupScene(
       // Centred in the room between the headline and the buttons.
       cy = (top + bottom) / 2 + size * 0.42;
     } else {
-      size = Math.min(width * 0.31, height * 0.56);
-      cx = Math.min(width * 0.64, width - size * 1.42);
-      cy = height * 0.79;
+      size = Math.min(free * 0.36, height * 0.52);
+      cx = covered + free / 2;
+      cy = height / 2 + size * 0.42;
     }
     placeLabels(keep);
     if (still) {
@@ -404,6 +412,7 @@ export function createGroupScene(
     g.clearRect(0, 0, width, height);
     drawDome();
     drawBeam();
+    clearUnderLabels();
     for (const star of stars) {
       if (star !== hovered) {
         drawStar(star, step);
@@ -418,7 +427,7 @@ export function createGroupScene(
   function drawBeam(): void {
     const front = Math.sin(sweep) * 0.5 + 0.5;
     for (let layer = 0; layer < 9; layer += 1) {
-      g.strokeStyle = fade(palette.lit, (0.1 + 0.55 * front) * (1 - layer / 9) ** 2 * reveal);
+      g.strokeStyle = fade(palette.lit, (0.06 + 0.34 * front) * (1 - layer / 9) ** 2 * reveal);
       g.lineWidth = layer === 0 ? 1.6 : 3;
       g.beginPath();
       for (let i = 0; i <= 28; i += 1) {
@@ -431,6 +440,27 @@ export function createGroupScene(
       }
       g.stroke();
     }
+  }
+
+  /** The beam stops short of a name, so it never runs through the text. */
+  function clearUnderLabels(): void {
+    g.save();
+    g.globalCompositeOperation = "destination-out";
+    g.fillStyle = palette.quiet;
+    g.shadowColor = palette.quiet;
+    g.shadowBlur = 14 * dpr;
+    for (const star of stars) {
+      if (star.offset !== null) {
+        const [x, y] = locate(star);
+        g.fillRect(
+          x + star.offset[0],
+          y + star.offset[1] + 3,
+          star.label.offsetWidth,
+          star.label.offsetHeight - 6,
+        );
+      }
+    }
+    g.restore();
   }
 
   function drawStar(star: Star, step: number): void {
@@ -528,8 +558,17 @@ export function createGroupScene(
       draw(performance.now());
     }
   };
-  const handlePointer = (event: PointerEvent): void => hover(starAt(event));
-  const handleLeave = (): void => hover(null);
+  const handlePointer = (event: PointerEvent): void => {
+    const star = starAt(event);
+    if (star !== hovered) {
+      hover(star);
+      onHover?.(star?.node.key ?? null);
+    }
+  };
+  const handleLeave = (): void => {
+    hover(null);
+    onHover?.(null);
+  };
   const handleClick = (event: MouseEvent): void => {
     const star = starAt(event);
     if (star !== null) {
@@ -595,6 +634,9 @@ export function createGroupScene(
     },
     setRunning(value) {
       running = value;
+    },
+    setPointed(key) {
+      hover(stars.find((star) => star.node.key === key) ?? null);
     },
     destroy() {
       destroyed = true;
