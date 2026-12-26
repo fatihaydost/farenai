@@ -37,6 +37,7 @@ import {
   localizeApiErrorDetailTr,
   parseBulkSummaryCounts,
   parseManualRebaselineCounts,
+  keyRepeatsTitle,
 } from "./recordView";
 
 type SourceDetailDTO = components["schemas"]["SourceDetailDTO"];
@@ -2180,5 +2181,12 @@ describe("deriveTableColumns list-like fields", () => {
     );
     expect(notices.titleField?.name).toBe("baslik");
     expect(notices.columns.map((column) => column.name)).toEqual(["tarih"]);
+  });
+});
+
+describe("keyRepeatsTitle", () => {
+  it("sees through different spaces, but not different words", () => {
+    expect(keyRepeatsTitle("Sınav 2026 Tarım\u001f2026-10-15", "Sınav 2026\u00a0Tarım")).toBe(true);
+    expect(keyRepeatsTitle("ann-17", "Sınav 2026 Tarım")).toBe(false);
   });
 });

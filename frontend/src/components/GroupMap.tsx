@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useMapPanel } from "../hooks/useMapPanel";
 import type { GroupNode } from "../lib/groupNodes";
@@ -27,6 +27,7 @@ export function GroupMap({
   children,
 }: GroupMapProps) {
   const panel = useMapPanel();
+  const [isTurned, setIsTurned] = useState(false);
   const stageRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const paneRef = useRef<HTMLDivElement>(null);
@@ -43,8 +44,7 @@ export function GroupMap({
       stageRef.current,
       hostRef.current,
       (key) => openRef.current(key),
-      pane,
-      (key) => lightRows(pane, key),
+      { pane, onHover: (key) => lightRows(pane, key), onTurned: setIsTurned },
     );
     sceneRef.current = scene;
     return () => {
@@ -63,6 +63,7 @@ export function GroupMap({
 
   const pointAt = useCallback((key: string | null) => sceneRef.current?.setPointed(key), []);
   const fit = useCallback(() => sceneRef.current?.fit(), []);
+  const resetView = useCallback(() => sceneRef.current?.resetView(), []);
 
   return (
     <MapLayout
@@ -73,6 +74,8 @@ export function GroupMap({
       paneRef={paneRef}
       onPoint={pointAt}
       onFit={fit}
+      isTurned={isTurned}
+      onResetView={resetView}
     >
       {children}
     </MapLayout>

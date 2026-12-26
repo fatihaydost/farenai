@@ -10,6 +10,7 @@
 
 import { placeOnDome, type DomePlace, type GroupNode } from "./groupNodes";
 import { coveredLeft, paneArea } from "./mapLink";
+import { createOrbit } from "./orbit";
 import { boxesOverlap, type Box } from "./radarLayout";
 
 export interface GroupScene {
@@ -19,7 +20,18 @@ export interface GroupScene {
   setPointed(key: string | null): void;
   /** The panel came or went: the dome glides to the middle of its new room. */
   fit(): void;
+  /** Back to the view the page opened with. */
+  resetView(): void;
   destroy(): void;
+}
+
+export interface GroupSceneOptions {
+  /** Panel lying over the left part of the stage; the dome settles in the room beside it. */
+  readonly pane?: HTMLElement;
+  /** Called when the pointer reaches or leaves a source on the dome. */
+  readonly onHover?: (key: string | null) => void;
+  /** The dome was turned by hand, or is back in its resting view. */
+  readonly onTurned?: (isTurned: boolean) => void;
 }
 
 interface Star extends DomePlace {
@@ -27,6 +39,9 @@ interface Star extends DomePlace {
   readonly label: HTMLElement;
   /** Label offset from the star; `null` while its name is not written. */
   offset: readonly [number, number] | null;
+  /** Where the name is on its way there, and how much of it shows. */
+  at: readonly [number, number];
+  shown: number;
   lit: number;
   glow: number;
 }
@@ -44,6 +59,11 @@ const GLOW_WIDTH = 0.018;
 const GLOW_HEIGHT = 0.055;
 const NARROW_BELOW = 760;
 const GLIDE_SECONDS = 0.42;
+/** How far the dome can be tipped by hand, in radians from its resting tilt. */
+const MIN_PITCH = -0.19;
+const MAX_PITCH = 1;
+/** Seconds between two label layouts while the dome is being turned. */
+const RELAYOUT_SECONDS = 0.09;
 /** With this few sources every name is written, news or not. */
 const NAME_ALL_UP_TO = 6;
 
@@ -120,8 +140,7 @@ export function createGroupScene(
   stage: HTMLElement,
   host: HTMLElement,
   onOpen: (key: string) => void,
-  pane?: HTMLElement,
-  onHover?: (key: string | null) => void,
+  { pane, onHover, onTurned }: GroupSceneOptions = {},
 ): GroupScene | null {
   if (typeof ResizeObserver === "undefined" || typeof IntersectionObserver === "undefined") {
     return null;
@@ -139,8 +158,8 @@ export function createGroupScene(
   const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
   const scheme = window.matchMedia("(prefers-color-scheme: dark)");
   const points = domePoints();
-  const sin = Math.sin(TILT);
-  const cos = Math.cos(TILT);
+  let sin = Math.sin(TILT);
+  let cos = Math.cos(TILT);
 
   let still = motion.matches;
   let width = 1;
@@ -149,10 +168,12 @@ export function createGroupScene(
   let cx = 0;
   let cy = 0;
   let size = 1;
-  let from = { cx: 0, cy: 0, size: 1 };
+  let from = { cx: 0, middle: 0, size: 1 };
   let target = from;
   /** 0..1 on the way from one place to the other. */
   let glide = 1;
+  let sinceLayout = 0;
+  let layoutIsRough = false;
   let stars: Star[] = [];
   let hovered: Star | null = null;
   let running = false;
@@ -166,7 +187,26 @@ export function createGroupScene(
   let sweep = 0.6;
   let sway = 0;
   let signature = "";
+  /** Areas names stay out of. */
+  let keep: readonly Box[] = [];
   let palette = readPalette();
+
+  const orbit = createOrbit(stage, {
+    radius: () => size,
+    minPitch: MIN_PITCH,
+    maxPitch: MAX_PITCH,
+    isCalm: () => still,
+    onStart: () => {
+      hover(null);
+      onHover?.(null);
+    },
+    onChange: () => {
+      if (still) {
+        draw(performance.now());
+      }
+    },
+    onTurned: (isTurned) => onTurned?.(isTurned),
+  });
 
   function readPalette() {
     const styles = getComputedStyle(stage);
@@ -317,7 +357,7 @@ export function createGroupScene(
   }
 
   function resize(gliding = false): void {
-    const held = { cx, cy, size };
+    const held = seat();
     width = Math.max(1, stage.clientWidth);
     height = Math.max(1, stage.clientHeight);
     dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -327,38 +367,64 @@ export function createGroupScene(
     }
     const covered = coveredLeft(pane);
     const free = width - covered;
-    const keep: readonly Box[] =
+    keep =
       pane === undefined ? keepAreas() : [...keepAreas(), paneArea(stage, pane)];
     if (covered === 0 && width < NARROW_BELOW) {
       const top = Math.max(0, ...keep.filter((b) => b[1] < height / 2).map((b) => b[3]));
       const bottom = Math.min(height, ...keep.filter((b) => b[1] >= height / 2).map((b) => b[1]));
-      size = Math.min(width * 0.4, (bottom - top - 60) / 1.35);
-      cx = width / 2;
       // Centred in the room between the headline and the buttons.
-      cy = (top + bottom) / 2 + size * 0.42;
+      target = {
+        cx: width / 2,
+        middle: (top + bottom) / 2,
+        size: Math.min(width * 0.4, (bottom - top - 60) / 1.35),
+      };
     } else {
-      size = Math.min(free * 0.36, height * 0.52);
-      cx = covered + free / 2;
-      cy = height / 2 + size * 0.42;
+      target = {
+        cx: covered + free / 2,
+        middle: height / 2,
+        size: Math.min(free * 0.36, height * 0.52),
+      };
     }
-    placeLabels(keep);
-    target = { cx, cy, size };
+    from = held;
     glide = gliding && !still ? 0 : 1;
-    if (glide < 1) {
-      // Names already know their new sides; the drawing carries them there.
-      from = held;
-      ({ cx, cy, size } = held);
-    }
+    layout();
     if (still) {
       draw(performance.now());
     }
   }
 
-  function placeLabels(keep: readonly Box[]): void {
+  /** Between two places while the panel comes or goes. */
+  function seat(): typeof target {
+    const eased = 1 - Math.pow(1 - glide, 4);
+    return {
+      cx: from.cx + (target.cx - from.cx) * eased,
+      middle: from.middle + (target.middle - from.middle) * eased,
+      size: from.size + (target.size - from.size) * eased,
+    };
+  }
+
+  /** Points the camera; from above the dome is a full circle, so it steps back and moves up. */
+  function aim(place: typeof target): void {
+    const tilt = TILT + orbit.pitch;
+    sin = Math.sin(tilt);
+    cos = Math.cos(tilt);
+    size = place.size * (1 - 0.2 * Math.max(0, Math.min(1, orbit.pitch / MAX_PITCH)));
+    cx = place.cx;
+    cy = place.middle + size * 0.55 * (1 - sin);
+  }
+
+  /** Names are laid out for where the dome is going, not for where it is on the way. */
+  function layout(): void {
+    aim(target);
+    placeLabels();
+    aim(seat());
+  }
+
+  function placeLabels(): void {
     const narrow = width < NARROW_BELOW;
     const heldReveal = reveal;
     reveal = 1;
-    const spots = stars.map((star) => locate(star, 0));
+    const spots = stars.map((star) => locate(star, orbit.yaw));
     reveal = heldReveal;
     const taken: Box[] = [];
     const room = narrow ? 4 : 7;
@@ -372,7 +438,11 @@ export function createGroupScene(
       if (!wanted || written >= room) {
         continue;
       }
-      const [x, y] = spots[index] ?? [0, 0, 1];
+      const [x, y, f] = spots[index] ?? [0, 0, 1];
+      // Behind the dome a quiet source is only a glimmer.
+      if (star.node.state === "quiet" && f < 0.93) {
+        continue;
+      }
       const w = star.label.offsetWidth;
       const h = star.label.offsetHeight;
       // Names point away from the middle of the dome.
@@ -413,23 +483,28 @@ export function createGroupScene(
     const step = Math.max(0, Math.min(0.05, (now - last) / 1000));
     last = now;
     time += step;
+    const turning = orbit.step(step);
     if (still) {
       reveal = 1;
       sweep = 1.1;
-      sway = 0;
+      sway = orbit.yaw;
     } else {
       reveal += (1 - reveal) * (1 - Math.exp(-step * 2.2));
       rate += ((running ? FAST_RATE : SWEEP_RATE) - rate) * (1 - Math.exp(-step * 2.4));
       sweep += step * rate;
-      sway = SWAY * Math.sin(time * 0.22);
+      sway = orbit.yaw + SWAY * Math.sin(time * 0.22);
     }
-    if (glide < 1) {
-      glide = Math.min(1, glide + step / GLIDE_SECONDS);
-      const eased = 1 - Math.pow(1 - glide, 4);
-      cx = from.cx + (target.cx - from.cx) * eased;
-      cy = from.cy + (target.cy - from.cy) * eased;
-      size = from.size + (target.size - from.size) * eased;
+    glide = Math.min(1, glide + step / GLIDE_SECONDS);
+    sinceLayout += step;
+    if (turning && (still || sinceLayout > RELAYOUT_SECONDS)) {
+      layout();
+      sinceLayout = 0;
+      layoutIsRough = true;
+    } else if (!turning && layoutIsRough) {
+      layout();
+      layoutIsRough = false;
     }
+    aim(seat());
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, width, height);
     drawDome();
@@ -472,11 +547,11 @@ export function createGroupScene(
     g.shadowColor = palette.quiet;
     g.shadowBlur = 14 * dpr;
     for (const star of stars) {
-      if (star.offset !== null) {
+      if (star.shown > 0.5) {
         const [x, y] = locate(star);
         g.fillRect(
-          x + star.offset[0],
-          y + star.offset[1] + 3,
+          x + star.at[0],
+          y + star.at[1] + 3,
           star.label.offsetWidth,
           star.label.offsetHeight - 6,
         );
@@ -493,6 +568,9 @@ export function createGroupScene(
     const loud = star.node.state !== "quiet";
     const colour = palette[star.node.state];
     const [x, y, f] = locate(star);
+    // The far side of the dome is seen through its near side.
+    const depth = Math.max(0, Math.min(1, (f - 0.84) / 0.18));
+    g.globalAlpha = 0.28 + 0.72 * depth;
 
     if (loud && !running) {
       const pulse = still ? 0.35 : (time * 0.4 + star.azimuth) % 1;
@@ -520,11 +598,19 @@ export function createGroupScene(
       (star === hovered
         ? ([x > width - 200 ? -star.label.offsetWidth - 18 : 18, -star.label.offsetHeight / 2] as const)
         : null);
+    g.globalAlpha = 1;
+    const follow = still ? 1 : 1 - Math.exp(-step * 12);
     if (offset !== null) {
-      star.label.style.transform = `translate(${x + offset[0]}px, ${y + offset[1]}px)`;
+      // An invisible name starts at its place; a visible one walks there.
+      const [ax, ay] = star.shown < 0.05 ? offset : star.at;
+      star.at = [ax + (offset[0] - ax) * follow, ay + (offset[1] - ay) * follow];
       star.label.style.textAlign = offset[0] < -star.label.offsetWidth ? "right" : "left";
     }
-    star.label.style.opacity = offset === null ? "0" : String(Math.max(0, reveal * 2 - 1));
+    star.shown += ((offset === null ? 0 : 1) - star.shown) * follow;
+    star.label.style.transform = `translate(${x + star.at[0]}px, ${y + star.at[1]}px)`;
+    star.label.style.opacity = String(
+      star.shown * (0.4 + 0.6 * depth) * Math.max(0, reveal * 2 - 1),
+    );
   }
 
   function loop(now: number): void {
@@ -581,6 +667,9 @@ export function createGroupScene(
     }
   };
   const handlePointer = (event: PointerEvent): void => {
+    if (orbit.isMoving) {
+      return;
+    }
     const star = starAt(event);
     if (star !== hovered) {
       hover(star);
@@ -592,9 +681,17 @@ export function createGroupScene(
     onHover?.(null);
   };
   const handleClick = (event: MouseEvent): void => {
+    if (orbit.wasDrag) {
+      return;
+    }
     const star = starAt(event);
     if (star !== null) {
       onOpen(star.node.key);
+    }
+  };
+  const handleDouble = (event: MouseEvent): void => {
+    if (starAt(event) === null) {
+      orbit.reset();
     }
   };
   const handleScheme = (): void => {
@@ -612,6 +709,7 @@ export function createGroupScene(
   stage.addEventListener("pointermove", handlePointer);
   stage.addEventListener("pointerleave", handleLeave);
   stage.addEventListener("click", handleClick);
+  stage.addEventListener("dblclick", handleDouble);
   scheme.addEventListener("change", handleScheme);
   motion.addEventListener("change", handleMotion);
   const sizes = new ResizeObserver(() => resize());
@@ -649,7 +747,7 @@ export function createGroupScene(
         label.append(name, note);
         labels.append(label);
         const place = places[index] ?? { elevation: 0.5, azimuth: Math.PI / 2 };
-        return { node, ...place, label, offset: null, lit: 0, glow: 0 };
+        return { node, ...place, label, offset: null, at: [0, 0], shown: 0, lit: 0, glow: 0 };
       });
       resize();
       schedule();
@@ -659,6 +757,9 @@ export function createGroupScene(
     },
     setPointed(key) {
       hover(stars.find((star) => star.node.key === key) ?? null);
+    },
+    resetView() {
+      orbit.reset();
     },
     fit() {
       hover(null);
@@ -674,6 +775,8 @@ export function createGroupScene(
       stage.removeEventListener("pointermove", handlePointer);
       stage.removeEventListener("pointerleave", handleLeave);
       stage.removeEventListener("click", handleClick);
+      stage.removeEventListener("dblclick", handleDouble);
+      orbit.destroy();
       scheme.removeEventListener("change", handleScheme);
       motion.removeEventListener("change", handleMotion);
       dome.getContext("webgl2")?.getExtension("WEBGL_lose_context")?.loseContext();

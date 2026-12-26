@@ -14,6 +14,7 @@ import {
   deriveTableColumns,
   getRecordTitle,
   getRecordUrl,
+  keyRepeatsTitle,
   type DerivedTableColumns,
   type FieldDef,
   type LatestRunDiffs,
@@ -224,8 +225,7 @@ function getHost(url: string): string | null {
 /** A web address says little under a title; its site does, when it is another site. */
 function getRowOrigin(row: RowPresentation, sourceHost: string | null): string | null {
   const key = row.record.record_key;
-  // A key that starts with the title only repeats it.
-  const repeatsTitle = key.startsWith(row.title);
+  const repeatsTitle = keyRepeatsTitle(key, row.title);
   if (!isSafeHttpUrl(key)) {
     return repeatsTitle ? null : key;
   }

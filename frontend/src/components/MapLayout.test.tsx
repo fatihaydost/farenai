@@ -16,7 +16,7 @@ const refs = {
 
 function Page() {
   return (
-    <MapLayout title="YDS" panel={useMapPanel()} {...refs} onPoint={() => {}} onFit={onFit}>
+    <MapLayout title="YDS" panel={useMapPanel()} {...refs} onPoint={() => {}} onFit={onFit} isTurned={false} onResetView={() => {}}>
       <h1>YDS</h1>
     </MapLayout>
   );

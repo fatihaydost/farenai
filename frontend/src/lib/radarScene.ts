@@ -19,6 +19,7 @@ import {
   type Point,
 } from "./radarLayout";
 import { coveredLeft, paneArea } from "./mapLink";
+import { createOrbit } from "./orbit";
 import type { RadarMark } from "./radarMarks";
 
 export interface RadarSceneText {
@@ -40,6 +41,8 @@ export interface RadarScene {
   setPointed(key: string | null): void;
   /** The panel came or went: the disc glides to the middle of its new room. */
   fit(): void;
+  /** Back to the view the page opened with. */
+  resetView(): void;
   destroy(): void;
 }
 
@@ -50,6 +53,8 @@ export interface RadarSceneOptions {
   readonly pane?: HTMLElement;
   /** Called when the pointer reaches or leaves a record on the disc. */
   readonly onHover?: (key: string | null) => void;
+  /** The disc was turned by hand, or is back in its resting view. */
+  readonly onTurned?: (isTurned: boolean) => void;
 }
 
 interface View {
@@ -67,7 +72,7 @@ interface View {
 
 /** Beside the panel: steep enough to read the rings, low enough to keep the depth. */
 const WIDE: View = {
-  x: 0.5, y: 0.5, widthShare: 0.57, heightShare: 0.66, tilt: 37, distance: 2.7, turn: -11, roll: 0,
+  x: 0.5, y: 0.5, widthShare: 0.53, heightShare: 0.66, tilt: 37, distance: 2.7, turn: -11, roll: 0,
 };
 /** Above the list on a phone: a short, wide window. */
 const NARROW: View = {
@@ -101,6 +106,11 @@ const FAST_RATE = 1.9;
 const INTRO_SECONDS = 2.6;
 const INTRO_TILT = 74;
 const GLIDE_SECONDS = 0.42;
+/** Degrees above the horizon the disc can be turned to by hand. */
+const MIN_TILT = 13;
+const MAX_TILT = 84;
+/** Seconds between two label layouts while the disc is being turned. */
+const RELAYOUT_SECONDS = 0.09;
 const STILL_SWEEP = 5.2;
 
 /** The camera comes down once per visit, not on every source switch. */
@@ -166,22 +176,25 @@ interface Body {
   /** Shows only the value; the title appears on hover. */
   short: boolean;
   seen: boolean;
+  /** Where the label is on its way to `top`, `flip` and `hidden`. */
+  now: { top: number; flip: number; shown: number };
   /** Older bands step back. */
   readonly strength: number;
 }
 
 interface Ring {
   readonly r: number;
-  /** Where on the ring the name sits. */
-  angle: number;
+  /** Where the name sits, in degrees from the nearest point of the ring, and where it is now. */
+  off: number;
+  offNow: number;
   /** Half the size of the name with its margin; 0 while there is no room for it. */
   half: readonly [number, number];
   readonly label: HTMLElement;
 }
 
+/** The seat of the disc; its height follows from the tilt. */
 interface Place {
   readonly cx: number;
-  readonly cy: number;
   readonly size: number;
 }
 
@@ -244,7 +257,7 @@ export function createRadarScene(
   stage: HTMLElement,
   host: HTMLElement,
   onSelect: (key: string) => void,
-  { strip = false, pane, onHover }: RadarSceneOptions = {},
+  { strip = false, pane, onHover, onTurned }: RadarSceneOptions = {},
 ): RadarScene | null {
   if (typeof ResizeObserver === "undefined" || typeof IntersectionObserver === "undefined") {
     return null;
@@ -287,10 +300,12 @@ export function createRadarScene(
   let signature = "";
   let pointed: Body | null = null;
   let hovered: Body | null = null;
-  let from: Place = { cx: 0, cy: 0, size: 1 };
+  let from: Place = { cx: 0, size: 1 };
   let target: Place = from;
   /** 0..1 on the way from one place to the other. */
   let glide = 1;
+  let sinceLayout = 0;
+  let layoutIsRough = false;
   /** 0..1: how far the other records have stepped back behind the pointed one. */
   let focus = 0;
   let running = false;
@@ -307,6 +322,23 @@ export function createRadarScene(
   let rate = SWEEP_RATE;
   let camera = -1;
   const intro = !still && !introPlayed && !strip;
+
+  // A band behind a headline is scenery; only a disc with room around it can be turned.
+  const orbit = strip
+    ? null
+    : createOrbit(stage, {
+        radius: () => size,
+        minPitch: (MIN_TILT - WIDE.tilt) * RAD,
+        maxPitch: (MAX_TILT - WIDE.tilt) * RAD,
+        isCalm: () => still,
+        onStart: () => hover(null),
+        onChange: () => {
+          if (still) {
+            draw(performance.now());
+          }
+        },
+        onTurned: (isTurned) => onTurned?.(isTurned),
+      });
 
   let palette: Palette = readPalette();
 
@@ -525,7 +557,7 @@ export function createRadarScene(
   }
 
   function resize(gliding = false): void {
-    const held: Place = { cx, cy, size };
+    const held = seat();
     width = Math.max(1, stage.clientWidth);
     height = Math.max(1, stage.clientHeight);
     dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -538,42 +570,76 @@ export function createRadarScene(
     const narrow = covered === 0 && width < NARROW_BELOW;
     view = strip ? (narrow ? STRIP_NARROW : STRIP) : narrow ? NARROW : WIDE;
     size = Math.min(free * view.widthShare, height * view.heightShare);
-    turn = view.turn * RAD;
     sinRoll = Math.sin(view.roll * RAD);
     cosRoll = Math.cos(view.roll * RAD);
-    // Labels are laid out for the settled camera, also while the entrance still plays.
-    const [heldSin, heldCos] = [sinTilt, cosTilt];
-    setTilt(view.tilt);
-    cx = 0;
-    cy = 0;
     if (strip) {
+      turn = view.turn * RAD;
+      setTilt(view.tilt);
+      cx = 0;
       cy = height * view.y;
+      const reach = bodies.map((body) => project(body.r, body.angle, 0)[0]);
+      const right = Math.max(0, ...reach);
+      const left = Math.min(0, ...reach);
+      // The empty rim may run off the edge, a record may not.
+      cx = Math.max(24 - left, Math.min(width * view.x, width - 34 - right));
+      target = { cx, size };
+      glide = 1;
     } else {
-      // The near half is drawn larger, so the disc is centred by its edges and not by its middle.
-      const far = project(1.045, -Math.PI / 2 - turn, 0)[1];
-      const near = project(1.045, Math.PI / 2 - turn, 0)[1];
-      cy = height * view.y - (far + near) / 2;
-    }
-    const reach = bodies.map((body) => project(body.r, body.angle, 0)[0]);
-    const right = Math.max(0, ...reach);
-    const left = Math.min(0, ...reach);
-    // The empty rim may run off the edge, a record may not.
-    cx = Math.max(covered + 24 - left, Math.min(covered + free * view.x, width - 34 - right));
-    placeLabels();
-    target = { cx, cy, size };
-    glide = gliding && !still ? 0 : 1;
-    if (glide < 1) {
-      // Labels already know their new spots; the drawing carries them there.
+      target = { cx: covered + free * view.x, size };
+      glide = gliding && !still ? 0 : 1;
       from = held;
-      ({ cx, cy, size } = held);
-    }
-    if (camera >= 0 && camera < 1) {
-      sinTilt = heldSin;
-      cosTilt = heldCos;
+      layout();
+      if (glide >= 1) {
+        settleLabels();
+      }
     }
     dots.resize();
     if (still) {
       draw(performance.now());
+    }
+  }
+
+  /** Between two places while the panel comes or goes. */
+  function seat(): Place {
+    const eased = 1 - Math.pow(1 - glide, 4);
+    return {
+      cx: from.cx + (target.cx - from.cx) * eased,
+      size: from.size + (target.size - from.size) * eased,
+    };
+  }
+
+  /**
+   * Points the camera and fits the disc under it. Seen from above it is taller than from the side,
+   * so it steps back as far as it must and stays whole and centred from everywhere.
+   */
+  function aim(place: Place, settled: number): void {
+    turn = view.turn * RAD + (orbit?.yaw ?? 0);
+    const tilt = view.tilt + (orbit?.pitch ?? 0) / RAD;
+    setTilt(tilt + (1 - settled) * (INTRO_TILT - tilt));
+    cx = 0;
+    cy = 0;
+    size = 1;
+    // The near half is drawn larger, so the edges say where the middle is.
+    const far = project(1.045, -Math.PI / 2 - turn, 0)[1];
+    const near = project(1.045, Math.PI / 2 - turn, 0)[1];
+    size = Math.min(place.size, (height * 0.97) / (near - far));
+    cx = place.cx;
+    cy = height * view.y - ((far + near) / 2) * size;
+  }
+
+  /** Labels are laid out for where the disc is going, not for where it is on the way. */
+  function layout(rough = false): void {
+    aim(target, 1);
+    placeLabels(rough);
+    aim(seat(), Math.max(0, camera));
+  }
+
+  function settleLabels(): void {
+    for (const body of bodies) {
+      body.now = { top: body.top, flip: body.flip ? 1 : 0, shown: body.hidden ? 0 : 1 };
+    }
+    for (const ring of rings) {
+      ring.offNow = ring.off;
     }
   }
 
@@ -583,11 +649,10 @@ export function createRadarScene(
     for (const ring of rings) {
       const w = ring.label.offsetWidth / 2 + 7;
       const h = ring.label.offsetHeight / 2 + 1;
-      let best: { readonly cost: number; readonly box: Box; readonly angle: number } | null = null;
+      let best: { readonly cost: number; readonly box: Box; readonly off: number } | null = null;
       for (let off = 0; off <= 60; off += 4) {
         for (const side of off === 0 ? [1] : [1, -1]) {
-          const angle = (90 + off * side) * RAD - turn;
-          const [x, y] = project(ring.r, angle, 0);
+          const [x, y] = project(ring.r, (90 + off * side) * RAD - turn, 0);
           const box: Box = [x - w, y - h, x + w, y + h];
           const cost =
             off +
@@ -595,14 +660,14 @@ export function createRadarScene(
             (box[3] > height - 6 || box[2] > width - 8 ? 2000 : 0) +
             1000 * taken.filter((area) => boxesOverlap(box, area)).length;
           if (best === null || cost < best.cost) {
-            best = { cost, box, angle };
+            best = { cost, box, off: off * side };
           }
         }
       }
       if (best !== null) {
-        const { box, cost, angle } = best;
+        const { box, cost } = best;
         const fits = cost < 1000;
-        ring.angle = angle;
+        ring.off = best.off;
         ring.half = fits ? [w, h] : [0, 0];
         ring.label.classList.toggle("is-off", !fits);
         if (fits) {
@@ -613,7 +678,9 @@ export function createRadarScene(
     return taken;
   }
 
-  function placeLabels(): void {
+  function placeLabels(rough: boolean): void {
+    // The first layout may search; while the hand is on the disc every frame counts.
+    const tries = rough ? 3 : layoutIsRough ? 8 : 60;
     const narrow = view === NARROW;
     // Above the list there is no room for a name the first row says anyway; a tap still tells it.
     const crowded = narrow && bodies.length >= FEW;
@@ -621,8 +688,11 @@ export function createRadarScene(
       body.hidden = crowded && body.mark.kind === null;
     }
     const poles = bodies.filter((body) => body.label !== null && !body.hidden);
-    for (const body of poles) {
-      setShort(body, narrow && poles.length > 1);
+    // On the move a label keeps the form it has; only its place changes.
+    if (!rough) {
+      for (const body of poles) {
+        setShort(body, narrow && poles.length > 1);
+      }
     }
     const quiet: Point[] = bodies
       .filter((body) => body.mark.kind === null)
@@ -632,9 +702,13 @@ export function createRadarScene(
       });
     const [mx, my] = project(0, 0, 0);
     quiet.push([mx, my]);
-    const bases = poles.map((body): Point => {
+    // From above a pole has no height, so its label lies beside the point and needs that room.
+    const isSteep = cosTilt < 0.5;
+    const bases = poles.flatMap((body): Point[] => {
       const [x, y] = project(body.r, body.angle, settledGround(body));
-      return [x, y];
+      return isSteep
+        ? [0, 50, 110, 170, 230].flatMap((dx): Point[] => [[x + dx, y], [x + dx, y + 36]])
+        : [[x, y]];
     });
     const keep = [...keepAreas(), ...placeRings([...quiet, ...bases])];
 
@@ -653,11 +727,12 @@ export function createRadarScene(
           };
         }),
         { width, height, keep, dots: quiet },
+        tries,
       );
     let layout = arrange();
     // Too tight: the least important label in the way gives up its title, then the next one.
     const byWeight = [...poles].sort((a, b) => a.mark.weight - b.mark.weight);
-    while (layout.clashes > 0) {
+    while (!rough && layout.clashes > 0) {
       const clashing = new Set(
         layout.placements.filter((item) => item.clashes).map((item) => item.key),
       );
@@ -719,7 +794,9 @@ export function createRadarScene(
     label.append(value, title);
     label.addEventListener("click", (event) => {
       event.stopPropagation();
-      onSelect(mark.key);
+      if (orbit?.wasDrag !== true) {
+        onSelect(mark.key);
+      }
     });
     labels.append(label);
     return label;
@@ -734,17 +811,28 @@ export function createRadarScene(
     const settled = still || !intro ? 1 : 1 - Math.pow(1 - Math.min(1, time / INTRO_SECONDS), 3);
     if (settled !== camera) {
       camera = settled;
-      setTilt(view.tilt + (1 - settled) * (INTRO_TILT - view.tilt));
       introPlayed ||= intro && settled >= 1;
+      if (strip) {
+        setTilt(view.tilt);
+      }
     }
     reveal = still ? 1 : Math.min(1, reveal + step / 1.2);
-    if (glide < 1) {
-      glide = Math.min(1, glide + step / GLIDE_SECONDS);
-      const eased = 1 - Math.pow(1 - glide, 4);
-      cx = from.cx + (target.cx - from.cx) * eased;
-      cy = from.cy + (target.cy - from.cy) * eased;
-      size = from.size + (target.size - from.size) * eased;
-      dots.resize();
+    if (!strip) {
+      const turning = orbit?.step(step) ?? false;
+      if (turning || glide < 1) {
+        glide = Math.min(1, glide + step / GLIDE_SECONDS);
+        dots.resize();
+      }
+      sinceLayout += step;
+      if (turning && (still || sinceLayout > RELAYOUT_SECONDS)) {
+        layout(true);
+        sinceLayout = 0;
+        layoutIsRough = true;
+      } else if (!turning && layoutIsRough) {
+        layout();
+        layoutIsRough = false;
+      }
+      aim(seat(), settled);
     }
 
     // A running check sweeps fast; a fresh result gets one quick turn, then the calm pace returns.
@@ -764,7 +852,7 @@ export function createRadarScene(
     g.clearRect(0, 0, width, height);
     const goal = pointed === null ? 0 : 1;
     focus = still ? goal : focus + (goal - focus) * (1 - Math.exp(-step * 16));
-    drawRings();
+    drawRings(1 - Math.exp(-step * 12));
     drawSweep();
     clearUnderLabels();
     for (const body of bodies) {
@@ -776,11 +864,13 @@ export function createRadarScene(
     g.globalAlpha = 1;
   }
 
-  function drawRings(): void {
+  function drawRings(follow: number): void {
     g.strokeStyle = fade(palette.lit, 0.34 * reveal);
     g.lineWidth = 1;
-    for (const { r, angle, half, label } of rings) {
-      const [mx, my] = project(r, angle, 0);
+    for (const ring of rings) {
+      const { r, half, label } = ring;
+      ring.offNow = still ? ring.off : ring.offNow + (ring.off - ring.offNow) * follow;
+      const [mx, my] = project(r, (90 + ring.offNow) * RAD - turn, 0);
       const [w, h] = half;
       if (w > 0) {
         label.style.transform = `translate(${mx - w + 7}px, ${my - h + 1}px)`;
@@ -864,6 +954,10 @@ export function createRadarScene(
     const [x, y, f] = project(body.r, body.angle, h);
 
     const back = pointed === null || pointed === body ? 1 : 1 - 0.62 * focus;
+    const follow = still ? 1 : 1 - Math.exp(-step * 12);
+    body.now.top += (body.top - body.now.top) * follow;
+    body.now.flip += ((body.flip ? 1 : 0) - body.now.flip) * follow;
+    body.now.shown += ((body.hidden ? 0 : 1) - body.now.shown) * follow;
     if (body.mark.kind === null) {
       g.globalAlpha = Math.min(1, body.strength + 0.35 * body.lit) * reveal * back;
       g.fillStyle = palette.text;
@@ -873,7 +967,7 @@ export function createRadarScene(
       g.globalAlpha = 1;
       if (body.label !== null) {
         body.lift = still ? 1 : body.lift + (reveal - body.lift) * (1 - Math.exp(-step * 5));
-        drawPole(body, h, fade(palette.text, 0.55 * reveal * back), reveal * back);
+        drawPole(body, h, fade(palette.text, 0.55 * reveal * back * body.now.shown), reveal * back);
       }
       return;
     }
@@ -910,37 +1004,42 @@ export function createRadarScene(
     g.shadowColor = palette.text;
     g.shadowBlur = 14 * dpr;
     for (const body of bodies) {
-      if (body.label === null || body.hidden || body.lift < 0.6) {
+      if (body.label === null || body.now.shown < 0.5 || body.lift < 0.6) {
         continue;
       }
       const [x] = project(body.r, body.angle, 0);
-      const top = project(body.r, body.angle, groundAt(body) + body.top * body.lift)[1];
+      const top = project(body.r, body.angle, groundAt(body) + body.now.top * body.lift)[1];
       const w = body.label.offsetWidth;
-      g.fillRect(body.flip ? x - w : x, top + 2, w, body.label.offsetHeight - 6);
+      g.fillRect(x - w * body.now.flip, top + 2, w, body.label.offsetHeight - 6);
+    }
+    g.shadowBlur = 6 * dpr;
+    for (const { r, offNow, half } of rings) {
+      const [x, y] = project(r, (90 + offNow) * RAD - turn, 0);
+      const [w, h] = half;
+      if (w > 0) {
+        g.fillRect(x - w + 6, y - h + 3, 2 * w - 12, 2 * h - 6);
+      }
     }
     g.restore();
   }
 
   function drawPole(body: Body, h: number, colour: string, opacity: number): void {
-    if (body.label === null || (body.hidden && body.mark.kind === null)) {
-      if (body.label !== null) {
-        body.label.style.opacity = "0";
-      }
+    if (body.label === null) {
       return;
     }
     const [x, y] = project(body.r, body.angle, h);
-    const topY = project(body.r, body.angle, h + body.top * body.lift)[1];
+    const topY = project(body.r, body.angle, h + body.now.top * body.lift)[1];
     g.strokeStyle = colour;
     g.lineWidth = 1.5;
     g.beginPath();
     g.moveTo(x, y);
     g.lineTo(x, topY);
     g.stroke();
-    const left = body.flip ? x - body.label.offsetWidth : x;
+    const left = x - body.label.offsetWidth * body.now.flip;
     body.label.style.transform = `translate(${left}px, ${topY}px)`;
     // The name arrives with the last part of the pole's rise.
-    const shown = body.hidden ? 0 : Math.max(0, Math.min(1, (body.lift - 0.6) / 0.3));
-    body.label.style.opacity = String(shown * opacity);
+    const risen = Math.max(0, Math.min(1, (body.lift - 0.6) / 0.3));
+    body.label.style.opacity = String(risen * body.now.shown * opacity);
   }
 
   function loop(now: number): void {
@@ -1023,7 +1122,8 @@ export function createRadarScene(
   }
 
   const handlePointer = (event: PointerEvent): void => {
-    if (event.pointerType !== "touch") {
+    // A name beside a point that runs away would only flicker.
+    if (event.pointerType !== "touch" && orbit?.isMoving !== true) {
       hover(bodyAt(event, 16));
     }
   };
@@ -1034,12 +1134,20 @@ export function createRadarScene(
   };
   /** A click goes to the record; a tap first says what the point is. */
   const handleClick = (event: MouseEvent): void => {
+    if (orbit?.wasDrag === true) {
+      return;
+    }
     const touch = event instanceof PointerEvent && event.pointerType === "touch";
     const body = bodyAt(event, touch ? 26 : 16);
     if (touch) {
       hover(body);
     } else if (body !== null) {
       onSelect(body.mark.key);
+    }
+  };
+  const handleDouble = (event: MouseEvent): void => {
+    if (bodyAt(event, 16) === null) {
+      orbit?.reset();
     }
   };
   const handleScheme = (): void => {
@@ -1059,6 +1167,7 @@ export function createRadarScene(
   stage.addEventListener("pointermove", handlePointer);
   stage.addEventListener("pointerleave", handleLeave);
   stage.addEventListener("click", handleClick);
+  stage.addEventListener("dblclick", handleDouble);
   scheme.addEventListener("change", handleScheme);
   motion.addEventListener("change", handleMotion);
   const sizes = new ResizeObserver(() => resize());
@@ -1092,7 +1201,7 @@ export function createRadarScene(
         label.className = "stage-ring";
         label.textContent = band.label;
         labels.append(label);
-        return { r: edges[index] ?? OUTER, label, angle: 0, half: [0, 0] };
+        return { r: edges[index] ?? OUTER, label, off: 0, offNow: 0, half: [0, 0] };
       });
       const places = bands.flatMap((band, index) =>
         Array.from({ length: band.count }, (_, i) => {
@@ -1140,6 +1249,7 @@ export function createRadarScene(
           hidden: false,
           short: false,
           seen: false,
+          now: { top: 0.14, flip: 0, shown: 1 },
           strength: place?.strength ?? 0.85,
         };
       });
@@ -1161,6 +1271,9 @@ export function createRadarScene(
     setPointed(key) {
       point(key === null ? null : (bodies.find((body) => body.mark.key === key) ?? null));
     },
+    resetView() {
+      orbit?.reset();
+    },
     fit() {
       hover(null);
       resize(true);
@@ -1174,6 +1287,8 @@ export function createRadarScene(
       stage.removeEventListener("pointermove", handlePointer);
       stage.removeEventListener("pointerleave", handleLeave);
       stage.removeEventListener("click", handleClick);
+      stage.removeEventListener("dblclick", handleDouble);
+      orbit?.destroy();
       scheme.removeEventListener("change", handleScheme);
       motion.removeEventListener("change", handleMotion);
       ground.removeEventListener("webglcontextlost", handleContextLost);

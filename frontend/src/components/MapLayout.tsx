@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import type { MapPanel } from "../hooks/useMapPanel";
 import { useLocale } from "../i18n";
 import { keyAt } from "../lib/mapLink";
-import { PanelCloseIcon, PanelOpenIcon } from "./Icons";
+import { PanelCloseIcon, PanelOpenIcon, ResetViewIcon } from "./Icons";
 
 export interface MapLayoutProps {
   /** Names the page while its panel is away. */
@@ -16,6 +16,9 @@ export interface MapLayoutProps {
   readonly onPoint: (key: string | null) => void;
   /** The room for the drawing changed because the panel came or went. */
   readonly onFit: () => void;
+  /** The drawing was turned by hand; a button brings its first view back. */
+  readonly isTurned: boolean;
+  readonly onResetView: () => void;
   readonly children: ReactNode;
 }
 
@@ -28,6 +31,8 @@ export function MapLayout({
   paneRef,
   onPoint,
   onFit,
+  isTurned,
+  onResetView,
   children,
 }: MapLayoutProps) {
   const { tx } = useLocale();
@@ -58,6 +63,21 @@ export function MapLayout({
     <div className="map" data-panel={isOpen ? "open" : "closed"}>
       <div ref={stageRef} className="map-stage">
         <div ref={hostRef} className="stage-scene" aria-hidden="true" />
+        {isTurned ? (
+          <button
+            type="button"
+            className="map-reset"
+            aria-label={tx("Görünümü sıfırla", "Reset view")}
+            title={tx("Görünümü sıfırla", "Reset view")}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              onResetView();
+            }}
+          >
+            <ResetViewIcon size={18} />
+          </button>
+        ) : null}
       </div>
 
       {isOpen ? null : (

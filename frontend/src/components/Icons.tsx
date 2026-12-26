@@ -374,3 +374,12 @@ export function PanelOpenIcon(props: IconProps) {
     </IconSvg>
   );
 }
+
+export function ResetViewIcon(props: IconProps) {
+  return (
+    <IconSvg {...props}>
+      <path d="M4 9.5A8.5 8.5 0 1 1 3.5 13" />
+      <path d="M4 4.5v5h5" />
+    </IconSvg>
+  );
+}

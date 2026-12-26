@@ -360,6 +360,12 @@ export function getRecordTitle(
   return record.record_key;
 }
 
+/** A key that starts with the title says nothing new; pages differ in how they space the same words. */
+export function keyRepeatsTitle(recordKey: string, title: string): boolean {
+  const plain = (text: string): string => text.replace(/\s+/g, " ").trim();
+  return plain(recordKey).startsWith(plain(title));
+}
+
 /**
  * Returns a validated http(s) URL for a record's URL field, or null if absent or unsafe.
  */

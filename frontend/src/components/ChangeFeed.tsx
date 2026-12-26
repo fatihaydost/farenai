@@ -30,6 +30,7 @@ import {
   type RecordDTO,
   type RunEventGroup,
   type SourceDetailDTO,
+  keyRepeatsTitle,
 } from "../lib/recordView";
 import { FeedbackControls } from "./FeedbackControls";
 import {
@@ -356,7 +357,7 @@ function renderRecordEvent(
   const recordKey = rawRecordKey !== null ? rawRecordKey.trim() : null;
   // A web address or a key that starts with the title says nothing new; other keys tell records apart.
   const showRecordKey =
-    recordKey !== null && !recordKey.startsWith(title) && !isSafeHttpUrl(recordKey);
+    recordKey !== null && !keyRepeatsTitle(recordKey, title) && !isSafeHttpUrl(recordKey);
   const link = event.kind !== "gone" && recordKey !== null && isSafeHttpUrl(recordKey)
     ? recordKey
     : null;

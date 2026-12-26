@@ -13,8 +13,63 @@
   background-image: var(--stage-fill);
 }
 
+/* Turned by hand with the mouse; a finger turns it sideways and scrolls the page up and down. */
+.map-stage {
+  cursor: grab;
+  touch-action: pan-y;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 .map-stage.is-pointing {
   cursor: pointer;
+}
+
+.map-stage.is-dragging,
+.map-stage.is-dragging * {
+  cursor: grabbing;
+}
+
+.map-reset {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pane);
+  background-color: var(--surface);
+  box-shadow: 0 0 0 1px var(--pane-edge), var(--pane-shadow);
+  color: var(--muted);
+  cursor: pointer;
+  transition: opacity 160ms ease, transform 160ms var(--ease-out);
+}
+
+@starting-style {
+  .map-reset {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
+
+.map-reset:active {
+  transform: scale(0.97);
+}
+
+.map-reset:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .map-reset:hover {
+    color: var(--text);
+  }
 }
 
 .map-pane {
@@ -794,6 +849,11 @@
 @media (max-width: 1159.98px) {
   .shell--map .topbar {
     display: none;
+  }
+
+  /* The list lies over the lower edge. */
+  .map-reset {
+    bottom: 32px;
   }
 
   .map-stage {
