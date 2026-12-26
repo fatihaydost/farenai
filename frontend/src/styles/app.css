@@ -116,10 +116,6 @@
   flex-direction: column;
 }
 
-.sidebar-section--radars {
-  margin-top: 18px;
-}
-
 .nav--radars {
   gap: 2px;
 }
@@ -127,26 +123,6 @@
 .nav--primary {
   gap: 2px;
   padding-bottom: 6px;
-}
-
-.nav-item--radar {
-  align-items: flex-start;
-}
-
-.nm-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.radar-unread-dot {
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  border-radius: var(--radius-dot);
-  background-color: var(--mark);
-  flex-shrink: 0;
 }
 
 [data-theme="light"] .on-dark,
@@ -172,10 +148,6 @@
   min-height: 36px;
   margin-top: 14px;
   padding-left: 10px;
-}
-
-.sidebar-section--radars .nav-head {
-  margin-top: 0;
 }
 
 .nav-add {
@@ -268,6 +240,110 @@
   border-radius: var(--radius-lg);
 }
 
+/* Groups and their sources: one line each, so many of them fit without scrolling. */
+.nav-item--source,
+.nav-item--radar {
+  align-items: center;
+  min-height: 36px;
+  padding-block: 6px;
+}
+
+.nav-item.nav-item--source > span:first-child {
+  margin-top: 0;
+}
+
+.nav-group {
+  position: relative;
+}
+
+.nav-item.nav-item--radar {
+  padding-left: 36px;
+}
+
+.nav-item.nav-item--radar > .nm {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-top: 0;
+  color: var(--text);
+}
+
+.nav-members .nav-item {
+  padding-left: 36px;
+}
+
+.nav-members {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 2px 0 6px;
+}
+
+.nav-count {
+  flex-shrink: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.nav-count--new {
+  font-weight: 600;
+  color: var(--accent-text);
+}
+
+.nav-item [data-group-trouble],
+[data-group-trouble] {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+/* The arrow only opens and closes; the name goes to the group's page. */
+.nav-toggle {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background-color: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.nav-toggle .i {
+  width: 15px;
+  height: 15px;
+  transition: transform 140ms ease;
+}
+
+.nav-toggle[aria-expanded="false"] .i {
+  transform: rotate(-90deg);
+}
+
+.nav-toggle:hover {
+  color: var(--text);
+}
+
+.nav-toggle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-toggle .i {
+    transition: none;
+  }
+}
+
+.nav-add--row {
+  align-self: flex-start;
+  margin-top: 10px;
+}
+
 .nav-item--primary,
 .nav-item--foot {
   align-items: center;
@@ -306,8 +382,7 @@
   width: auto;
 }
 
-.nav-item > span:first-child,
-.mbar-option > span:first-child {
+.nav-item > span:first-child {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -315,8 +390,7 @@
   margin-top: 2px;
 }
 
-.nav-item-text,
-.mbar-option-text {
+.nav-item-text {
   display: flex;
   flex-direction: column;
   gap: 1px;
@@ -688,17 +762,34 @@
   background-color: var(--surface);
 }
 
+/* Fingers need more room than a pointer. */
+.mbar-menu .nav-item--source,
+.mbar-menu .nav-item--radar {
+  min-height: 46px;
+}
+
+.mbar-menu .nav-item--radar,
+.mbar-menu .nav-members .nav-item {
+  padding-left: 46px;
+}
+
+.mbar-menu .nav-toggle {
+  top: 1px;
+  left: 0;
+  width: 44px;
+  height: 44px;
+}
+
+.mbar-menu .nav-item:hover,
+.mbar-menu .nav-item[aria-current="page"] {
+  background-color: var(--surface-alt);
+}
+
 .mbar-menu-empty {
   margin: 0;
   padding: 10px 12px;
   font-size: 13px;
   color: var(--muted);
-}
-
-.mbar-listbox {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
 }
 
 .mbar-add-wrap {
@@ -731,33 +822,6 @@
 }
 
 .mbar-add:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-  border-radius: var(--radius-md);
-}
-
-.mbar-option {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  width: 100%;
-  min-height: 48px;
-  padding: 10px;
-  border: 0;
-  border-radius: var(--radius-md);
-  background-color: transparent;
-  color: var(--text);
-  font-family: var(--font-sans);
-  text-align: left;
-  cursor: pointer;
-}
-
-.mbar-option:hover,
-.mbar-option[aria-selected="true"] {
-  background-color: var(--surface-alt);
-}
-
-.mbar-option:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
   border-radius: var(--radius-md);

@@ -10,29 +10,19 @@ import {
 
 import type { components } from "../api/generated";
 import type { ConnectionStatus } from "../api/sseClient";
-import { useLocale, type Locale } from "../i18n";
+import { useLocale } from "../i18n";
 import { formatCount } from "../lib/format";
+import { getConnectionStatusLabelTr } from "../lib/recordView";
 import {
-  formatScheduleInterval,
-  getConnectionStatusLabelTr,
-  getGraduationBadgeLabelTr,
-  getHealthLabelTr,
-} from "../lib/recordView";
-import {
-  AlertOctagonIcon,
-  AlertTriangleIcon,
   BellIcon,
-  CheckCircleIcon,
   ChevronDownIcon,
   ClockIcon,
-  CompassIcon,
   PlayIcon,
   PlusIcon,
-  RadarIcon,
-  ShieldCheckIcon,
   SlidersIcon,
   WifiOffIcon,
 } from "./Icons";
+import { GroupTree, SourceList, getUngroupedSources } from "./NavTree";
 
 type SourceSummaryDTO = components["schemas"]["SourceSummaryDTO"];
 type RadarSummaryDTO = components["schemas"]["RadarSummaryDTO"];
@@ -67,252 +57,6 @@ export interface AppShellProps {
   readonly children: ReactNode;
 }
 
-type SourceStatusTone = "ok" | "warn" | "bad" | "idle" | "info" | "attention";
-type SourceStatusIconKind =
-  | "check"
-  | "triangle"
-  | "octagon"
-  | "clock"
-  | "compass"
-  | "shield"
-  | "mark-dot";
-
-interface SourceSidebarMeta {
-  readonly tone: SourceStatusTone;
-  readonly iconKind: SourceStatusIconKind;
-  readonly sublabel: string;
-}
-
-function formatRecordCount(count: number, locale: Locale): string {
-  const num = formatCount(count, locale);
-  if (locale === "en") {
-    return `${num} ${count === 1 ? "record" : "records"}`;
-  }
-  return `${num} kayıt`;
-}
-
-function formatRadarSublabel(radar: RadarSummaryDTO, locale: Locale): string {
-  const memberNum = formatCount(radar.member_count, locale);
-  const countPart =
-    locale === "en"
-      ? `${memberNum} ${radar.member_count === 1 ? "source" : "sources"}`
-      : `${memberNum} kaynak`;
-  const isPaused = radar.status === "paused" || !radar.enabled;
-  if (isPaused) {
-    return `${countPart} · ${locale === "en" ? "Paused" : "Duraklatıldı"}`;
-  }
-  if (radar.batch_running) {
-    return `${countPart} · ${locale === "en" ? "Checking…" : "Kontrol sürüyor"}`;
-  }
-  if (radar.unread_alert_count > 0) {
-    const unreadNum = formatCount(radar.unread_alert_count, locale);
-    return locale === "en"
-      ? `${countPart} · ${unreadNum} new ${radar.unread_alert_count === 1 ? "alert" : "alerts"}`
-      : `${countPart} · ${unreadNum} yeni uyarı`;
-  }
-  return countPart;
-}
-
-function appendScheduleSuffix(
-  baseSublabel: string,
-  source: SourceSummaryDTO,
-  locale: Locale,
-): string {
-  if (!source.schedule_enabled) {
-    return baseSublabel;
-  }
-  const intervalLabel = formatScheduleInterval(
-    source.schedule_interval_s,
-    locale,
-  );
-  if (intervalLabel === "—") {
-    return baseSublabel;
-  }
-  return locale === "en"
-    ? `${baseSublabel} · Every ${intervalLabel}`
-    : `${baseSublabel} · Her ${intervalLabel}`;
-}
-
-function getSourceSidebarMeta(
-  source: SourceSummaryDTO,
-  locale: Locale,
-): SourceSidebarMeta {
-  const staleSuffix = locale === "en" ? "stale" : "bayat";
-  if (source.graduation_state === "exploring") {
-    const label =
-      getGraduationBadgeLabelTr(source, locale) ??
-      (locale === "en" ? "Pending inspection" : "İnceleme bekleniyor");
-    if (source.latest_explore_state === "awaiting_approval") {
-      return {
-        tone: "attention",
-        iconKind: "mark-dot",
-        sublabel: label,
-      };
-    }
-    if (source.latest_explore_state === "running") {
-      return {
-        tone: "info",
-        iconKind: "compass",
-        sublabel: label,
-      };
-    }
-    if (source.latest_explore_state === "failed") {
-      return {
-        tone: "bad",
-        iconKind: "octagon",
-        sublabel: label,
-      };
-    }
-    if (
-      source.active_spec_version !== null &&
-      source.active_spec_version !== undefined
-    ) {
-      return {
-        tone: "warn",
-        iconKind: "triangle",
-        sublabel: label,
-      };
-    }
-    return {
-      tone: "idle",
-      iconKind: "compass",
-      sublabel: label,
-    };
-  }
-
-  if (source.health_state === "needs_attention") {
-    return {
-      tone: "bad",
-      iconKind: "octagon",
-      sublabel: getHealthLabelTr("needs_attention", locale),
-    };
-  }
-
-  if (source.health_state === "suspect") {
-    const label = getHealthLabelTr("suspect", locale);
-    return {
-      tone: "warn",
-      iconKind: "triangle",
-      sublabel: source.is_stale ? `${label} · ${staleSuffix}` : label,
-    };
-  }
-
-  if (source.health_state !== "healthy") {
-    const label = getHealthLabelTr(source.health_state, locale);
-    return {
-      tone: "warn",
-      iconKind: "triangle",
-      sublabel: source.is_stale ? `${label} · ${staleSuffix}` : label,
-    };
-  }
-
-  if (source.last_run_status === "sandbox_unavailable") {
-    const hasKnownRecords =
-      source.baseline_established || source.active_record_count > 0;
-    const isBrowserTier = source.fetch_tier === "browser";
-    const sbLabel = isBrowserTier
-      ? locale === "en"
-        ? "Browser unavailable"
-        : "Tarayıcı erişilemiyor"
-      : locale === "en"
-        ? "Sandbox unavailable"
-        : "Sandbox erişilemiyor";
-    return {
-      tone: "warn",
-      iconKind: "triangle",
-      sublabel: hasKnownRecords
-        ? `${sbLabel} · ${formatRecordCount(source.active_record_count, locale)}`
-        : sbLabel,
-    };
-  }
-
-  if (
-    source.last_run_status === "fetch_error" ||
-    source.last_run_status === "interrupted"
-  ) {
-    const hasKnownRecords =
-      source.baseline_established || source.active_record_count > 0;
-    const failureLabel =
-      source.last_run_status === "fetch_error" &&
-      source.consecutive_fetch_errors > 0
-        ? locale === "en"
-          ? `Fetch error (${formatCount(source.consecutive_fetch_errors, locale)})`
-          : `Erişim hatası (${formatCount(source.consecutive_fetch_errors, locale)})`
-        : locale === "en"
-          ? "Check failed"
-          : "Kontrol başarısız";
-    return {
-      tone: "warn",
-      iconKind: "triangle",
-      sublabel: hasKnownRecords
-        ? `${failureLabel} · ${formatRecordCount(source.active_record_count, locale)}`
-        : failureLabel,
-    };
-  }
-
-  if (source.graduation_state === "probation") {
-    const probLabel =
-      getGraduationBadgeLabelTr(source, locale) ??
-      `${locale === "en" ? "Verifying" : "Doğrulama"} ${source.probation_verified_runs}/${source.probation_required_runs}`;
-    const isPreFirstRunProbation =
-      !source.baseline_established &&
-      (source.last_run_at === null || source.last_run_at === undefined) &&
-      source.active_record_count === 0;
-    const baseSublabel = isPreFirstRunProbation
-      ? probLabel
-      : `${probLabel} · ${formatRecordCount(source.active_record_count, locale)}`;
-    return {
-      tone: "info",
-      iconKind: "shield",
-      sublabel: appendScheduleSuffix(baseSublabel, source, locale),
-    };
-  }
-
-  if (
-    !source.baseline_established &&
-    (source.last_run_at === null || source.last_run_at === undefined)
-  ) {
-    return {
-      tone: "idle",
-      iconKind: "clock",
-      sublabel: appendScheduleSuffix(
-        locale === "en" ? "Not checked yet" : "Henüz kontrol edilmedi",
-        source,
-        locale,
-      ),
-    };
-  }
-
-  return {
-    tone: "ok",
-    iconKind: "check",
-    sublabel: appendScheduleSuffix(
-      formatRecordCount(source.active_record_count, locale),
-      source,
-      locale,
-    ),
-  };
-}
-
-function renderStatusIcon(iconKind: SourceStatusIconKind): ReactNode {
-  switch (iconKind) {
-    case "check":
-      return <CheckCircleIcon />;
-    case "triangle":
-      return <AlertTriangleIcon />;
-    case "octagon":
-      return <AlertOctagonIcon />;
-    case "clock":
-      return <ClockIcon />;
-    case "compass":
-      return <CompassIcon />;
-    case "shield":
-      return <ShieldCheckIcon />;
-    case "mark-dot":
-      return <span className="grad-dot" aria-hidden="true" />;
-  }
-}
-
 function getConnectionClassName(sseStatus: ConnectionStatus): string {
   switch (sseStatus) {
     case "connected":
@@ -333,6 +77,13 @@ function renderConnectionGlyph(sseStatus: ConnectionStatus): ReactNode {
     case "disconnected":
       return <WifiOffIcon />;
   }
+}
+
+/** Rows of the open menu in reading order; the add buttons below are reached with Tab. */
+function getMenuRows(menu: HTMLElement | null): readonly HTMLButtonElement[] {
+  return menu === null
+    ? []
+    : Array.from(menu.querySelectorAll<HTMLButtonElement>("button[data-nav-row]"));
 }
 
 export function AppShell({
@@ -357,21 +108,14 @@ export function AppShell({
 }: AppShellProps) {
   const { locale, tx } = useLocale();
   const [isSwitcherOpen, setIsSwitcherOpen] = useState(false);
-  const listboxId = useId();
-  const radarsListboxId = useId();
-  const radarsLabelId = useId();
+  const menuId = useId();
 
   const switcherRef = useRef<HTMLDivElement | null>(null);
   const switchButtonRef = useRef<HTMLButtonElement | null>(null);
   const addButtonRef = useRef<HTMLButtonElement | null>(null);
-  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const radarOptionRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const pendingFocusTargetRef = useRef<
-    | { readonly kind: "radar"; readonly index: number }
-    | { readonly kind: "source"; readonly index: number }
-    | { readonly kind: "add" }
-    | null
-  >(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  /** Set while the menu is being opened with an arrow key: which end takes the focus. */
+  const pendingFocusRef = useRef<"first" | "last" | null>(null);
 
   const resolvedView: AppShellView =
     activeView ?? (isCreatingSource ? "create-source" : "source");
@@ -401,6 +145,32 @@ export function AppShell({
     selectedRadarId !== null
       ? (radars.find((radar) => radar.radar_id === selectedRadarId) ?? null)
       : null;
+
+  const currentSourceId = resolvedView === "source" ? selectedSourceId : null;
+  const currentRadarId = resolvedView === "radar" ? selectedRadarId : null;
+  const ungroupedSources = getUngroupedSources(sources, radars);
+  const homeRadarId =
+    currentRadarId ?? (resolvedView === "source" ? (activeSource?.radar_id ?? null) : null);
+  const [openRadarId, setOpenRadarId] = useState<string | null>(homeRadarId);
+
+  // The group of the page being looked at opens by itself; any other choice is the user's.
+  useEffect(() => {
+    if (homeRadarId !== null) {
+      setOpenRadarId(homeRadarId);
+    }
+  }, [homeRadarId]);
+
+  const toggleRadar = useCallback((radarId: string): void => {
+    setOpenRadarId((current) => (current === radarId ? null : radarId));
+  }, []);
+
+  const handleSelectRadar = useCallback(
+    (radarId: string): void => {
+      setOpenRadarId(radarId);
+      onSelectRadar?.(radarId);
+    },
+    [onSelectRadar],
+  );
 
   const mobileSwitchLabel = (() => {
     switch (resolvedView) {
@@ -438,11 +208,20 @@ export function AppShell({
   }, [sseStatus, connectionLabel, locale]);
 
   const closeSwitcher = useCallback((restoreFocus: boolean): void => {
-    pendingFocusTargetRef.current = null;
+    pendingFocusRef.current = null;
     setIsSwitcherOpen(false);
     if (restoreFocus) {
       switchButtonRef.current?.focus();
     }
+  }, []);
+
+  /** The current page's row, else the first or last one; without rows, the add button. */
+  const focusMenuRow = useCallback((end: "first" | "last"): void => {
+    const rows = getMenuRows(menuRef.current);
+    const row =
+      rows.find((node) => node.getAttribute("aria-current") === "page") ??
+      rows.at(end === "first" ? 0 : -1);
+    (row ?? addButtonRef.current)?.focus();
   }, []);
 
   useEffect(() => {
@@ -450,16 +229,10 @@ export function AppShell({
       return;
     }
 
-    const pendingTarget = pendingFocusTargetRef.current;
-    if (pendingTarget !== null) {
-      pendingFocusTargetRef.current = null;
-      if (pendingTarget.kind === "radar") {
-        radarOptionRefs.current[pendingTarget.index]?.focus();
-      } else if (pendingTarget.kind === "source") {
-        optionRefs.current[pendingTarget.index]?.focus();
-      } else {
-        addButtonRef.current?.focus();
-      }
+    const pendingEnd = pendingFocusRef.current;
+    if (pendingEnd !== null) {
+      pendingFocusRef.current = null;
+      focusMenuRow(pendingEnd);
     }
 
     const handleKeyDown = (event: globalThis.KeyboardEvent): void => {
@@ -491,7 +264,7 @@ export function AppShell({
       document.removeEventListener("click", handleOutsideEvent);
       document.removeEventListener("focusin", handleOutsideEvent);
     };
-  }, [isSwitcherOpen, closeSwitcher]);
+  }, [isSwitcherOpen, closeSwitcher, focusMenuRow]);
 
   const handleMobileSelect = useCallback(
     (sourceId: string): void => {
@@ -503,10 +276,10 @@ export function AppShell({
 
   const handleMobileSelectRadar = useCallback(
     (radarId: string): void => {
-      onSelectRadar?.(radarId);
+      handleSelectRadar(radarId);
       closeSwitcher(true);
     },
-    [onSelectRadar, closeSwitcher],
+    [handleSelectRadar, closeSwitcher],
   );
 
   const handleMobileStartCreate = useCallback((): void => {
@@ -529,172 +302,146 @@ export function AppShell({
     onOpenActions?.();
   }, [onOpenActions]);
 
-  const handleRadarListboxKeyDown = useCallback(
-    (event: KeyboardEvent<HTMLDivElement>): void => {
-      if (
-        event.key !== "ArrowDown" &&
-        event.key !== "ArrowUp" &&
-        event.key !== "Home" &&
-        event.key !== "End"
-      ) {
+  const handleMenuKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>): void => {
+    const rows = getMenuRows(menuRef.current);
+    const index = rows.findIndex((node) => node === document.activeElement);
+    let next: number;
+    switch (event.key) {
+      case "ArrowDown":
+        next = (index + 1) % rows.length;
+        break;
+      case "ArrowUp":
+        next = index <= 0 ? rows.length - 1 : index - 1;
+        break;
+      case "Home":
+        next = 0;
+        break;
+      case "End":
+        next = rows.length - 1;
+        break;
+      default:
         return;
-      }
-
-      const buttons = radarOptionRefs.current
-        .slice(0, radars.length)
-        .filter((node): node is HTMLButtonElement => node !== null);
-
-      if (buttons.length === 0) {
-        return;
-      }
-
+    }
+    if (rows.length > 0) {
       event.preventDefault();
-      const currentIndex = buttons.findIndex(
-        (node) => node === document.activeElement,
-      );
-
-      let nextIndex: number;
-      switch (event.key) {
-        case "ArrowDown":
-          nextIndex = currentIndex < 0 ? 0 : (currentIndex + 1) % buttons.length;
-          break;
-        case "ArrowUp":
-          nextIndex =
-            currentIndex <= 0 ? buttons.length - 1 : currentIndex - 1;
-          break;
-        case "Home":
-          nextIndex = 0;
-          break;
-        case "End":
-          nextIndex = buttons.length - 1;
-          break;
-      }
-
-      buttons[nextIndex]?.focus();
-    },
-    [radars.length],
-  );
+      rows[next]?.focus();
+    }
+  }, []);
 
   const handleSwitchKeyDown = useCallback(
     (event: KeyboardEvent<HTMLButtonElement>): void => {
       if (event.key !== "ArrowDown" && event.key !== "ArrowUp") {
         return;
       }
-
-      const shouldFocusRadar =
-        radars.length > 0 &&
-        (resolvedView === "radar" || sources.length === 0);
-
-      if (shouldFocusRadar) {
-        event.preventDefault();
-        const activeIndex = radars.findIndex(
-          (radar) => radar.radar_id === selectedRadarId,
-        );
-        const targetIndex =
-          activeIndex >= 0
-            ? activeIndex
-            : event.key === "ArrowUp"
-              ? radars.length - 1
-              : 0;
-        if (isSwitcherOpen) {
-          radarOptionRefs.current[targetIndex]?.focus();
-          return;
-        }
-        pendingFocusTargetRef.current = { kind: "radar", index: targetIndex };
-        setIsSwitcherOpen(true);
+      if (sources.length === 0 && radars.length === 0 && onStartCreate === undefined) {
         return;
       }
-
-      if (sources.length === 0) {
-        if (onStartCreate === undefined) {
-          return;
-        }
-        event.preventDefault();
-        if (isSwitcherOpen) {
-          addButtonRef.current?.focus();
-          return;
-        }
-        pendingFocusTargetRef.current = { kind: "add" };
-        setIsSwitcherOpen(true);
-        return;
-      }
-
       event.preventDefault();
-      const activeIndex = sources.findIndex(
-        (source) => source.source_id === selectedSourceId,
-      );
-      const targetIndex =
-        activeIndex >= 0
-          ? activeIndex
-          : event.key === "ArrowUp"
-            ? sources.length - 1
-            : 0;
+      const end = event.key === "ArrowUp" ? "last" : "first";
       if (isSwitcherOpen) {
-        const optionButton = optionRefs.current[targetIndex];
-        if (optionButton !== null && optionButton !== undefined) {
-          optionButton.focus();
-        }
+        focusMenuRow(end);
         return;
       }
-      pendingFocusTargetRef.current = { kind: "source", index: targetIndex };
+      pendingFocusRef.current = end;
       setIsSwitcherOpen(true);
     },
-    [
-      isSwitcherOpen,
-      radars,
-      resolvedView,
-      selectedRadarId,
-      sources,
-      selectedSourceId,
-      onStartCreate,
-    ],
+    [isSwitcherOpen, radars.length, sources.length, onStartCreate, focusMenuRow],
   );
 
-  const handleListboxKeyDown = useCallback(
-    (event: KeyboardEvent<HTMLDivElement>): void => {
-      if (
-        event.key !== "ArrowDown" &&
-        event.key !== "ArrowUp" &&
-        event.key !== "Home" &&
-        event.key !== "End"
-      ) {
-        return;
-      }
+  const sourcesLabel =
+    radars.length > 0 && ungroupedSources.length > 0
+      ? tx("Grupsuz", "Ungrouped")
+      : tx("Kaynaklar", "Sources");
+  const showSourcesSection = sources.length === 0 || ungroupedSources.length > 0;
 
-      const buttons = optionRefs.current
-        .slice(0, sources.length)
-        .filter((node): node is HTMLButtonElement => node !== null);
-
-      if (buttons.length === 0) {
-        return;
-      }
-
-      event.preventDefault();
-      const currentIndex = buttons.findIndex(
-        (node) => node === document.activeElement,
-      );
-
-      let nextIndex: number;
-      switch (event.key) {
-        case "ArrowDown":
-          nextIndex = currentIndex < 0 ? 0 : (currentIndex + 1) % buttons.length;
-          break;
-        case "ArrowUp":
-          nextIndex =
-            currentIndex <= 0 ? buttons.length - 1 : currentIndex - 1;
-          break;
-        case "Home":
-          nextIndex = 0;
-          break;
-        case "End":
-          nextIndex = buttons.length - 1;
-          break;
-      }
-
-      buttons[nextIndex]?.focus();
-    },
-    [sources.length],
+  const renderSourceList = (onSelect: (sourceId: string) => void): ReactNode => (
+    <nav className="nav" aria-label={tx("İzlenen kaynaklar", "Watched sources")}>
+      {sources.length === 0 ? (
+        <p className="nav-empty">{tx("Henüz kaynak yok", "No sources yet")}</p>
+      ) : (
+        <SourceList
+          sources={ungroupedSources}
+          currentSourceId={currentSourceId}
+          onSelectSource={onSelect}
+        />
+      )}
+    </nav>
   );
+
+  const renderGroupTree = (
+    onSelectGroup: (radarId: string) => void,
+    onSelect: (sourceId: string) => void,
+  ): ReactNode => (
+    <nav className="nav nav--radars" aria-label={tx("Gruplar", "Groups")}>
+      {radars.length === 0 ? (
+        <p className="nav-empty">{tx("Henüz grup yok", "No groups yet")}</p>
+      ) : (
+        <GroupTree
+          radars={radars}
+          sources={sources}
+          currentRadarId={currentRadarId}
+          currentSourceId={currentSourceId}
+          openRadarId={openRadarId}
+          onToggleRadar={toggleRadar}
+          onSelectRadar={onSelectGroup}
+          onSelectSource={onSelect}
+        />
+      )}
+    </nav>
+  );
+
+  const addSourceButton = (isRow: boolean): ReactNode =>
+    onStartCreate !== undefined ? (
+      <button
+        type="button"
+        className={[
+          "nav-add",
+          isRow ? "nav-add--row" : "",
+          resolvedView === "create-source" ? "is-active" : "",
+        ]
+          .filter(Boolean)
+          .join(" ")}
+        aria-current={resolvedView === "create-source" ? "page" : undefined}
+        aria-label={tx("Kaynak ekle", "Add source")}
+        onClick={onStartCreate}
+      >
+        <PlusIcon />
+        <span>{isRow ? tx("Kaynak ekle", "Add source") : tx("Ekle", "Add")}</span>
+      </button>
+    ) : null;
+
+  const sourcesSection = showSourcesSection ? (
+    <div className="sidebar-section">
+      <div className="nav-head">
+        <p className="nav-label">{sourcesLabel}</p>
+        {addSourceButton(false)}
+      </div>
+      {renderSourceList(onSelectSource)}
+    </div>
+  ) : (
+    addSourceButton(true)
+  );
+
+  const groupsSection = showRadarsSection ? (
+    <div className="sidebar-section sidebar-section--radars">
+      <div className="nav-head">
+        <p className="nav-label">{tx("Gruplar", "Groups")}</p>
+        {onOpenCreateRadar !== undefined ? (
+          <button
+            type="button"
+            className={resolvedView === "create-radar" ? "nav-add is-active" : "nav-add"}
+            aria-current={resolvedView === "create-radar" ? "page" : undefined}
+            aria-label={tx("Grup ekle", "Add group")}
+            onClick={onOpenCreateRadar}
+          >
+            <PlusIcon />
+            <span>{tx("Ekle", "Add")}</span>
+          </button>
+        ) : null}
+      </div>
+      {renderGroupTree(handleSelectRadar, onSelectSource)}
+    </div>
+  ) : null;
 
   return (
     <>
@@ -772,147 +519,9 @@ export function AppShell({
             </nav>
           ) : null}
 
-          <div className="nav-head">
-            <p className="nav-label">{tx("Kaynaklar", "Sources")}</p>
-            {onStartCreate !== undefined ? (
-              <button
-                type="button"
-                className={
-                  resolvedView === "create-source" ? "nav-add is-active" : "nav-add"
-                }
-                aria-current={resolvedView === "create-source" ? "page" : undefined}
-                aria-label={tx("Kaynak ekle", "Add source")}
-                onClick={onStartCreate}
-              >
-                <PlusIcon />
-                <span>{tx("Ekle", "Add")}</span>
-              </button>
-            ) : null}
-          </div>
-
-          <nav className="nav" aria-label={tx("İzlenen kaynaklar", "Watched sources")}>
-            {sources.length === 0 ? (
-              <p className="nav-empty">
-                {tx("Henüz kaynak yok", "No sources yet")}
-              </p>
-            ) : (
-              sources.map((source) => {
-                const isSelected =
-                  resolvedView === "source" &&
-                  source.source_id === selectedSourceId;
-                const meta = getSourceSidebarMeta(source, locale);
-
-                return (
-                  <button
-                    key={source.source_id}
-                    type="button"
-                    className="nav-item"
-                    aria-current={isSelected ? "page" : undefined}
-                    onClick={() => onSelectSource(source.source_id)}
-                  >
-                    <span className={meta.tone}>
-                      {renderStatusIcon(meta.iconKind)}
-                      {meta.tone === "ok" ? (
-                        <span className="sr-only">{getHealthLabelTr("healthy", locale)}</span>
-                      ) : null}
-                    </span>
-                    <span className="nav-item-text">
-                      <span className="nm">{source.name}</span>
-                      <span
-                        className={
-                          meta.tone === "attention"
-                            ? "mt mt--attention num"
-                            : "mt num"
-                        }
-                      >
-                        {meta.sublabel}
-                      </span>
-                    </span>
-                  </button>
-                );
-              })
-            )}
-          </nav>
-
-          {showRadarsSection ? (
-            <div className="sidebar-section sidebar-section--radars">
-              <div className="nav-head">
-                <p className="nav-label">{tx("Gruplar", "Groups")}</p>
-                {onOpenCreateRadar !== undefined ? (
-                  <button
-                    type="button"
-                    className={
-                      resolvedView === "create-radar" ? "nav-add is-active" : "nav-add"
-                    }
-                    aria-current={resolvedView === "create-radar" ? "page" : undefined}
-                    aria-label={tx("Grup ekle", "Add group")}
-                    onClick={onOpenCreateRadar}
-                  >
-                    <PlusIcon />
-                    <span>{tx("Ekle", "Add")}</span>
-                  </button>
-                ) : null}
-              </div>
-
-              <nav
-                className="nav nav--radars"
-                aria-label={tx("Gruplar", "Groups")}
-              >
-                {radars.length === 0 ? (
-                  <p className="nav-empty">
-                    {tx("Henüz grup yok", "No groups yet")}
-                  </p>
-                ) : (
-                  radars.map((radar) => {
-                    const isSelected =
-                      resolvedView === "radar" &&
-                      radar.radar_id === selectedRadarId;
-                    const isPaused = radar.status === "paused" || !radar.enabled;
-                    const hasUnread = radar.unread_alert_count > 0;
-                    const sublabel = formatRadarSublabel(radar, locale);
-
-                    return (
-                      <button
-                        key={radar.radar_id}
-                        type="button"
-                        className="nav-item nav-item--radar"
-                        aria-current={isSelected ? "page" : undefined}
-                        onClick={() => onSelectRadar?.(radar.radar_id)}
-                      >
-                        <span
-                          className={
-                            isPaused ? "idle" : hasUnread ? "attention" : "info"
-                          }
-                        >
-                          <RadarIcon />
-                        </span>
-                        <span className="nav-item-text">
-                          <span className="nm-row">
-                            <span className="nm">{radar.name}</span>
-                            {hasUnread ? (
-                              <span
-                                className="radar-unread-dot"
-                                aria-hidden="true"
-                              />
-                            ) : null}
-                          </span>
-                          <span
-                            className={
-                              hasUnread && !isPaused
-                                ? "mt mt--attention num"
-                                : "mt num"
-                            }
-                          >
-                            {sublabel}
-                          </span>
-                        </span>
-                      </button>
-                    );
-                  })
-                )}
-              </nav>
-            </div>
-          ) : null}
+          {/* Groups lead once there are any; until then the sources do. */}
+          {radars.length > 0 ? groupsSection : sourcesSection}
+          {radars.length > 0 ? sourcesSection : groupsSection}
 
           <div className="sidebar-foot">
             {onOpenSettings !== undefined ? (
@@ -958,15 +567,8 @@ export function AppShell({
                 ref={switchButtonRef}
                 type="button"
                 className="switch"
-                aria-haspopup="listbox"
                 aria-expanded={isSwitcherOpen}
-                aria-controls={
-                  isSwitcherOpen
-                    ? radars.length > 0
-                      ? `${radarsListboxId} ${listboxId}`
-                      : listboxId
-                    : undefined
-                }
+                aria-controls={isSwitcherOpen ? menuId : undefined}
                 onClick={() => setIsSwitcherOpen((open) => !open)}
                 onKeyDown={handleSwitchKeyDown}
               >
@@ -975,138 +577,17 @@ export function AppShell({
               </button>
 
               {isSwitcherOpen ? (
-                <div className="mbar-menu">
+                <div ref={menuRef} id={menuId} className="mbar-menu" onKeyDown={handleMenuKeyDown}>
                   {radars.length > 0 ? (
                     <>
-                      <p id={radarsLabelId} className="mbar-section-label">
-                        {tx("Gruplar", "Groups")}
-                      </p>
-                      <div
-                        id={radarsListboxId}
-                        role="listbox"
-                        aria-labelledby={radarsLabelId}
-                        className="mbar-listbox"
-                        onKeyDown={handleRadarListboxKeyDown}
-                      >
-                        {radars.map((radar, index) => {
-                          const isSelected =
-                            resolvedView === "radar" &&
-                            radar.radar_id === selectedRadarId;
-                          const isPaused =
-                            radar.status === "paused" || !radar.enabled;
-                          const hasUnread = radar.unread_alert_count > 0;
-
-                          return (
-                            <button
-                              key={radar.radar_id}
-                              ref={(node) => {
-                                radarOptionRefs.current[index] = node;
-                              }}
-                              type="button"
-                              role="option"
-                              aria-selected={isSelected}
-                              className="mbar-option"
-                              onClick={() =>
-                                handleMobileSelectRadar(radar.radar_id)
-                              }
-                            >
-                              <span
-                                className={
-                                  isPaused
-                                    ? "idle"
-                                    : hasUnread
-                                      ? "attention"
-                                      : "info"
-                                }
-                              >
-                                <RadarIcon />
-                              </span>
-                              <span className="mbar-option-text">
-                                <span className="nm-row">
-                                  <span className="nm">{radar.name}</span>
-                                  {hasUnread ? (
-                                    <span
-                                      className="radar-unread-dot"
-                                      aria-hidden="true"
-                                    />
-                                  ) : null}
-                                </span>
-                                <span
-                                  className={
-                                    hasUnread && !isPaused
-                                      ? "mt mt--attention num"
-                                      : "mt num"
-                                  }
-                                >
-                                  {formatRadarSublabel(radar, locale)}
-                                </span>
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <p className="mbar-section-label mbar-section-label--sources">
-                        {tx("Kaynaklar", "Sources")}
-                      </p>
+                      <p className="mbar-section-label">{tx("Gruplar", "Groups")}</p>
+                      {renderGroupTree(handleMobileSelectRadar, handleMobileSelect)}
                     </>
                   ) : null}
-
-                  {sources.length === 0 ? (
-                    <div
-                      id={listboxId}
-                      role="region"
-                      aria-label={tx("İzlenen kaynaklar", "Watched sources")}
-                    >
-                      <p className="mbar-menu-empty">
-                        {tx("Henüz kaynak yok", "No sources yet")}
-                      </p>
-                    </div>
-                  ) : (
-                    <div
-                      id={listboxId}
-                      role="listbox"
-                      aria-label={tx("İzlenen kaynaklar", "Watched sources")}
-                      className="mbar-listbox"
-                      onKeyDown={handleListboxKeyDown}
-                    >
-                      {sources.map((source, index) => {
-                        const isSelected =
-                          resolvedView === "source" &&
-                          source.source_id === selectedSourceId;
-                        const meta = getSourceSidebarMeta(source, locale);
-
-                        return (
-                          <button
-                            key={source.source_id}
-                            ref={(node) => {
-                              optionRefs.current[index] = node;
-                            }}
-                            type="button"
-                            role="option"
-                            aria-selected={isSelected}
-                            className="mbar-option"
-                            onClick={() => handleMobileSelect(source.source_id)}
-                          >
-                            <span className={meta.tone}>
-                              {renderStatusIcon(meta.iconKind)}
-                            </span>
-                            <span className="mbar-option-text">
-                              <span className="nm">{source.name}</span>
-                              <span
-                                className={
-                                  meta.tone === "attention"
-                                    ? "mt mt--attention num"
-                                    : "mt num"
-                                }
-                              >
-                                {meta.sublabel}
-                              </span>
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
+                  {radars.length > 0 && showSourcesSection ? (
+                    <p className="mbar-section-label mbar-section-label--sources">{sourcesLabel}</p>
+                  ) : null}
+                  {showSourcesSection ? renderSourceList(handleMobileSelect) : null}
 
                   {onOpenCreateRadar !== undefined ||
                   onStartCreate !== undefined ||

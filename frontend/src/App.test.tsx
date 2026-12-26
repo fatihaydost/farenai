@@ -3521,7 +3521,7 @@ describe("App M3 Radars, Analyst Briefs, Web Alerts, Schedule & Feedback integra
     });
     expect(createdRadars).toHaveLength(1);
     expect(
-      within(sidebar).getByRole("button", { name: /Burs Radarı/ }),
+      within(sidebar).getByRole("button", { name: /Burs Radarı\s*\d/ }),
     ).toHaveAttribute("aria-current", "page");
 
     // Step 2: Trigger 202 Radar batch run
@@ -3704,7 +3704,7 @@ describe("App M3 Radars, Analyst Briefs, Web Alerts, Schedule & Feedback integra
     });
 
     // Step 7: Navigate back to Radar -> two-step D3 delete navigates cleanly back to source view
-    fireEvent.click(within(sidebar).getByRole("button", { name: /Burs Radarı/ }));
+    fireEvent.click(within(sidebar).getByRole("button", { name: /Burs Radarı\s*\d/ }));
     await waitFor(() => {
       expect(
         screen.getByRole("heading", { level: 1, name: "Burs Radarı" }),
@@ -3926,7 +3926,7 @@ describe("App M3 Radars, Analyst Briefs, Web Alerts, Schedule & Feedback integra
       ).toHaveTextContent("Geri bildirim kaydedilemedi");
     });
 
-    fireEvent.click(within(sidebar).getByRole("button", { name: /Burs Radarı/ }));
+    fireEvent.click(within(sidebar).getByRole("button", { name: /Burs Radarı\s*\d/ }));
     await waitFor(() => {
       expect(
         screen.getByRole("heading", { level: 1, name: "Burs Radarı" }),
@@ -4636,7 +4636,7 @@ describe("Static CSS & Component Hygiene Audit", () => {
     expect(css).toContain(".topbar-alerts");
     expect(css).toContain(".topbar-alerts-badge");
     expect(css).toContain(".mbar-alerts");
-    expect(css).toContain(".radar-unread-dot");
+    expect(css).toContain(".nav-count--new");
     expect(css).toContain(".schedule-bar");
     expect(css).toContain(".brief-card");
     expect(css).toContain(".feedback-controls");
@@ -4666,7 +4666,7 @@ describe("Static CSS & Component Hygiene Audit", () => {
     expect(css).toMatch(/\.state-banner-body\s*\{[^}]*flex\s*:\s*1\s+1\s+0%/);
     // 4. Dark-mode mobile menu option highlight contrasts against var(--surface)
     expect(css).toMatch(
-      /\.mbar-option:hover,\s*\.mbar-option\[aria-selected="true"\]\s*\{[^}]*background-color\s*:\s*var\(--surface-alt\)/,
+      /\.mbar-menu \.nav-item:hover,\s*\.mbar-menu \.nav-item\[aria-current="page"\]\s*\{[^}]*background-color\s*:\s*var\(--surface-alt\)/,
     );
     // 5. Mobile segmented filter uses proportional flex instead of squeezing 3 equal grid columns
     const mobileBlock = css.split(/@media\s*\(\s*max-width\s*:\s*720px\s*\)/)[1] ?? "";

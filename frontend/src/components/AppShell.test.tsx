@@ -131,6 +131,19 @@ const MULTI_SOURCES: readonly SourceSummaryDTO[] = [
   }),
 ];
 
+/** The phone menu; the sidebar next to it carries the same navs in jsdom. */
+function getMenu(): HTMLElement {
+  const menu = document.querySelector<HTMLElement>(".mbar-menu");
+  if (menu === null) {
+    throw new Error("Expected the menu to be open");
+  }
+  return menu;
+}
+
+function isMenuOpen(): boolean {
+  return document.querySelector(".mbar-menu") !== null;
+}
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
@@ -475,21 +488,20 @@ describe("AppShell", () => {
     if (switchBtn === null) {
       throw new Error("Expected mobile switch button");
     }
-    expect(switchBtn).toHaveAttribute("aria-haspopup", "listbox");
     expect(switchBtn).toHaveAttribute("aria-expanded", "false");
     expect(switchBtn).toHaveTextContent("Burs duyuruları");
-    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(isMenuOpen()).toBe(false);
 
     // Open switcher
     fireEvent.click(switchBtn);
     expect(switchBtn).toHaveAttribute("aria-expanded", "true");
-    const listbox = screen.getByRole("listbox", { name: "İzlenen kaynaklar" });
-    expect(switchBtn).toHaveAttribute("aria-controls", listbox.id);
+    expect(switchBtn).toHaveAttribute("aria-controls", getMenu().id);
 
-    const options = within(listbox).getAllByRole("option");
+    const list = within(getMenu()).getByRole("navigation", { name: "İzlenen kaynaklar" });
+    const options = within(list).getAllByRole("button");
     expect(options).toHaveLength(5);
-    expect(options[0]).toHaveAttribute("aria-selected", "true");
-    expect(options[1]).toHaveAttribute("aria-selected", "false");
+    expect(options[0]).toHaveAttribute("aria-current", "page");
+    expect(options[1]).not.toHaveAttribute("aria-current");
     expect(options[1]).toHaveTextContent("Proje çağrıları");
     expect(options[1]).toHaveTextContent("Şüpheli · bayat");
 
@@ -499,44 +511,44 @@ describe("AppShell", () => {
     }
     expect(onSelectSource).toHaveBeenCalledTimes(1);
     expect(onSelectSource).toHaveBeenCalledWith("src_proje");
-    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(isMenuOpen()).toBe(false);
     expect(switchBtn).toHaveAttribute("aria-expanded", "false");
     expect(document.activeElement).toBe(switchBtn);
 
     // Toggle closed on second click of switch button
     fireEvent.click(switchBtn);
-    expect(screen.getByRole("listbox")).toBeInTheDocument();
+    expect(isMenuOpen()).toBe(true);
     fireEvent.click(switchBtn);
-    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(isMenuOpen()).toBe(false);
     expect(switchBtn).toHaveAttribute("aria-expanded", "false");
 
     // Re-open and close with Escape -> restores focus to trigger
     fireEvent.click(switchBtn);
-    expect(screen.getByRole("listbox")).toBeInTheDocument();
+    expect(isMenuOpen()).toBe(true);
     fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(isMenuOpen()).toBe(false);
     expect(switchBtn).toHaveAttribute("aria-expanded", "false");
     expect(document.activeElement).toBe(switchBtn);
 
     // Re-open and close with outside mousedown
     fireEvent.click(switchBtn);
-    expect(screen.getByRole("listbox")).toBeInTheDocument();
+    expect(isMenuOpen()).toBe(true);
     fireEvent.mouseDown(screen.getByRole("main"));
-    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(isMenuOpen()).toBe(false);
     expect(switchBtn).toHaveAttribute("aria-expanded", "false");
 
     // Re-open and close with outside click
     fireEvent.click(switchBtn);
-    expect(screen.getByRole("listbox")).toBeInTheDocument();
+    expect(isMenuOpen()).toBe(true);
     fireEvent.click(screen.getByRole("main"));
-    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(isMenuOpen()).toBe(false);
     expect(switchBtn).toHaveAttribute("aria-expanded", "false");
 
     // Re-open and close when keyboard focus moves outside switcher
     fireEvent.click(switchBtn);
-    expect(screen.getByRole("listbox")).toBeInTheDocument();
+    expect(isMenuOpen()).toBe(true);
     fireEvent.focusIn(screen.getByRole("main"));
-    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(isMenuOpen()).toBe(false);
     expect(switchBtn).toHaveAttribute("aria-expanded", "false");
   });
 
@@ -597,8 +609,8 @@ describe("AppShell", () => {
     if (switchBtn !== null) {
       fireEvent.keyDown(switchBtn, { key: "ArrowDown" });
     }
-    const listbox = screen.getByRole("listbox", { name: "İzlenen kaynaklar" });
-    const options = within(listbox).getAllByRole("option");
+    const listbox = within(getMenu()).getByRole("navigation", { name: "İzlenen kaynaklar" });
+    const options = within(listbox).getAllByRole("button");
 
     expect(options[0]).toBeDefined();
     expect(options[1]).toBeDefined();
@@ -642,9 +654,8 @@ describe("AppShell", () => {
     if (switchBtn !== null) {
       fireEvent.click(switchBtn);
     }
-
-    expect(screen.queryByRole("listbox")).toBeNull();
-    const emptyRegion = screen.getByRole("region", { name: "İzlenen kaynaklar" });
+    expect(isMenuOpen()).toBe(true);
+    const emptyRegion = within(getMenu()).getByRole("navigation", { name: "İzlenen kaynaklar" });
     expect(within(emptyRegion).getByText("Henüz kaynak yok")).toBeInTheDocument();
   });
 
@@ -744,16 +755,10 @@ describe("AppShell", () => {
     expect(switchBtn).not.toBeNull();
     fireEvent.click(switchBtn!);
 
-    const listbox = screen.getByRole("listbox", { name: "İzlenen kaynaklar" });
-    expect(switchBtn).toHaveAttribute("aria-controls", listbox.id);
-    // Every direct child of role="listbox" must remain role="option"
-    for (const child of Array.from(listbox.children)) {
-      expect(child).toHaveAttribute("role", "option");
-    }
-
-    const menu = container.querySelector(".mbar-menu");
-    expect(menu).not.toBeNull();
-    const addWrap = menu?.querySelector(".mbar-add-wrap");
+    const menu = getMenu();
+    expect(switchBtn).toHaveAttribute("aria-controls", menu.id);
+    const listbox = within(menu).getByRole("navigation", { name: "İzlenen kaynaklar" });
+    const addWrap = menu.querySelector(".mbar-add-wrap");
     expect(addWrap).not.toBeNull();
     expect(listbox.contains(addWrap!)).toBe(false);
 
@@ -765,7 +770,7 @@ describe("AppShell", () => {
 
     fireEvent.click(mobileAddBtn!);
     expect(onStartCreate).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(isMenuOpen()).toBe(false);
     expect(switchBtn).toHaveAttribute("aria-expanded", "false");
     expect(document.activeElement).toBe(switchBtn);
 
@@ -805,10 +810,9 @@ describe("AppShell", () => {
     );
     const emptySwitchBtn = container.querySelector<HTMLButtonElement>(".mbar button.switch")!;
     fireEvent.keyDown(emptySwitchBtn, { key: "ArrowDown" });
-    expect(screen.queryByRole("listbox")).toBeNull();
-    expect(screen.getByRole("region", { name: "İzlenen kaynaklar" })).toHaveTextContent(
-      "Henüz kaynak yok",
-    );
+    expect(
+      within(getMenu()).getByRole("navigation", { name: "İzlenen kaynaklar" }),
+    ).toHaveTextContent("Henüz kaynak yok");
     const emptyMobileAdd = container.querySelector<HTMLButtonElement>(".mbar-add-wrap button.mbar-add");
     expect(emptyMobileAdd).not.toBeNull();
     expect(document.activeElement).toBe(emptyMobileAdd);
@@ -976,7 +980,7 @@ describe("AppShell", () => {
     expect(btns[8]?.querySelector(".warn svg.i")).not.toBeNull();
   });
 
-  it("renders the Gruplar section below Kaynaklar with + Group ekle, member count, paused/unread indicators, and aria-current='page'", () => {
+  it("renders the Gruplar section above ungrouped sources with + Group ekle, member count, paused/unread indicators, and aria-current='page'", () => {
     const onSelectRadar = vi.fn();
     const onOpenCreateRadar = vi.fn();
     const onSelectSource = vi.fn();
@@ -1020,7 +1024,7 @@ describe("AppShell", () => {
 
     const sidebar = screen.getByRole("complementary", { name: "Gezinme" });
     const labels = Array.from(sidebar.querySelectorAll("p.nav-label"));
-    expect(labels.map((el) => el.textContent)).toEqual(["Kaynaklar", "Gruplar"]);
+    expect(labels.map((el) => el.textContent)).toEqual(["Gruplar", "Grupsuz"]);
 
     const addRadarBtn = within(sidebar).getByRole("button", { name: "Grup ekle" });
     expect(addRadarBtn).toHaveClass("nav-add");
@@ -1032,16 +1036,16 @@ describe("AppShell", () => {
     const radarBtns = within(radarNav).getAllByRole("button");
     expect(radarBtns).toHaveLength(2);
 
-    // Active Radar has aria-current="page", RadarIcon, member count, unread indicator & dot
+    // The active group has aria-current="page"; unread alerts replace its member count
     expect(radarBtns[0]).toHaveAttribute("aria-current", "page");
-    expect(radarBtns[0]?.querySelector("svg.i")).not.toBeNull();
-    expect(radarBtns[0]?.querySelector(".radar-unread-dot")).not.toBeNull();
+    expect(radarBtns[0]?.querySelector(".nav-count--new")).toHaveTextContent("3 yeni");
     expect(radarBtns[0]?.querySelector(".nm")).toHaveTextContent("Burs Radarı");
     expect(radarBtns[0]?.querySelector(".mt")).toHaveTextContent("2 kaynak · 3 yeni uyarı");
 
     // Paused Radar shows Duraklatıldı
     expect(radarBtns[1]).not.toHaveAttribute("aria-current");
-    expect(radarBtns[1]?.querySelector(".radar-unread-dot")).toBeNull();
+    expect(radarBtns[1]?.querySelector(".nav-count--new")).toBeNull();
+    expect(radarBtns[1]?.querySelector(".nav-count")).toHaveTextContent("Duraklatıldı");
     expect(radarBtns[1]?.querySelector(".nm")).toHaveTextContent("Hibe Radarı");
     expect(radarBtns[1]?.querySelector(".mt")).toHaveTextContent("1 kaynak · Duraklatıldı");
 
@@ -1150,7 +1154,7 @@ describe("AppShell", () => {
     expect(mobileBar?.querySelector("button.switch")).toHaveTextContent("Uyarılar");
   });
 
-  it("renders valid mobile switcher ARIA with separate Gruplar & Kaynaklar listboxes and + Group ekle / + Kaynak ekle outside listbox", () => {
+  it("keeps groups, ungrouped sources and the add buttons apart in the phone menu", () => {
     const onSelectRadar = vi.fn();
     const onOpenCreateRadar = vi.fn();
     const onStartCreate = vi.fn();
@@ -1181,19 +1185,14 @@ describe("AppShell", () => {
     expect(switchBtn).toHaveTextContent("Burs Radarı");
     fireEvent.click(switchBtn);
 
-    const radarsListbox = screen.getByRole("listbox", { name: "Gruplar" });
-    const sourcesListbox = screen.getByRole("listbox", { name: "İzlenen kaynaklar" });
+    const radarsListbox = within(getMenu()).getByRole("navigation", { name: "Gruplar" });
+    const sourcesListbox = within(getMenu()).getByRole("navigation", {
+      name: "İzlenen kaynaklar",
+    });
 
-    // Every direct child of BOTH listboxes must strictly have role="option"
-    for (const lb of [radarsListbox, sourcesListbox]) {
-      for (const child of Array.from(lb.children)) {
-        expect(child).toHaveAttribute("role", "option");
-      }
-    }
-
-    const radarOptions = within(radarsListbox).getAllByRole("option");
+    const radarOptions = within(radarsListbox).getAllByRole("button");
     expect(radarOptions).toHaveLength(1);
-    expect(radarOptions[0]).toHaveAttribute("aria-selected", "true");
+    expect(radarOptions[0]).toHaveAttribute("aria-current", "page");
     expect(radarOptions[0]).toHaveTextContent("Burs Radarı");
 
     const addWrap = container.querySelector(".mbar-menu .mbar-add-wrap")!;
@@ -1211,11 +1210,13 @@ describe("AppShell", () => {
 
     fireEvent.click(mobileAddRadar);
     expect(onOpenCreateRadar).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(isMenuOpen()).toBe(false);
 
     // Reopen and select radar option
     fireEvent.click(switchBtn);
-    fireEvent.click(within(screen.getByRole("listbox", { name: "Gruplar" })).getByRole("option"));
+    fireEvent.click(
+      within(within(getMenu()).getByRole("navigation", { name: "Gruplar" })).getByRole("button"),
+    );
     expect(onSelectRadar).toHaveBeenCalledWith("rad_burs");
   });
 
@@ -1284,8 +1285,8 @@ describe("AppShell", () => {
     const switchBtn = container.querySelector<HTMLButtonElement>(".mbar button.switch")!;
     fireEvent.keyDown(switchBtn, { key: "ArrowDown" });
 
-    const radarListbox = screen.getByRole("listbox", { name: "Gruplar" });
-    const radarOptions = within(radarListbox).getAllByRole("option");
+    const radarListbox = within(getMenu()).getByRole("navigation", { name: "Gruplar" });
+    const radarOptions = within(radarListbox).getAllByRole("button");
     expect(document.activeElement).toBe(radarOptions[1]);
 
     // ArrowUp inside radar listbox moves focus to first radar option
@@ -1320,8 +1321,105 @@ describe("AppShell", () => {
     const emptySourcesSwitch = container.querySelector<HTMLButtonElement>(".mbar button.switch")!;
     fireEvent.keyDown(emptySourcesSwitch, { key: "ArrowUp" });
     const emptyRadarOptions = within(
-      screen.getByRole("listbox", { name: "Gruplar" }),
-    ).getAllByRole("option");
+      within(getMenu()).getByRole("navigation", { name: "Gruplar" }),
+    ).getAllByRole("button");
     expect(document.activeElement).toBe(emptyRadarOptions[1]);
+  });
+
+  describe("sources under their groups", () => {
+    const radars: readonly RadarSummaryDTO[] = [
+      makeRadar({ radar_id: "rad_a", name: "Burslar", member_count: 1 }),
+      makeRadar({ radar_id: "rad_b", name: "Sınavlar", member_count: 2 }),
+    ];
+    const grouped: readonly SourceSummaryDTO[] = [
+      makeSource({ source_id: "s1", name: "TÜBİTAK", radar_id: "rad_a" }),
+      makeSource({ source_id: "s2", name: "ÖSYM", radar_id: "rad_b" }),
+      makeSource({
+        source_id: "s3",
+        name: "YÖKDİL",
+        radar_id: "rad_b",
+        health_state: "needs_attention",
+      }),
+    ];
+
+    function show(props: Partial<Parameters<typeof AppShell>[0]> = {}) {
+      return render(
+        <AppShell
+          sources={grouped}
+          selectedSourceId="s1"
+          onSelectSource={vi.fn()}
+          sseStatus="connected"
+          onStartCreate={vi.fn()}
+          activeView="source"
+          radars={radars}
+          onSelectRadar={vi.fn()}
+          onOpenCreateRadar={vi.fn()}
+          {...props}
+        >
+          <div>Body</div>
+        </AppShell>,
+      );
+    }
+    const sidebar = () => screen.getByRole("complementary", { name: "Gezinme" });
+    const toggle = (name: string) =>
+      within(sidebar()).getByRole("button", { name: `${name} grubunun kaynakları` });
+
+    it("opens the group of the current source and only one group at a time", () => {
+      const onSelectRadar = vi.fn();
+      show({ onSelectRadar });
+      expect(within(sidebar()).getByRole("button", { name: /TÜBİTAK/ })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+      expect(within(sidebar()).queryByRole("button", { name: /ÖSYM/ })).toBeNull();
+
+      fireEvent.click(toggle("Sınavlar"));
+      expect(toggle("Sınavlar")).toHaveAttribute("aria-expanded", "true");
+      expect(toggle("Burslar")).toHaveAttribute("aria-expanded", "false");
+      expect(within(sidebar()).getByRole("button", { name: /ÖSYM/ })).toBeInTheDocument();
+      expect(within(sidebar()).queryByRole("button", { name: /TÜBİTAK/ })).toBeNull();
+      // The arrow never leaves the page.
+      expect(onSelectRadar).not.toHaveBeenCalled();
+
+      fireEvent.click(toggle("Sınavlar"));
+      expect(toggle("Sınavlar")).toHaveAttribute("aria-expanded", "false");
+    });
+
+    it("shows on a closed group that one of its sources needs attention", () => {
+      show();
+      expect(sidebar().querySelectorAll('[data-group-trouble="bad"]')).toHaveLength(1);
+      fireEvent.click(toggle("Sınavlar"));
+      expect(sidebar().querySelector("[data-group-trouble]")).toBeNull();
+    });
+
+    it("keeps adding a source possible when every source has a group", () => {
+      const onStartCreate = vi.fn();
+      show({ onStartCreate });
+      expect(within(sidebar()).queryByText("Grupsuz")).toBeNull();
+      fireEvent.click(within(sidebar()).getByRole("button", { name: "Kaynak ekle" }));
+      expect(onStartCreate).toHaveBeenCalledTimes(1);
+    });
+
+    it("lists a source whose group is unknown as ungrouped", () => {
+      show({
+        sources: [...grouped, makeSource({ source_id: "s4", name: "Kayıp", radar_id: "rad_x" })],
+      });
+      expect(within(sidebar()).getByText("Grupsuz")).toBeInTheDocument();
+      const nav = within(sidebar()).getByRole("navigation", { name: "İzlenen kaynaklar" });
+      expect(within(nav).getAllByRole("button")).toHaveLength(1);
+    });
+
+    it("opens another group in the phone menu without closing the menu", () => {
+      const onSelectSource = vi.fn();
+      const { container } = show({ onSelectSource });
+      fireEvent.click(container.querySelector<HTMLButtonElement>(".mbar button.switch")!);
+      fireEvent.click(
+        within(getMenu()).getByRole("button", { name: "Sınavlar grubunun kaynakları" }),
+      );
+      expect(isMenuOpen()).toBe(true);
+      fireEvent.click(within(getMenu()).getByRole("button", { name: /ÖSYM/ }));
+      expect(onSelectSource).toHaveBeenCalledWith("s2");
+      expect(isMenuOpen()).toBe(false);
+    });
   });
 });
