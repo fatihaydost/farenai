@@ -1,11 +1,14 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, type ReactNode } from "react";
 
+import { useMapPanel } from "../hooks/useMapPanel";
 import { useLocale } from "../i18n";
-import { keyAt, lightRows, rowsOf } from "../lib/mapLink";
+import { lightRows, rowsOf, scrollToRow } from "../lib/mapLink";
 import type { RadarMark } from "../lib/radarMarks";
 import { createRadarScene, type RadarBand, type RadarScene } from "../lib/radarScene";
+import { MapLayout } from "./MapLayout";
 
 export interface RecordMapProps {
+  readonly title: string;
   readonly marks: readonly RadarMark[];
   readonly bands: readonly RadarBand[];
   readonly isRunning: boolean;
@@ -20,14 +23,27 @@ export interface RecordMapProps {
  *
  * The drawing is decorative (`aria-hidden`); everything on it is also in the panel.
  */
-export function RecordMap({ marks, bands, isRunning, onShowRecords, children }: RecordMapProps) {
+export function RecordMap({
+  title,
+  marks,
+  bands,
+  isRunning,
+  onShowRecords,
+  children,
+}: RecordMapProps) {
   const { tx } = useLocale();
+  const panel = useMapPanel();
   const stageRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const paneRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<RadarScene | null>(null);
   const showRef = useRef(onShowRecords);
-  showRef.current = onShowRecords;
+  showRef.current = () => {
+    if (!panel.isOpen) {
+      panel.setOpen(true);
+    }
+    onShowRecords();
+  };
 
   const changedLabel = tx("Değişti", "Changed");
   const addedLabel = tx("Yeni", "New");
@@ -44,7 +60,9 @@ export function RecordMap({ marks, bands, isRunning, onShowRecords, children }: 
       requestAnimationFrame(() => {
         const row = rowsOf(pane, key).find((item) => item.getClientRects().length > 0);
         const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-        row?.scrollIntoView({ block: "center", behavior: calm ? "auto" : "smooth" });
+        if (row !== undefined) {
+          scrollToRow(pane, row, calm ? "auto" : "smooth");
+        }
         lightRows(pane, key);
       });
     };
@@ -71,29 +89,20 @@ export function RecordMap({ marks, bands, isRunning, onShowRecords, children }: 
     sceneRef.current?.setRunning(isRunning);
   }, [isRunning]);
 
-  const pointAt = (target: EventTarget): void => {
-    sceneRef.current?.setPointed(keyAt(target));
-  };
+  const pointAt = useCallback((key: string | null) => sceneRef.current?.setPointed(key), []);
+  const fit = useCallback(() => sceneRef.current?.fit(), []);
 
   return (
-    <div className="map">
-      <div ref={stageRef} className="map-stage">
-        <div ref={hostRef} className="stage-scene" aria-hidden="true" />
-      </div>
-      <div
-        ref={paneRef}
-        className="map-pane"
-        onPointerOver={(event) => {
-          if (event.pointerType !== "touch") {
-            pointAt(event.target);
-          }
-        }}
-        onPointerLeave={() => sceneRef.current?.setPointed(null)}
-        onFocus={(event) => pointAt(event.target)}
-        onBlur={() => sceneRef.current?.setPointed(null)}
-      >
-        {children}
-      </div>
-    </div>
+    <MapLayout
+      title={title}
+      panel={panel}
+      stageRef={stageRef}
+      hostRef={hostRef}
+      paneRef={paneRef}
+      onPoint={pointAt}
+      onFit={fit}
+    >
+      {children}
+    </MapLayout>
   );
 }

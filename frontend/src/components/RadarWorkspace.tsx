@@ -1176,7 +1176,12 @@ function RadarDetailView({
       data-radar-status={isActive ? "active" : "paused"}
     >
       {radar.sources.length > 0 ? (
-        <GroupMap nodes={nodes} isRunning={batchRunning} onSelectSource={onSelectSource}>
+        <GroupMap
+          title={radar.name}
+          nodes={nodes}
+          isRunning={batchRunning}
+          onSelectSource={onSelectSource}
+        >
           <header className="page-head pane-head">
             {titleRow}
             {description}

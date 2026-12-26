@@ -18,7 +18,7 @@ import {
   type LabelPlacement,
   type Point,
 } from "./radarLayout";
-import { coveredLeft } from "./mapLink";
+import { coveredLeft, paneArea } from "./mapLink";
 import type { RadarMark } from "./radarMarks";
 
 export interface RadarSceneText {
@@ -38,6 +38,8 @@ export interface RadarScene {
   setRunning(running: boolean): void;
   /** Singles out one record, for example the one under the pointer in the list. */
   setPointed(key: string | null): void;
+  /** The panel came or went: the disc glides to the middle of its new room. */
+  fit(): void;
   destroy(): void;
 }
 
@@ -98,6 +100,7 @@ const SWEEP_RATE = 0.48;
 const FAST_RATE = 1.9;
 const INTRO_SECONDS = 2.6;
 const INTRO_TILT = 74;
+const GLIDE_SECONDS = 0.42;
 const STILL_SWEEP = 5.2;
 
 /** The camera comes down once per visit, not on every source switch. */
@@ -169,9 +172,17 @@ interface Body {
 
 interface Ring {
   readonly r: number;
+  /** Where on the ring the name sits. */
+  angle: number;
+  /** Half the size of the name with its margin; 0 while there is no room for it. */
+  half: readonly [number, number];
   readonly label: HTMLElement;
-  /** Screen box of the name; the line pauses there. */
-  box: Box;
+}
+
+interface Place {
+  readonly cx: number;
+  readonly cy: number;
+  readonly size: number;
 }
 
 interface Palette {
@@ -276,6 +287,10 @@ export function createRadarScene(
   let signature = "";
   let pointed: Body | null = null;
   let hovered: Body | null = null;
+  let from: Place = { cx: 0, cy: 0, size: 1 };
+  let target: Place = from;
+  /** 0..1 on the way from one place to the other. */
+  let glide = 1;
   /** 0..1: how far the other records have stepped back behind the pointed one. */
   let focus = 0;
   let running = false;
@@ -494,22 +509,23 @@ export function createRadarScene(
 
   function keepAreas(): readonly Box[] {
     const origin = stage.getBoundingClientRect();
-    const areas = Array.from(stage.querySelectorAll<HTMLElement>("[data-stage-keep]"));
-    if (pane !== undefined) {
-      areas.push(pane);
-    }
-    return areas.map((element) => {
-      const box = element.getBoundingClientRect();
-      return [
-        box.left - origin.left - 6,
-        box.top - origin.top - 4,
-        box.right - origin.left + 14,
-        box.bottom - origin.top + 6,
-      ] as const;
-    });
+    const areas = Array.from(
+      stage.querySelectorAll<HTMLElement>("[data-stage-keep]"),
+      (element): Box => {
+        const box = element.getBoundingClientRect();
+        return [
+          box.left - origin.left - 6,
+          box.top - origin.top - 4,
+          box.right - origin.left + 14,
+          box.bottom - origin.top + 6,
+        ];
+      },
+    );
+    return pane === undefined ? areas : [...areas, paneArea(stage, pane)];
   }
 
-  function resize(): void {
+  function resize(gliding = false): void {
+    const held: Place = { cx, cy, size };
     width = Math.max(1, stage.clientWidth);
     height = Math.max(1, stage.clientHeight);
     dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -517,7 +533,7 @@ export function createRadarScene(
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
     }
-    const covered = coveredLeft(stage, pane);
+    const covered = coveredLeft(pane);
     const free = width - covered;
     const narrow = covered === 0 && width < NARROW_BELOW;
     view = strip ? (narrow ? STRIP_NARROW : STRIP) : narrow ? NARROW : WIDE;
@@ -544,6 +560,13 @@ export function createRadarScene(
     // The empty rim may run off the edge, a record may not.
     cx = Math.max(covered + 24 - left, Math.min(covered + free * view.x, width - 34 - right));
     placeLabels();
+    target = { cx, cy, size };
+    glide = gliding && !still ? 0 : 1;
+    if (glide < 1) {
+      // Labels already know their new spots; the drawing carries them there.
+      from = held;
+      ({ cx, cy, size } = held);
+    }
     if (camera >= 0 && camera < 1) {
       sinTilt = heldSin;
       cosTilt = heldCos;
@@ -560,10 +583,11 @@ export function createRadarScene(
     for (const ring of rings) {
       const w = ring.label.offsetWidth / 2 + 7;
       const h = ring.label.offsetHeight / 2 + 1;
-      let best: { readonly cost: number; readonly box: Box } | null = null;
+      let best: { readonly cost: number; readonly box: Box; readonly angle: number } | null = null;
       for (let off = 0; off <= 60; off += 4) {
         for (const side of off === 0 ? [1] : [1, -1]) {
-          const [x, y] = project(ring.r, (90 + off * side) * RAD - turn, 0);
+          const angle = (90 + off * side) * RAD - turn;
+          const [x, y] = project(ring.r, angle, 0);
           const box: Box = [x - w, y - h, x + w, y + h];
           const cost =
             off +
@@ -571,15 +595,15 @@ export function createRadarScene(
             (box[3] > height - 6 || box[2] > width - 8 ? 2000 : 0) +
             1000 * taken.filter((area) => boxesOverlap(box, area)).length;
           if (best === null || cost < best.cost) {
-            best = { cost, box };
+            best = { cost, box, angle };
           }
         }
       }
       if (best !== null) {
-        const { box, cost } = best;
+        const { box, cost, angle } = best;
         const fits = cost < 1000;
-        ring.box = fits ? box : [0, 0, 0, 0];
-        ring.label.style.transform = `translate(${box[0] + 7}px, ${box[1] + 1}px)`;
+        ring.angle = angle;
+        ring.half = fits ? [w, h] : [0, 0];
         ring.label.classList.toggle("is-off", !fits);
         if (fits) {
           taken.push(box);
@@ -714,6 +738,14 @@ export function createRadarScene(
       introPlayed ||= intro && settled >= 1;
     }
     reveal = still ? 1 : Math.min(1, reveal + step / 1.2);
+    if (glide < 1) {
+      glide = Math.min(1, glide + step / GLIDE_SECONDS);
+      const eased = 1 - Math.pow(1 - glide, 4);
+      cx = from.cx + (target.cx - from.cx) * eased;
+      cy = from.cy + (target.cy - from.cy) * eased;
+      size = from.size + (target.size - from.size) * eased;
+      dots.resize();
+    }
 
     // A running check sweeps fast; a fresh result gets one quick turn, then the calm pace returns.
     const quick = running || sinceMarks < TAU / FAST_RATE + 0.4;
@@ -747,12 +779,17 @@ export function createRadarScene(
   function drawRings(): void {
     g.strokeStyle = fade(palette.lit, 0.34 * reveal);
     g.lineWidth = 1;
-    for (const { r, box } of rings) {
+    for (const { r, angle, half, label } of rings) {
+      const [mx, my] = project(r, angle, 0);
+      const [w, h] = half;
+      if (w > 0) {
+        label.style.transform = `translate(${mx - w + 7}px, ${my - h + 1}px)`;
+      }
       g.beginPath();
       let open = false;
       for (let i = 0; i <= 180; i += 1) {
         const [x, y] = project(r, (i / 180) * TAU, 0);
-        const named = x > box[0] && x < box[2] && y > box[1] - 2 && y < box[3] + 2;
+        const named = Math.abs(x - mx) < w && Math.abs(y - my) < h + 2;
         if (named) {
           open = false;
         } else if (open) {
@@ -1024,7 +1061,7 @@ export function createRadarScene(
   stage.addEventListener("click", handleClick);
   scheme.addEventListener("change", handleScheme);
   motion.addEventListener("change", handleMotion);
-  const sizes = new ResizeObserver(resize);
+  const sizes = new ResizeObserver(() => resize());
   sizes.observe(stage);
   const sight = new IntersectionObserver((entries) => {
     visible = entries.at(-1)?.isIntersecting ?? true;
@@ -1055,7 +1092,7 @@ export function createRadarScene(
         label.className = "stage-ring";
         label.textContent = band.label;
         labels.append(label);
-        return { r: edges[index] ?? OUTER, label, box: [0, 0, 0, 0] };
+        return { r: edges[index] ?? OUTER, label, angle: 0, half: [0, 0] };
       });
       const places = bands.flatMap((band, index) =>
         Array.from({ length: band.count }, (_, i) => {
@@ -1123,6 +1160,11 @@ export function createRadarScene(
     },
     setPointed(key) {
       point(key === null ? null : (bodies.find((body) => body.mark.key === key) ?? null));
+    },
+    fit() {
+      hover(null);
+      resize(true);
+      schedule();
     },
     destroy() {
       destroyed = true;

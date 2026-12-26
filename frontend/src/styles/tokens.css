@@ -194,6 +194,7 @@
   --radius-pill: 999px;
   --radius-dot: 50%;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-panel: cubic-bezier(0.32, 0.72, 0, 1);
 
   /* M0 Compatibility Aliases (mapped to Set A semantic tokens) */
   --color-bg: var(--bg);

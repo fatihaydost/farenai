@@ -356,3 +356,21 @@ export function PlugIcon(props: IconProps) {
     </IconSvg>
   );
 }
+
+export function PanelCloseIcon(props: IconProps) {
+  return (
+    <IconSvg {...props}>
+      <rect x="3" y="4" width="18" height="16" rx="2.5" />
+      <path d="M9 4v16M16.5 9.5 14 12l2.5 2.5" />
+    </IconSvg>
+  );
+}
+
+export function PanelOpenIcon(props: IconProps) {
+  return (
+    <IconSvg {...props}>
+      <rect x="3" y="4" width="18" height="16" rx="2.5" />
+      <path d="M9 4v16M14 9.5l2.5 2.5-2.5 2.5" />
+    </IconSvg>
+  );
+}

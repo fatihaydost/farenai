@@ -9,7 +9,7 @@
  */
 
 import { placeOnDome, type DomePlace, type GroupNode } from "./groupNodes";
-import { coveredLeft } from "./mapLink";
+import { coveredLeft, paneArea } from "./mapLink";
 import { boxesOverlap, type Box } from "./radarLayout";
 
 export interface GroupScene {
@@ -17,6 +17,8 @@ export interface GroupScene {
   setRunning(running: boolean): void;
   /** Singles out one source, for example the one under the pointer in the list. */
   setPointed(key: string | null): void;
+  /** The panel came or went: the dome glides to the middle of its new room. */
+  fit(): void;
   destroy(): void;
 }
 
@@ -41,6 +43,7 @@ const MAX_GLOWS = 12;
 const GLOW_WIDTH = 0.018;
 const GLOW_HEIGHT = 0.055;
 const NARROW_BELOW = 760;
+const GLIDE_SECONDS = 0.42;
 /** With this few sources every name is written, news or not. */
 const NAME_ALL_UP_TO = 6;
 
@@ -146,6 +149,10 @@ export function createGroupScene(
   let cx = 0;
   let cy = 0;
   let size = 1;
+  let from = { cx: 0, cy: 0, size: 1 };
+  let target = from;
+  /** 0..1 on the way from one place to the other. */
+  let glide = 1;
   let stars: Star[] = [];
   let hovered: Star | null = null;
   let running = false;
@@ -309,7 +316,8 @@ export function createGroupScene(
     });
   }
 
-  function resize(): void {
+  function resize(gliding = false): void {
+    const held = { cx, cy, size };
     width = Math.max(1, stage.clientWidth);
     height = Math.max(1, stage.clientHeight);
     dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -317,10 +325,10 @@ export function createGroupScene(
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
     }
-    const covered = coveredLeft(stage, pane);
+    const covered = coveredLeft(pane);
     const free = width - covered;
     const keep: readonly Box[] =
-      covered > 0 ? [...keepAreas(), [0, 0, covered, height]] : keepAreas();
+      pane === undefined ? keepAreas() : [...keepAreas(), paneArea(stage, pane)];
     if (covered === 0 && width < NARROW_BELOW) {
       const top = Math.max(0, ...keep.filter((b) => b[1] < height / 2).map((b) => b[3]));
       const bottom = Math.min(height, ...keep.filter((b) => b[1] >= height / 2).map((b) => b[1]));
@@ -334,6 +342,13 @@ export function createGroupScene(
       cy = height / 2 + size * 0.42;
     }
     placeLabels(keep);
+    target = { cx, cy, size };
+    glide = gliding && !still ? 0 : 1;
+    if (glide < 1) {
+      // Names already know their new sides; the drawing carries them there.
+      from = held;
+      ({ cx, cy, size } = held);
+    }
     if (still) {
       draw(performance.now());
     }
@@ -407,6 +422,13 @@ export function createGroupScene(
       rate += ((running ? FAST_RATE : SWEEP_RATE) - rate) * (1 - Math.exp(-step * 2.4));
       sweep += step * rate;
       sway = SWAY * Math.sin(time * 0.22);
+    }
+    if (glide < 1) {
+      glide = Math.min(1, glide + step / GLIDE_SECONDS);
+      const eased = 1 - Math.pow(1 - glide, 4);
+      cx = from.cx + (target.cx - from.cx) * eased;
+      cy = from.cy + (target.cy - from.cy) * eased;
+      size = from.size + (target.size - from.size) * eased;
     }
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, width, height);
@@ -592,7 +614,7 @@ export function createGroupScene(
   stage.addEventListener("click", handleClick);
   scheme.addEventListener("change", handleScheme);
   motion.addEventListener("change", handleMotion);
-  const sizes = new ResizeObserver(resize);
+  const sizes = new ResizeObserver(() => resize());
   sizes.observe(stage);
   const sight = new IntersectionObserver((entries) => {
     visible = entries.at(-1)?.isIntersecting ?? true;
@@ -637,6 +659,11 @@ export function createGroupScene(
     },
     setPointed(key) {
       hover(stars.find((star) => star.node.key === key) ?? null);
+    },
+    fit() {
+      hover(null);
+      resize(true);
+      schedule();
     },
     destroy() {
       destroyed = true;

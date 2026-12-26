@@ -1451,6 +1451,7 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
       return onMap ? (
         <RecordMap
           key={detail.source_id}
+          title={detail.name}
           marks={radarMarks}
           bands={radarBands}
           isRunning={isRunning}
