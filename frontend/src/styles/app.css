@@ -994,7 +994,7 @@
 /* Constrain the reading column, but never the full-bleed band or the X-Ray overlay root. */
 /* :where() keeps this at the specificity of a single class, so components that set a narrower
    max-width (the create form, empty states) still win. */
-.content > :where(:not(.page-head--band, .xray-backdrop, .radar-workspace[data-radar-mode="detail"])) {
+.content > :where(:not(.page-head--band, .xray-backdrop, .today, .radar-workspace[data-radar-mode="detail"])) {
   max-width: 1180px;
 }
 
@@ -1260,7 +1260,8 @@
 
 .today-group {
   display: grid;
-  grid-template-columns: minmax(200px, 300px) minmax(0, 1fr);
+  /* The band and the lines run to the edge; on very wide windows a row stays readable. */
+  grid-template-columns: minmax(200px, 300px) minmax(0, 1400px);
   gap: 0 48px;
   margin: 0 -40px;
   padding: 24px 40px;
