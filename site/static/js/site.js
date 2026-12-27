@@ -37,128 +37,353 @@
     return select;
   }
 
-  /* Hero demo: three phases of a watched page, events revealed one by one. */
+  /*
+   * Hero demo: the app window of appmock.mjs. By itself it plays a story in three parts; a click
+   * inside stops the story and works like the app. The right pane holds the app's own radar
+   * (app-radar.js), fed with the same records as the list beside it.
+   */
   function initDemo() {
     const demo = document.querySelector("[data-demo]");
     const list = document.querySelector(".phases");
     if (!demo || !list) return;
 
-    const tabs = Array.from(list.querySelectorAll('[role="tab"]'));
-    const feeds = tabs.map((tab) => document.getElementById(tab.getAttribute("aria-controls")));
-    const pill = demo.querySelector("[data-pill]");
-    const pillText = demo.querySelector("[data-pill-text]");
-    const toggle = demo.querySelector("[data-demo-toggle]");
-    const labels = JSON.parse(demo.getAttribute("data-status-labels") || "{}");
+    // Frame and how long it stays.
+    const PHASES = [
+      [["l0", 2200], ["l1", 1400], ["l2", 1400], ["l3", 2800], ["l4", 900], ["l5", 5200]],
+      [["w0", 1500], ["w1", 1200], ["w2", 1200], ["w3", 5600], ["w4", 5000]],
+      [["h0", 1500], ["h1", 3200], ["h2", 3600], ["h3", 4600], ["h4", 3600]],
+    ];
+    const MARKS = { l5: "before", wc: "before", w0: "before", w1: "before", w2: "before", w3: "changed", w4: "changed", h0: "changed" };
+    const SIDES = { w4: "changes", h2: "timeline", h3: "versions", h4: "versions" };
 
-    const STEP = 1250;
-    const LEAD = 350;
-    const HOLD = 3400;
+    const tabs = Array.from(list.querySelectorAll('[role="tab"]'));
+    const parts = Array.from(demo.querySelectorAll("[data-f]")).map((node) => [node, node.dataset.f.split(" ")]);
+    const panels = Array.from(demo.querySelectorAll("[data-side]"));
+    const toggle = document.querySelector("[data-demo-toggle]");
+    const pane = demo.querySelector(".m-pane");
+    const marks = JSON.parse(demo.dataset.marks);
 
     let phase = 0;
+    let step = -1;
     let elapsed = 0;
     let last = 0;
-    let frame = 0;
+    let timer = 0;
+    let settling = 0;
+    let waiting = 0;
     let visible = false;
     let userPaused = false;
+    let taken = false; // the visitor clicked inside; the story waits
+    let frame = "";
+    let side = "radar";
+    let home = "l5"; // where the main source was left
 
-    const events = (i) => Array.from(feeds[i].children);
-    const duration = (i) => LEAD + events(i).length * STEP + HOLD;
-
-    function setStatus(status) {
-      if (!status || !labels[status]) return;
-      pill.setAttribute("data-status", status);
-      pillText.textContent = labels[status];
+    const lists = () => Array.from(demo.querySelectorAll(".m-list")).filter((node) => !node.hidden);
+    const rowOf = (key) => {
+      const found = lists()[0];
+      return found ? Array.from(found.querySelectorAll(`[data-map-key="${key}"]`)).find((row) => row.offsetParent) : undefined;
+    };
+    function light(key) {
+      demo.querySelectorAll("[data-lit]").forEach((row) => row.removeAttribute("data-lit"));
+      const row = key ? rowOf(key) : undefined;
+      if (row) row.setAttribute("data-lit", "");
+      return row;
     }
 
-    function statusAt(i, count) {
-      let status = "healthy";
-      events(i)
-        .slice(0, count)
-        .forEach((ev) => {
-          if (ev.dataset.status) status = ev.dataset.status;
+    // The scene only asks its list where it is; that is whichever source's list is open.
+    const listBox = { getBoundingClientRect: () => (lists()[0] || demo).getBoundingClientRect() };
+
+    let scene = null; // the radar starts when its pane is first seen
+    let shownMarks = "";
+    /** A paused radar runs on until the records it was just given are up. */
+    function settle() {
+      clearTimeout(settling);
+      window.FarenFrame.pause(false);
+      settling = setTimeout(() => window.FarenFrame.pause(userPaused), 2600);
+    }
+    function reveal(key) {
+      const row = light(key);
+      const box = row && row.closest(".m-scroll");
+      if (box) box.scrollTop += (row.getBoundingClientRect().top - box.getBoundingClientRect().top - box.offsetHeight / 2) / shownScale;
+    }
+    function showMarks() {
+      if (pane.hidden || side !== "radar" || !window.FarenAppRadar) return;
+      if (!scene) {
+        const stage = demo.querySelector(".m-stage");
+        scene = window.FarenAppRadar.createRadarScene(stage, stage.querySelector(".m-scene"), reveal, { pane: listBox, onHover: light });
+      }
+      const name = MARKS[frame] || (marks[frame] ? frame : "after");
+      if (!scene || name === shownMarks) return;
+      shownMarks = name;
+      scene.setMarks(marks[name], marks.text);
+      if (userPaused) settle();
+    }
+
+    function setSide(next) {
+      side = next;
+      demo.dataset.pane = side;
+      panels.forEach((panel) => {
+        panel.hidden = panel.dataset.side !== side;
+      });
+      const tab = side === "versions" ? "timeline" : side;
+      demo.querySelectorAll(".m-tab").forEach((node) => {
+        const on = node.dataset.to === tab;
+        node.classList.toggle("is-on", on);
+        node.setAttribute("aria-pressed", String(on));
+      });
+      showMarks();
+    }
+
+    function show(next, nextSide) {
+      const changed = next !== frame;
+      frame = next;
+      demo.dataset.frame = frame;
+      if (changed) {
+        parts.forEach(([node, frames]) => {
+          const on = frames.includes(frame);
+          node.classList.toggle("is-fresh", on && node.hidden);
+          node.hidden = !on;
         });
-      return status;
+        light(null);
+      }
+      const isMain = !/^s|^l[0-4]$/.test(frame);
+      if (isMain) home = frame;
+      const here = isMain || /^l[1-4]$/.test(frame) ? "main" : frame;
+      demo.querySelectorAll(".m-nav[data-go]").forEach((node) => node.classList.toggle("is-on", node.dataset.go === here));
+      const pick = demo.querySelector('[data-act="pick"]');
+      if (pick) pick.value = frame === "l0" ? "main" : here;
+      setSide(nextSide || (/^(wc|hc)$/.test(frame) ? side : SIDES[frame] || "radar"));
+      if (scene) scene.setRunning(frame === "h0" || frame === "wc" || frame === "hc");
     }
 
-    function setProgress(value) {
-      tabs.forEach((tab, i) => tab.style.setProperty("--p", i === phase ? String(value) : "0"));
-    }
+    /* ---- The story ---- */
+
+    const total = (i) => PHASES[i].reduce((sum, [, time]) => sum + time, 0);
+    const startOf = (i, name) => PHASES[i].slice(0, PHASES[i].findIndex(([at]) => at === name)).reduce((sum, [, time]) => sum + time, 0);
+    /** Standing still, a part shows the frame that says the most. */
+    const rest = () => startOf(phase, ["l5", "w3", "h3"][phase]);
+    const isStill = () => userPaused || taken || reduceMotion.matches;
 
     function render() {
-      const list = events(phase);
-      const shown = Math.max(0, Math.min(list.length, Math.floor((elapsed - LEAD) / STEP) + 1));
-      list.forEach((ev, i) => {
-        const was = ev.classList.contains("is-in");
-        ev.classList.toggle("is-in", i < shown);
-        if (!was && i < shown) {
-          demo.dispatchEvent(new CustomEvent("farenai:step", { bubbles: true, detail: { phase, step: i } }));
-        }
-        // Only the newest event animates; the rest just move up.
-        ev.classList.toggle("is-old", was && i < shown);
-      });
-      setStatus(statusAt(phase, Math.max(shown, 1)));
-      setProgress(Math.min(1, elapsed / duration(phase)));
+      let end = 0;
+      const found = PHASES[phase].findIndex(([, time]) => elapsed < (end += time));
+      const index = found < 0 ? PHASES[phase].length - 1 : found;
+      if (index !== step) {
+        step = index;
+        show(PHASES[phase][step][0]);
+        demo.dispatchEvent(new CustomEvent("farenai:step", { bubbles: true, detail: { phase, step } }));
+      }
+      const progress = isStill() ? 1 : elapsed / total(phase);
+      tabs.forEach((tab, i) => tab.style.setProperty("--p", i === phase ? String(progress) : "0"));
     }
 
-    function showWhole() {
-      events(phase).forEach((ev) => ev.classList.add("is-in", "is-old"));
-      setStatus(statusAt(phase, events(phase).length));
-      setProgress(1);
-    }
-
-    const running = () => visible && !userPaused && !reduceMotion.matches && !document.hidden;
-
+    const running = () => visible && !isStill() && !document.hidden;
     function tick(now) {
-      frame = 0;
+      timer = 0;
       if (!running()) return;
       elapsed += Math.min(now - last, 100);
       last = now;
-      if (elapsed >= duration(phase)) {
-        phase = (phase + 1) % tabs.length;
+      if (elapsed >= total(phase)) {
         elapsed = 0;
-        select(phase, false);
+        select((phase + 1) % tabs.length, false);
+      } else {
+        render();
       }
-      render();
-      frame = requestAnimationFrame(tick);
+      timer = requestAnimationFrame(tick);
     }
 
     function sync() {
-      const live = running();
-      demo.classList.toggle("demo-live", !reduceMotion.matches);
+      demo.classList.toggle("is-taken", taken);
+      demo.classList.toggle("demo-live", !userPaused && !reduceMotion.matches);
       root.classList.toggle("paused", userPaused || reduceMotion.matches);
-      if (live && !frame) {
+      if (window.FarenFrame) window.FarenFrame.pause(userPaused);
+      const stopped = userPaused || taken;
+      toggle.setAttribute("aria-pressed", String(stopped));
+      toggle.setAttribute("aria-label", toggle.dataset[stopped ? "labelPlay" : "labelPause"]);
+      if (running() && !timer) {
         last = performance.now();
-        frame = requestAnimationFrame(tick);
-      } else if (!live && frame) {
-        cancelAnimationFrame(frame);
-        frame = 0;
+        timer = requestAnimationFrame(tick);
+      } else if (!running() && timer) {
+        cancelAnimationFrame(timer);
+        timer = 0;
       }
-      if (reduceMotion.matches) showWhole();
     }
 
-    const select = tablist(list, (index, fromUser) => {
-      phase = index;
-      if (fromUser) {
-        elapsed = 0;
-        if (userPaused || reduceMotion.matches) {
-          showWhole();
-          return;
-        }
-      }
+    /** Plays a part from one of its frames on. */
+    function play(i, from) {
+      clearTimeout(waiting);
+      taken = false;
+      phase = i;
+      elapsed = from ? startOf(i, from) : 0;
+      if (userPaused || reduceMotion.matches) elapsed = from ? elapsed : rest();
+      step = -1;
+      mark(i);
       render();
+      sync();
+    }
+    const mark = (i) =>
+      tabs.forEach((tab, k) => {
+        tab.setAttribute("aria-selected", String(k === i));
+        tab.tabIndex = k === i ? 0 : -1;
+      });
+    const select = tablist(list, (index, fromUser) => {
+      if (fromUser) {
+        play(index);
+      } else {
+        phase = index;
+        step = -1;
+        render();
+      }
     });
 
     toggle.addEventListener("click", () => {
-      userPaused = !userPaused;
-      toggle.setAttribute("aria-pressed", String(userPaused));
-      toggle.setAttribute("aria-label", toggle.dataset[userPaused ? "labelPlay" : "labelPause"]);
-      if (userPaused) showWhole();
-      else {
-        elapsed = 0;
-        render();
+      if (taken) {
+        userPaused = false;
+        play(phase);
+        return;
       }
+      userPaused = !userPaused;
       sync();
+      render();
     });
+
+    /* ---- The visitor ---- */
+
+    /** From here on the window answers to clicks. Frames that are on their way somewhere arrive first. */
+    function take() {
+      clearTimeout(waiting);
+      if (!taken) {
+        taken = true;
+        sync();
+        tabs.forEach((tab, i) => tab.style.setProperty("--p", i === phase ? "1" : "0"));
+      }
+      const arrived = { l1: "l3", l2: "l3", l4: "l5", h0: "w3", h1: "h3", wc: "w3", hc: "h4" }[frame];
+      if (arrived) show(arrived, side);
+    }
+    function go(key) {
+      if (key === "main") show(home === "w4" ? "w3" : /^h[01]$/.test(home) ? "h3" : home, "radar");
+      else show(key);
+    }
+
+    const ACTIONS = {
+      go: (node) => go(node.dataset.go),
+      side: (node) => setSide(node.dataset.to),
+      /** Checking moves the story on: first the changes arrive, then the site has a new design. */
+      check(node) {
+        if (/^s/.test(frame)) {
+          node.classList.add("is-busy");
+          if (scene) scene.setRunning(true);
+          waiting = setTimeout(() => {
+            node.classList.remove("is-busy");
+            if (scene) scene.setRunning(false);
+          }, 1300);
+        } else if (/^w[34]$/.test(frame)) {
+          play(2);
+        } else {
+          const after = /^h/.test(frame) ? "h4" : "w3";
+          const kept = side;
+          show(after === "h4" ? "hc" : "wc", kept);
+          waiting = setTimeout(() => show(after, kept), 1300);
+        }
+      },
+      record(node) {
+        const { mapKey } = node.closest("[data-map-key]").dataset;
+        setSide("radar");
+        light(mapKey);
+        if (scene) scene.setPointed(mapKey);
+      },
+    };
+
+    demo.addEventListener("click", (event) => {
+      const node = event.target.closest("button[data-act]");
+      if (!node) return;
+      take();
+      ACTIONS[node.dataset.act](node);
+    });
+    demo.addEventListener("change", (event) => {
+      if (event.target.dataset.act !== "pick") return;
+      take();
+      go(event.target.value);
+    });
+    // Turning the radar by hand counts as well, but only once it is held.
+    demo.querySelector(".m-stage").addEventListener("pointerdown", take);
+    demo.addEventListener("pointerover", (event) => {
+      if (event.pointerType === "touch" || !scene) return;
+      const row = event.target.closest(".m-records [data-map-key]");
+      if (!row && !event.target.closest(".m-list")) return;
+      scene.setPointed(row ? row.dataset.mapKey : null);
+      light(row ? row.dataset.mapKey : null);
+    });
+
+    /* ---- Its size ---- */
+
+    /*
+     * Scrolling to the window enlarges it to four fifths of the screen. It then stays while the page
+     * scrolls on, goes back to its place and lets the page continue. Only a transform changes, so
+     * nothing inside is laid out again. Screens it already fills that far and reduced motion keep the plain window.
+     */
+    const track = document.querySelector("[data-track]");
+    const pin = track.querySelector(".demo-pin");
+    const bar = track.querySelector(".demo-bar");
+    const roomy = window.matchMedia("(min-width: 1101px) and (min-height: 620px)");
+    const TOP = 78; // under the site's own bar
+    const BAR = 62; // the names of the three parts stay below the window
+    let shownScale = 1;
+    let full = 1;
+    let begin = 0;
+    let grow = 0;
+    let stay = 0;
+    let isLarge = false;
+
+    function measure() {
+      const wide = (window.innerWidth * 0.8) / demo.offsetWidth;
+      isLarge = roomy.matches && !reduceMotion.matches && wide > 1.05;
+      if (!isLarge) {
+        ["--app-h", "--pin-top"].forEach((name) => track.style.removeProperty(name));
+        track.style.height = "";
+        full = 1;
+        place();
+        return;
+      }
+      const room = window.innerHeight - TOP - BAR;
+      const height = Math.round(Math.min(640, Math.max(560, room / wide)));
+      full = Math.max(1, Math.min(wide, room / height));
+      grow = window.innerHeight * 0.45;
+      stay = window.innerHeight * 0.75;
+      track.style.setProperty("--app-h", `${height}px`);
+      track.style.setProperty("--pin-top", `${TOP}px`);
+      track.style.height = `${pin.offsetHeight + stay + grow}px`;
+      begin = track.getBoundingClientRect().top + window.scrollY - TOP;
+      if (window.FarenFrame) window.FarenFrame.scale = full;
+      place();
+    }
+    const ease = (v) => {
+      const p = Math.min(1, Math.max(0, v));
+      return p * p * (3 - 2 * p);
+    };
+    function place() {
+      const y = window.scrollY;
+      const p = isLarge ? Math.min(ease((y - begin + grow) / grow), ease((begin + stay + grow - y) / grow)) : 0;
+      shownScale = 1 + (full - 1) * p;
+      demo.style.transform = p > 0 ? `scale(${shownScale.toFixed(4)})` : "";
+      bar.style.transform = p > 0 ? `translateY(${((shownScale - 1) * demo.offsetHeight).toFixed(1)}px)` : "";
+      track.style.setProperty("--large", p.toFixed(3));
+    }
+    let placing = 0;
+    window.addEventListener(
+      "scroll",
+      () => {
+        if (!placing) {
+          placing = requestAnimationFrame(() => {
+            placing = 0;
+            place();
+          });
+        }
+      },
+      { passive: true },
+    );
+    window.addEventListener("resize", measure);
+    document.fonts?.ready.then(measure);
+    new ResizeObserver(measure).observe(document.querySelector(".hero-in"));
 
     new IntersectionObserver(
       (entries) => {
@@ -168,11 +393,13 @@
       { threshold: 0.2 },
     ).observe(demo);
     document.addEventListener("visibilitychange", sync);
-    reduceMotion.addEventListener("change", sync);
+    reduceMotion.addEventListener("change", () => {
+      measure();
+      play(phase);
+    });
 
-    demo.classList.add("demo-live");
-    render();
-    sync();
+    measure();
+    play(0);
   }
 
   function initTabs() {
