@@ -547,6 +547,11 @@
     border: 0;
     border-radius: var(--radius-lg);
     background-color: var(--surface-alt);
+    /* While the list slides under it, nothing shows beside or right below the tabs. */
+    box-shadow:
+      0 0 0 8px var(--surface),
+      -14px 0 0 8px var(--surface),
+      14px 0 0 8px var(--surface);
   }
 
   .map-pane .tabs--page > [role="tab"] {
