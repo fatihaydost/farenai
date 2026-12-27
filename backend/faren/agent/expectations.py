@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import copy
+import re
+import unicodedata
 from collections.abc import Mapping, Sequence
 from typing import Any
 from urllib.parse import urlsplit
 
-from faren.records.models import Expectations, is_valid_http_url
-from faren.sources.models import BrowserAction, FetchPlan, FetchTier
+from faren.records.models import Expectations, FieldDef, is_valid_http_url
+from faren.sources.models import BrowserAction, FetchPlan, FetchTier, SourceSpec
 
 MAX_EXPLORER_CHURN_RATIO: float = 0.7
 MAX_EXPLORER_DROP_RATIO: float = 0.7
@@ -107,6 +109,48 @@ def clamp_explorer_expectations(
     )
 
 
+_GOAL_EXCLUSION_RE = re.compile(
+    r"\b(?:izleme|izlenmesin|haric|disinda|yok say|onemseme|ignore|except|without|skip|not)\b"
+)
+
+
+def _fold(text: str) -> str:
+    """Lowercase without Turkish or accent marks, so ``Tutarı`` meets ``tutari``."""
+    lowered = text.replace("İ", "i").replace("I", "i").replace("ı", "i").lower()
+    decomposed = unicodedata.normalize("NFD", lowered)
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+
+
+def track_goal_fields(spec: SourceSpec, goal: str) -> SourceSpec:
+    """Track every field the user asked for by name, whatever the model proposed.
+
+    A goal that also says what to leave out is not interpreted; the user decides on approval.
+    """
+    folded = _fold(goal)
+    if _GOAL_EXCLUSION_RE.search(folded):
+        return spec
+    wanted = [word for word in re.findall(r"[a-z0-9]+", folded) if len(word) >= 4]
+
+    def _asked_for(field: FieldDef) -> bool:
+        words = re.findall(
+            r"[a-z0-9]+", _fold(f"{field.name.replace('_', ' ')} {field.label or ''}")
+        )
+        return any(
+            len(word) >= 4 and (word.startswith(want) or want.startswith(word))
+            for word in words
+            for want in wanted
+        )
+
+    fields = [
+        field.model_copy(update={"track_changes": True})
+        if not field.track_changes and _asked_for(field)
+        else field
+        for field in spec.record_schema.fields
+    ]
+    schema = spec.record_schema.model_copy(update={"fields": fields})
+    return spec.model_copy(update={"record_schema": schema})
+
+
 __all__ = [
     "MAX_EXPECTATIONS_SAMPLE_RECORDS",
     "MAX_EXPLORER_CHURN_RATIO",
@@ -115,4 +159,5 @@ __all__ = [
     "MIN_EXPLORER_KEY_OVERLAP",
     "build_clamped_fetch_plan",
     "clamp_explorer_expectations",
+    "track_goal_fields",
 ]

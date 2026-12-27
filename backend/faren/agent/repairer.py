@@ -3155,6 +3155,8 @@ class RepairerService:
                         "graduation_state": "probation",
                         "probation_verified_runs": verified_runs,
                         "health_state": "probation",
+                        # Read the page with the repaired extractor now, not an interval later.
+                        **({"next_run_at": finished_at} if latest_source.schedule_enabled else {}),
                         "updated_at": max(
                             finished_at, latest_source.created_at, latest_source.updated_at
                         ),

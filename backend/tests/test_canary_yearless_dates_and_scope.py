@@ -184,6 +184,8 @@ def test_line_breaks_copied_from_a_table_cell_do_not_fail_grounding() -> None:
         records=[{"exam": "e-YDS", "dates": "07.01.2026 14:00<br/>15.01.2026 23:59"}]
     )
     grounded = ground_canary_records(
-        answer.records, cleaned_dom=clean_html_for_agent(html, base_url="https://example.edu.tr"), schema=schema
+        answer.records,
+        cleaned_dom=clean_html_for_agent(html, base_url="https://example.edu.tr"),
+        schema=schema,
     )
     assert len(grounded) == 1

@@ -3,15 +3,21 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any, Literal
 
+from faren.notify.preferences import is_record_silenced
 from faren.notify.templates import extract_record_display_title, extract_verified_record_url
 from faren.records.models import RecordSchema
-from faren.storage.repositories import SourceRepository, SourceSpecRepository
+from faren.storage.repositories import (
+    PreferenceRuleRepository,
+    SourceRepository,
+    SourceSpecRepository,
+)
 from faren.time import format_sqlite_utc, parse_sqlite_utc
 
 FindingKind = Literal["new", "changed"]
@@ -62,13 +68,22 @@ def _load_object(raw: str | None) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+_DEADLINE_NAME_RE = re.compile(
+    r"deadline|expir|(?:^|[_\s])(?:due|end|ends|closes|closing)(?:[_\s]|$)"
+    r"|son[_\s]?(?:basvuru|başvuru|tarih|gun|gün)|bitis|bitiş|kapanis|kapanış",
+    re.IGNORECASE,
+)
+
+
 def _published(data: Mapping[str, Any], schema: RecordSchema | None) -> date | None:
-    """The record's own date: the first field the schema calls a date."""
+    """The record's own date: the first date field that is not a deadline."""
     if schema is None:
         return None
     for column in schema.fields:
         value = data.get(column.name)
         if column.type != "date" or not isinstance(value, str):
+            continue
+        if _DEADLINE_NAME_RE.search(f"{column.name} {column.label or ''}"):
             continue
         try:
             return date.fromisoformat(value.strip()[:10])
@@ -152,6 +167,22 @@ def load_source_findings(
             continue
         arrived = row["kind"] == "new" or (key in found and found[key][0] == "new")
         found[key] = ("new" if arrived else "changed", created_at, event_id)
+
+    rules = PreferenceRuleRepository.list_all(conn) if found else []
+    if rules:
+        # What the user silenced is still on the source's page, but it is not today's news.
+        radar_id = source.radar_id if (source := SourceRepository.get(conn, source_id)) else None
+        found = {
+            key: entry
+            for key, entry in found.items()
+            if not is_record_silenced(
+                records[key][0],
+                rules,
+                record_key=key,
+                source_id=source_id,
+                radar_id=radar_id,
+            )
+        }
 
     reasons = _written_reasons(conn, source_id, since_text) if found else {}
 

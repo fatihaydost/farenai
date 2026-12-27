@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from faren.agent.expectations import build_clamped_fetch_plan
+from faren.agent.expectations import build_clamped_fetch_plan, track_goal_fields
 from faren.agent.explorer import ExplorerAgent, _EphemeralSnapshotStore
 from faren.agent.models import (
     DEFAULT_EXPLORER_TURN_DEADLINE_S,
@@ -992,6 +992,11 @@ class ExploreService:
                             update={"fetch_plan": signed_plan}
                         )
                     }
+                )
+
+            if outcome.candidate_spec is not None and goal and locked_schema is None:
+                outcome = outcome.model_copy(
+                    update={"candidate_spec": track_goal_fields(outcome.candidate_spec, goal)}
                 )
 
             duration_ms = max(0.0, (self._clock() - started_mono) * 1000.0)

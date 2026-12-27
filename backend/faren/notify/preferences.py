@@ -223,6 +223,43 @@ def _rule_applies_to_event(
     return True
 
 
+def _search_values(
+    data: Mapping[str, Any] | None, record_key: str | None, field_name: str | None
+) -> list[str]:
+    if field_name is not None:
+        data = {field_name: data[field_name]} if data is not None and field_name in data else {}
+        record_key = None
+    values = [record_key] if record_key is not None else []
+    values.extend(
+        str(val) for val in (data or {}).values() if isinstance(val, (str, int, float, bool))
+    )
+    return values
+
+
+def is_record_silenced(
+    data: Mapping[str, Any],
+    rules: Sequence[PreferenceRuleRow],
+    *,
+    record_key: str,
+    source_id: str,
+    radar_id: str | None,
+) -> bool:
+    """Whether ``mute`` or ``keyword_filter`` rules keep this record out of the user's news."""
+
+    def _matches(rule: PreferenceRuleRow) -> bool:
+        needle = rule.pattern.casefold()
+        values = _search_values(data, record_key, rule.field_name)
+        return bool(needle) and any(needle in value.casefold() for value in values)
+
+    applicable = [
+        r for r in rules if _rule_applies_to_event(r, source_id=source_id, radar_id=radar_id)
+    ]
+    if any(r.kind == "mute" and _matches(r) for r in applicable):
+        return True
+    filters = [r for r in applicable if r.kind == "keyword_filter"]
+    return bool(filters) and not any(_matches(r) for r in filters)
+
+
 def _extract_event_search_values(
     evt: ChangeEvent,
     *,
@@ -238,21 +275,7 @@ def _extract_event_search_values(
     elif record_lookup is not None and evt.record_key is not None:
         data = record_lookup.get((evt.source_id, evt.record_key))
 
-    values: list[str] = []
-    if field_name is not None:
-        if data is not None and field_name in data:
-            raw = data[field_name]
-            if isinstance(raw, (str, int, float, bool)):
-                values.append(str(raw))
-        return values
-
-    if evt.record_key is not None:
-        values.append(evt.record_key)
-    if data is not None:
-        for val in data.values():
-            if isinstance(val, (str, int, float, bool)):
-                values.append(str(val))
-    return values
+    return _search_values(data, evt.record_key, field_name)
 
 
 def _event_matches_rule(
