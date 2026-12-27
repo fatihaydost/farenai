@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { RadarSummaryDTO, SourceSummaryDTO } from "../api/sourcesClient";
 import { useToday } from "../hooks/useToday";
@@ -14,7 +14,7 @@ import {
   type TodayItem,
 } from "../lib/today";
 import { AlertOctagonIcon, ArrowRightIcon } from "./Icons";
-import { sourceNeedsAttention } from "./NavTree";
+import { SourceList, sourceNeedsAttention } from "./NavTree";
 
 /** Findings a group shows before the rest is asked for. */
 const SHOWN_AT_FIRST = 4;
@@ -76,6 +76,7 @@ export function TodayView({
   now,
 }: TodayViewProps) {
   const { locale, tx } = useLocale();
+  const attentionId = useId();
   const reference = now ?? new Date();
   const checks = sources.map((source) => source.last_run_at ?? "").join("|");
   const { findings, failed, retry } = useToday(reference, `${checks}#${summaryKey}`);
@@ -121,7 +122,9 @@ export function TodayView({
             total === 1 ? "1 update today" : `${count(total)} updates today`,
           );
 
-  const waiting = sources.filter((source) => sourceNeedsAttention(source, locale)).length;
+  const troubled = sources.filter((source) => sourceNeedsAttention(source, locale));
+  const waiting = troubled.length;
+  const watched = sources.filter((source) => source.active_spec_version !== null).length;
   const lastCheck = sources
     .map((source) => source.last_run_at ?? "")
     .reduce((latest, at) => (at > latest ? at : latest), "");
@@ -134,15 +137,23 @@ export function TodayView({
         </h1>
         <p className="band-signal" data-stage-keep="">
           {tx(
-            `${count(sources.length)} kaynak izleniyor, `,
-            `Watching ${count(sources.length)} ${sources.length === 1 ? "source" : "sources"}, `,
+            `${count(watched)} kaynak izleniyor, `,
+            `Watching ${count(watched)} ${watched === 1 ? "source" : "sources"}, `,
           )}
-          {waiting === 0
-            ? tx("hepsi sağlıklı.", "all healthy.")
-            : tx(
-                `${count(waiting)} tanesi ilginizi bekliyor.`,
+          {waiting === 0 ? (
+            tx("hepsi sağlıklı.", "all healthy.")
+          ) : (
+            <a href={`#${attentionId}`} onClick={(event) => {
+              // The address holds the page's route, so the jump is made by hand.
+              event.preventDefault();
+              document.getElementById(attentionId)?.scrollIntoView({ block: "start" });
+            }}>
+              {tx(
+                `${count(waiting)} kaynak ilginizi bekliyor.`,
                 `${count(waiting)} ${waiting === 1 ? "needs" : "need"} your attention.`,
               )}
+            </a>
+          )}
           {lastCheck !== ""
             ? tx(
                 ` Son kontrol ${formatTimestampTr(lastCheck, reference, "tr")}.`,
@@ -162,6 +173,26 @@ export function TodayView({
             {tx("Yeniden dene", "Try again")}
           </button>
         </div>
+      ) : null}
+
+      {waiting > 0 ? (
+        <section
+          id={attentionId}
+          className="today-group"
+          aria-label={tx("İlginizi bekleyenler", "Needs your attention")}
+          data-today-attention="true"
+        >
+          <div className="today-group-head">
+            <h2>{tx("İlginizi bekleyenler", "Needs your attention")}</h2>
+          </div>
+          <div className="today-group-body today-attention">
+            <SourceList
+              sources={troubled}
+              currentSourceId={null}
+              onSelectSource={onSelectSource}
+            />
+          </div>
+        </section>
       ) : null}
 
       {findings !== null && total === 0 && recent.length > 0 ? (

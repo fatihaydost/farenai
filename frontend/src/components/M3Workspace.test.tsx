@@ -1068,7 +1068,7 @@ describe("ScheduleBar", () => {
       />,
     );
 
-    expect(screen.getByText("Dikkat gerekiyor")).toBeInTheDocument();
+    expect(screen.getByText(/^İlgilenmeniz gerekiyor/)).toBeInTheDocument();
     assertCleanUiHygiene(container);
   });
 

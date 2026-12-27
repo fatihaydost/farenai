@@ -10,6 +10,7 @@ import {
   ApiError,
   type ExploreStartRequest,
   type FetchTier,
+  type SourceSummaryDTO,
 } from "../api/sourcesClient";
 import { useLocale, tx as txDirect } from "../i18n";
 import { isSafeHttpUrl, sanitizeSingleLine } from "../lib/format";
@@ -36,6 +37,11 @@ export interface ExploreCreatePanelProps {
   readonly onCancel: () => void;
   readonly isSubmitting?: boolean;
   readonly browserAvailable?: boolean;
+  /** Sources already there, to notice an address that is added twice. */
+  readonly sources?: readonly SourceSummaryDTO[];
+  readonly onSelectSource?: (sourceId: string) => void;
+  /** Given only when no AI model is connected, which exploring needs. */
+  readonly onOpenSettings?: () => void;
 }
 
 type FetchTierChoice = "" | Exclude<FetchTier, "feed">;
@@ -81,6 +87,16 @@ function hasUrlUserinfo(url: string): boolean {
   const authority =
     authorityEnd === -1 ? afterScheme : afterScheme.slice(0, authorityEnd);
   return authority.includes("@");
+}
+
+/** The part of an address that decides the page: no scheme, `www.`, fragment or last slash. */
+function comparableAddress(raw: string): string | null {
+  const url = normalizeSeedUrlInput(raw);
+  if (!isSafeHttpUrl(url)) {
+    return null;
+  }
+  const { host, pathname, search } = new URL(url);
+  return `${host.replace(/^www\./, "")}${pathname.replace(/\/+$/, "")}${search}`;
 }
 
 /** `www.karabuk.edu.tr/duyuru` → `karabuk.edu.tr`; `null` while the address is not complete. */
@@ -164,6 +180,9 @@ export function ExploreCreatePanel({
   onCancel,
   isSubmitting = false,
   browserAvailable = true,
+  sources = [],
+  onSelectSource,
+  onOpenSettings,
 }: ExploreCreatePanelProps) {
   const { locale, tx } = useLocale();
   const headingId = useId();
@@ -271,8 +290,8 @@ export function ExploreCreatePanel({
         setInstallingTemplateId(null);
         setTemplateNotice(
           localeRef.current === "en"
-            ? `Installed starter skill for "${tmpl.title_en}".`
-            : `"${tmpl.title_tr}" başlangıç yeteneği kuruldu.`,
+            ? `Guidance for "${tmpl.title_en}" now applies to every summary. You can turn it off under Settings → Skills.`
+            : `"${tmpl.title_tr}" yönergeleri artık bütün özetlerde kullanılıyor. Ayarlar → Yetenekler bölümünden kapatabilirsiniz.`,
         );
       })
       .catch((err: unknown) => {
@@ -308,6 +327,11 @@ export function ExploreCreatePanel({
 
   const busy = isSubmitting || localSubmitting;
   const selectedSignIn = signIns.find((item) => item.name === signInName);
+  const typedAddress = comparableAddress(seedUrl);
+  const twin =
+    typedAddress === null
+      ? undefined
+      : sources.find((source) => comparableAddress(source.seed_url) === typedAddress);
   const clearError = (): void => {
     setFormError(null);
     setInvalidField(null);
@@ -445,6 +469,21 @@ export function ExploreCreatePanel({
         }}
         noValidate
       >
+        {onOpenSettings !== undefined ? (
+          <div className="explore-alert explore-alert--warn" role="status" data-needs-model="true">
+            <AlertOctagonIcon />
+            <p className="explore-alert-text">
+              {tx(
+                "Sayfayı inceleyebilmek için bir yapay zekâ modeli bağlanmalı. Ücretsiz bir OpenRouter anahtarı yeterli.",
+                "An AI model must be connected to inspect a page. A free OpenRouter key is enough.",
+              )}{" "}
+              <button type="button" className="link-btn" onClick={onOpenSettings}>
+                {tx("Ayarları aç", "Open Settings")}
+              </button>
+            </p>
+          </div>
+        ) : null}
+
         {formError !== null ? (
           <div
             id={errorAlertId}
@@ -495,6 +534,27 @@ export function ExploreCreatePanel({
             }
           />
         </div>
+
+        {twin !== undefined ? (
+          <div className="explore-alert explore-alert--info" role="status" data-duplicate-source="true">
+            <CheckCircleIcon />
+            <p className="explore-alert-text">
+              {tx(
+                `Bu sayfa zaten “${twin.name}” adıyla ekli.`,
+                `This page is already added as “${twin.name}”.`,
+              )}{" "}
+              {onSelectSource !== undefined ? (
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={() => onSelectSource(twin.source_id)}
+                >
+                  {tx("Kaynağı aç", "Open it")}
+                </button>
+              ) : null}
+            </p>
+          </div>
+        ) : null}
 
         <div className="explore-field">
           <label className="explore-field-label" htmlFor={nameInputId}>
@@ -666,8 +726,8 @@ export function ExploreCreatePanel({
                             {isInstalling
                               ? tx("Kuruluyor…", "Installing…")
                               : tx(
-                                  "Bu konunun özet yönergelerini de ekle",
-                                  "Also add summary guidance for this topic",
+                                  "Bu konunun özet yönergelerini bütün kaynaklara ekle",
+                                  "Add this topic's summary guidance to all sources",
                                 )}
                           </span>
                         </button>

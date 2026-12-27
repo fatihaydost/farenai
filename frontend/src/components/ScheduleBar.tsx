@@ -72,7 +72,15 @@ function renderScheduleStatus(
     return (
       <span className="schedule-status schedule-status--bad">
         <AlertOctagonIcon />
-        <span>{tx("Dikkat gerekiyor", "Needs attention", locale)}</span>
+        <span>
+          {source.schedule_enabled && !isParentRadarPaused
+            ? tx(
+                `İlgilenmeniz gerekiyor · sonraki kontrol: ${formatRelativeSchedule(source.next_run_at, now, locale)}`,
+                `Needs attention · next check: ${formatRelativeSchedule(source.next_run_at, now, locale)}`,
+                locale,
+              )
+            : tx("İlgilenmeniz gerekiyor", "Needs attention", locale)}
+        </span>
       </span>
     );
   }

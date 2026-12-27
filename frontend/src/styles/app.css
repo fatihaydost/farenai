@@ -809,6 +809,13 @@
   border-top: 1px solid var(--hair);
 }
 
+.mbar-add-wrap--top {
+  margin: 0 0 4px;
+  padding: 0 0 6px;
+  border-top: 0;
+  border-bottom: 1px solid var(--hair);
+}
+
 .mbar-add {
   display: flex;
   align-items: center;
@@ -1385,6 +1392,15 @@
     var(--stage-bg) 55%,
     var(--stage-edge) 100%
   );
+}
+
+/* The drawing clips itself; an open menu may reach over the band's edge. */
+.page-head--band:has(.more-items) {
+  overflow: visible;
+}
+
+.stage-scene {
+  overflow: hidden;
 }
 
 .stage-scene,

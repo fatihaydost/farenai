@@ -1707,7 +1707,7 @@ describe("useSourceMonitor", () => {
 
       expect(result.current.isRunning).toBe(false);
       expect(result.current.error).toBeNull();
-      expect(result.current.runNotice).toBeNull();
+      expect(result.current.runNotice).toBe("Kontrol bitti: 2 değişiklik bulundu.");
       expect(result.current.records.map((r) => r.record_key)).toContain(
         "ann-after-run",
       );

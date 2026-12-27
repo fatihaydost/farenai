@@ -235,6 +235,18 @@ function formatErrorMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
+function describeFinishedRun(records: number, changes: number): string {
+  return changes === 0
+    ? tx(
+        `Kontrol bitti: değişiklik yok, ${formatCount(records, "tr")} kayıt okundu.`,
+        `Check finished: no changes, ${formatCount(records, "en")} records read.`,
+      )
+    : tx(
+        `Kontrol bitti: ${formatCount(changes, "tr")} değişiklik bulundu.`,
+        `Check finished: ${formatCount(changes, "en")} ${changes === 1 ? "change" : "changes"} found.`,
+      );
+}
+
 function formatRebaselineErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     return formatScopedRebaselineError(
@@ -1521,6 +1533,10 @@ export function useSourceMonitor(
       }
 
       releaseManualRunIfCurrent();
+
+      if (selectedSourceIdRef.current === targetSourceId && result.status === "ok") {
+        setRunNotice(describeFinishedRun(result.records_extracted, result.changes_detected));
+      }
 
       // If SSE run.finished already refreshed this exact run_id, skip redundant refetch
       const alreadyRefreshedRunId =

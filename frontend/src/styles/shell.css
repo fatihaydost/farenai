@@ -169,6 +169,8 @@
   inset: 0;
   z-index: 70;
   display: grid;
+  /* A definite row, so a window taller than the screen shrinks and scrolls inside. */
+  grid-template-rows: minmax(0, 1fr);
   place-items: center;
   padding: 24px;
   background-color: rgb(0 0 0 / 0.5);

@@ -671,14 +671,17 @@ describe("ExploreWorkspace — Sub-state B (awaiting_approval)", () => {
     // Section 2: Schema Lock & Expectations
     const schemaSection = container.querySelector('[data-section="schema-lock"]');
     expect(schemaSection).not.toBeNull();
-    expect(schemaSection).toHaveTextContent("Kayıt kimliği:");
-    expect(schemaSection?.querySelector("code.explore-key-badge")).toHaveTextContent("id");
+    expect(schemaSection).toHaveTextContent("Kayıtları ayırt eden alan:");
+    expect(schemaSection?.querySelector(".explore-key-badge")).toHaveAttribute(
+      "data-key-field",
+      "id",
+    );
 
     // Field tags: Zorunlu, Değişiklik izlenir, İzlenmez, types
     const viewsItem = schemaSection?.querySelector('[data-field-name="views_text"]');
     expect(viewsItem).not.toBeNull();
     expect(viewsItem).toHaveTextContent("Görüntülenme");
-    expect(viewsItem).toHaveTextContent("str");
+    expect(viewsItem).toHaveTextContent("Metin");
     expect(viewsItem).toHaveTextContent("İzlenmez");
     expect(viewsItem).not.toHaveTextContent("Zorunlu");
 

@@ -559,3 +559,13 @@ export function formatBytes(
   ).format(mb);
   return `${formatted} MB`;
 }
+
+/** Case- and diacritic-insensitive form, so `yok` finds `YÖK` and `ISPARTA` finds `Isparta`. */
+export function foldForSearch(text: string): string {
+  return text
+    .trim()
+    .replace(/[İIı]/g, "i")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "");
+}

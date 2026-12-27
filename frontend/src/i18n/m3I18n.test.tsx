@@ -309,7 +309,7 @@ describe("M3 views in English", () => {
         now={FIXED_NOW}
       />,
     );
-    expect(screen.getByText("Needs attention")).toBeInTheDocument();
+    expect(screen.getByText(/^Needs attention/)).toBeInTheDocument();
     assertNoTurkishCopy(container);
 
     rerender(

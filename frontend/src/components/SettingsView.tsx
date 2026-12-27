@@ -45,6 +45,7 @@ import { McpServersTab } from "./McpServersTab";
 import { PreferencesTab } from "./PreferencesTab";
 import { Reveal } from "./Reveal";
 import { SkillsTab } from "./SkillsTab";
+import { NotificationSetting } from "./NotificationSetting";
 import { ThemeSetting } from "./ThemeSetting";
 
 type RadarSummaryDTO = components["schemas"]["RadarSummaryDTO"];
@@ -487,6 +488,7 @@ export function SettingsView({
             {renderPanelHead("general")}
             <LanguageSetting onLocaleChange={onLocaleChange} />
             <ThemeSetting />
+            <NotificationSetting />
           </>
         ) : null}
       </div>
@@ -532,7 +534,7 @@ export function SettingsView({
 
             <section
               className="xray-card"
-              aria-label={tx("Kayıtlı gizli anahtarlar", "Saved secrets")}
+              aria-label={tx("Kayıtlı site girişleri", "Saved site sign-ins")}
             >
               <header className="xray-card-head">
                 <h2>{tx("Kayıtlı girişler", "Saved sign-ins")}</h2>

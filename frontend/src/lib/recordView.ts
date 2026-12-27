@@ -1811,6 +1811,14 @@ export function formatXRayErrorMessage(
   );
 
   if (normalized.length > 0) {
+    const few = /too_few_records: extracted (\d+), at least (\d+) expected/i.exec(normalized);
+    if (few !== null) {
+      return tx(
+        `Kod ${few[1]} kayıt buldu; en az ${few[2]} kayıt bekleniyor. Değişiklik kaydedilmedi.`,
+        `The code found ${few[1]} records; at least ${few[2]} are expected. Nothing was saved.`,
+        locale,
+      );
+    }
     if (/schema.*locked|record_schema.*immutable|record_key.*immutable|incompatible.*schema/i.test(normalized)) {
       return tx(
         "Şema ve kayıt anahtarı kilitli olduğu için değiştirilemez.",
@@ -2075,6 +2083,14 @@ export function formatActionErrorMessage(
   );
 
   if (normalized.length > 0) {
+    const missing = /^missing_arguments:\s*(.+)$/i.exec(normalized);
+    if (missing !== null) {
+      return tx(
+        `Bu araç şu bilgiler olmadan çalışmaz: ${missing[1]}. Parametrelere değerini yazıp yeniden onaylayın.`,
+        `This tool cannot run without: ${missing[1]}. Fill it in under the parameters and approve again.`,
+        locale,
+      );
+    }
     if (status === 404) {
       return tx(
         "Eylem kaydı bulunamadı.",
