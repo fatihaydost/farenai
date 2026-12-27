@@ -1098,7 +1098,7 @@ def extract(reader, log):
 
 @pytest.mark.docker
 async def test_l3_image_digest_pinning_rejects_mismatch(tmp_path: Path) -> None:
-    """Mismatched ``expected_image_id`` fails closed with ``sandbox_unavailable``, 0 containers."""
+    """An unknown ``expected_image_id`` fails closed with ``sandbox_unavailable``, 0 containers."""
     store, bundle = _create_snapshot_bundle(tmp_path)
     wrong_digest = "sha256:" + ("0" * 64)
     config, runner = _make_runner(
@@ -1117,7 +1117,8 @@ def extract(reader, log):
         assert result.status == "sandbox_unavailable"
         assert result.records == []
         assert result.oom_killed is False
-        assert "mismatch" in result.stderr_tail.lower()
+        # The pin is looked up by ID, so a wrong one is simply not there.
+        assert "missing locally" in result.stderr_tail.lower()
         await _assert_no_instance_containers(config)
         assert not config.run_base_dir.exists() or list(config.run_base_dir.iterdir()) == []
 
