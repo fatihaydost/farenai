@@ -488,7 +488,6 @@ export function SettingsView({
             {renderPanelHead("general")}
             <LanguageSetting onLocaleChange={onLocaleChange} />
             <ThemeSetting />
-            <NotificationSetting />
           </>
         ) : null}
       </div>
@@ -939,6 +938,7 @@ export function SettingsView({
         {activeTab === "preferences" ? (
           <>
             {renderPanelHead("preferences")}
+            <NotificationSetting />
             <PreferencesTab radars={radars} now={now} />
           </>
         ) : null}
