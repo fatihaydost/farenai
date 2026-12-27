@@ -958,38 +958,20 @@
   }
 }
 
-/* The name comes first: in a narrow pane the buttons shrink to their icons, the main one last. */
+/* The head belongs to the name: its buttons are icons, named by their tooltip. */
 @media (min-width: 1160px) {
-  @container page (max-width: 540px) {
-    .shell--map .pane-head > .radar-actions .btn.quiet > span {
-      clip-path: inset(50%);
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      white-space: nowrap;
-    }
-
-    .shell--map .pane-head > .radar-actions .btn.btn.quiet {
-      width: 34px;
-      padding: 0;
-    }
+  .pane-head > :is(.page-head-actions, .radar-actions) .btn > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
-  @container page (max-width: 440px) {
-    .shell--map .pane-head > :is(.page-head-actions, .radar-actions) .btn > span {
-      clip-path: inset(50%);
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      white-space: nowrap;
-    }
-
-    .shell--map .pane-head > :is(.page-head-actions, .radar-actions) .btn.btn {
-      width: 34px;
-      padding: 0;
-    }
+  .pane-head > :is(.page-head-actions, .radar-actions) .btn.btn {
+    width: 34px;
+    padding: 0;
   }
 }
 
