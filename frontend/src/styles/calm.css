@@ -295,6 +295,12 @@
     padding-inline: 14px;
   }
 
+  /* Without this the text of the closed select is cut at the bottom in Chromium. */
+  .explore-schedule-choice .explore-select {
+    max-width: 320px;
+    padding-block: 0;
+  }
+
   .feedback-votes .btn.btn.feedback-btn {
     width: 32px;
     height: 32px;
@@ -529,4 +535,10 @@
   .settings-main .setting-row > .btn {
     align-self: flex-start;
   }
+}
+
+/* The bar floats over the page, so it takes the page colour instead of a white band. */
+.explore-actions--sticky {
+  background-color: var(--bg);
+  border-top: 0;
 }
