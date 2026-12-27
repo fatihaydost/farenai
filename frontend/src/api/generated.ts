@@ -3266,6 +3266,21 @@ export interface components {
             provider_id: string;
         };
         /**
+         * ProviderPresetDTO
+         * @description A kind of provider that can be connected, with where to get a key for it.
+         */
+        ProviderPresetDTO: {
+            /** Default Base Url */
+            default_base_url: string | null;
+            /** Key Url */
+            key_url: string | null;
+            /**
+             * Preset
+             * @enum {string}
+             */
+            preset: "openrouter" | "anthropic" | "openai" | "local" | "custom";
+        };
+        /**
          * ProviderSaveRequest
          * @description Connect a provider, or change one; an empty ``api_key`` keeps the stored key.
          */
@@ -3293,13 +3308,15 @@ export interface components {
         };
         /**
          * ProvidersListResponse
-         * @description Connected providers and the free-only switch.
+         * @description Connected providers, the kinds that can be connected, and the free-only switch.
          */
         ProvidersListResponse: {
             /** Free Only */
             free_only: boolean;
             /** Items */
             items: components["schemas"]["ProviderDTO"][];
+            /** Presets */
+            presets: components["schemas"]["ProviderPresetDTO"][];
         };
         /**
          * RadarBatchRunRequest

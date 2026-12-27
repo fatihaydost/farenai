@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { MAP_PANEL_STORAGE_KEY, useMapPanel } from "../hooks/useMapPanel";
+import { SIDE_STORAGE_KEY, useMapPanel } from "../hooks/useMapPanel";
 import { LocaleProvider } from "../i18n";
 import { MapLayout } from "./MapLayout";
 
@@ -16,7 +16,15 @@ const refs = {
 
 function Page() {
   return (
-    <MapLayout title="YDS" panel={useMapPanel()} {...refs} onPoint={() => {}} onFit={onFit} isTurned={false} onResetView={() => {}}>
+    <MapLayout
+      panel={useMapPanel()}
+      {...refs}
+      onPoint={() => {}}
+      onFit={onFit}
+      isTurned={false}
+      onResetView={() => {}}
+      sideHead={<b>Radar</b>}
+    >
       <h1>YDS</h1>
     </MapLayout>
   );
@@ -46,33 +54,27 @@ afterEach(() => {
 });
 
 describe("MapLayout", () => {
-  it("puts the panel away, remembers it, and brings it back with the focus in place", () => {
+  it("puts the side pane away, remembers it, and brings it back with the focus in place", () => {
     show(true);
-    fireEvent.click(screen.getByRole("button", { name: "Paneli kapat" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yan paneli kapat" }));
+    expect(refs.stageRef.current?.parentElement).toHaveAttribute("hidden");
+    expect(window.localStorage.getItem(SIDE_STORAGE_KEY)).toBe("closed");
+    expect(screen.getByRole("heading", { name: "YDS" })).toBeVisible();
 
-    expect(refs.paneRef.current).toHaveAttribute("inert");
-    expect(window.localStorage.getItem(MAP_PANEL_STORAGE_KEY)).toBe("closed");
-    expect(onFit).toHaveBeenCalledTimes(1);
-    const open = screen.getByRole("button", { name: /YDS.*paneli aç/ });
+    const open = screen.getByRole("button", { name: "Yan paneli aç" });
     expect(open).toHaveFocus();
-
     fireEvent.click(open);
-    expect(refs.paneRef.current).not.toHaveAttribute("inert");
-    expect(window.localStorage.getItem(MAP_PANEL_STORAGE_KEY)).toBeNull();
-    expect(screen.getByRole("button", { name: "Paneli kapat" })).toHaveFocus();
+    expect(refs.stageRef.current?.parentElement).not.toHaveAttribute("hidden");
+    expect(window.localStorage.getItem(SIDE_STORAGE_KEY)).toBeNull();
+    expect(onFit).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Yan paneli kapat" })).toHaveFocus();
   });
 
-  it("starts closed when it was left closed", () => {
-    window.localStorage.setItem(MAP_PANEL_STORAGE_KEY, "closed");
-    show(true);
-    expect(refs.paneRef.current).toHaveAttribute("inert");
-    expect(onFit).not.toHaveBeenCalled();
-  });
-
-  it("always shows the panel when it lies below the radar", () => {
-    window.localStorage.setItem(MAP_PANEL_STORAGE_KEY, "closed");
+  it("always shows the radar when it stands above the list", () => {
+    window.localStorage.setItem(SIDE_STORAGE_KEY, "closed");
     show(false);
-    expect(refs.paneRef.current).not.toHaveAttribute("inert");
+    expect(refs.stageRef.current?.parentElement).not.toHaveAttribute("hidden");
     expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByText("Radar")).toBeNull();
   });
 });

@@ -18,7 +18,7 @@ import {
   type LabelPlacement,
   type Point,
 } from "./radarLayout";
-import { coveredLeft, paneArea } from "./mapLink";
+import { isListBeside, paneArea } from "./mapLink";
 import { createOrbit } from "./orbit";
 import type { RadarMark } from "./radarMarks";
 
@@ -566,11 +566,9 @@ export function createRadarScene(
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
     }
-    const covered = coveredLeft(pane);
-    const free = width - covered;
-    const narrow = covered === 0 && width < NARROW_BELOW;
+    const narrow = !isListBeside(stage, pane) && width < NARROW_BELOW;
     view = strip ? (narrow ? STRIP_NARROW : STRIP) : narrow ? NARROW : WIDE;
-    size = Math.min(free * view.widthShare, height * view.heightShare);
+    size = Math.min(width * view.widthShare, height * view.heightShare);
     sinRoll = Math.sin(view.roll * RAD);
     cosRoll = Math.cos(view.roll * RAD);
     if (strip) {
@@ -586,7 +584,7 @@ export function createRadarScene(
       target = { cx, size };
       glide = 1;
     } else {
-      target = { cx: covered + free * view.x, size };
+      target = { cx: width * view.x, size };
       glide = gliding && !still ? 0 : 1;
       from = held;
       layout();

@@ -17,6 +17,7 @@ from faren.api.dto import (
     ProviderDTO,
     ProviderKeySource,
     ProviderModelsResponse,
+    ProviderPresetDTO,
     ProviderSaveRequest,
     ProviderSaveResponse,
     ProvidersListResponse,
@@ -43,6 +44,7 @@ from faren.llm.router import LLMRouter
 from faren.providers import (
     OPENROUTER_PROVIDER_ID,
     PRESET_BASE_URLS,
+    PRESET_KEY_URLS,
     PRESET_NAMES,
     ProviderKeys,
     ProviderPreset,
@@ -119,6 +121,21 @@ def _list_providers(conn: sqlite3.Connection, env_key: str | None) -> list[Provi
     ]
 
 
+def _answer(items: list[ProviderDTO]) -> ProvidersListResponse:
+    return ProvidersListResponse(
+        items=items,
+        presets=[
+            ProviderPresetDTO(
+                preset=preset,
+                default_base_url=PRESET_BASE_URLS.get(preset),
+                key_url=PRESET_KEY_URLS.get(preset),
+            )
+            for preset in PRESET_NAMES
+        ],
+        free_only=not are_paid_models_allowed(),
+    )
+
+
 def _resolve_base_url(preset: ProviderPreset, base_url: str | None, bind_port: int | None) -> str:
     # The key of a named provider only ever goes to that provider's own address.
     fixed = preset in ("openrouter", "anthropic", "openai")
@@ -189,7 +206,7 @@ def create_providers_router() -> APIRouter:
     async def list_providers(request: Request) -> ProvidersListResponse:
         env_key = _env_key(request)
         items = await _require_db(request).run(lambda conn: _list_providers(conn, env_key))
-        return ProvidersListResponse(items=items, free_only=not are_paid_models_allowed())
+        return _answer(items)
 
     @router.post("/providers/check", response_model=ProviderCheckResponse)
     async def check_provider(
@@ -314,7 +331,7 @@ def create_providers_router() -> APIRouter:
         async with _lock(request):
             items, config = await _require_db(request).run(_tx)
             _swap(request, config)
-        return ProvidersListResponse(items=items, free_only=not are_paid_models_allowed())
+        return _answer(items)
 
     @router.get("/providers/{provider_id}/models", response_model=ProviderModelsResponse)
     async def list_provider_models(provider_id: str, request: Request) -> ProviderModelsResponse:
@@ -386,7 +403,7 @@ def create_providers_router() -> APIRouter:
         async with _lock(request):
             items = await _require_db(request).run(_tx)
             set_paid_models_choice(not payload.free_only)
-        return ProvidersListResponse(items=items, free_only=payload.free_only)
+        return _answer(items)
 
     return router
 

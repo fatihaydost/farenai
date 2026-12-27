@@ -331,8 +331,8 @@ export interface GroupTreeProps {
   readonly sources: readonly SourceSummaryDTO[];
   readonly currentRadarId: string | null;
   readonly currentSourceId: string | null;
-  /** Only one group is open at a time, so every group stays in sight. */
-  readonly openRadarId: string | null;
+  /** Groups the reader has folded; all others show their sources. */
+  readonly closedRadarIds: ReadonlySet<string>;
   readonly onToggleRadar: (radarId: string) => void;
   readonly onSelectRadar: (radarId: string) => void;
   readonly onSelectSource: (sourceId: string) => void;
@@ -343,7 +343,7 @@ export function GroupTree({
   sources,
   currentRadarId,
   currentSourceId,
-  openRadarId,
+  closedRadarIds,
   onToggleRadar,
   onSelectRadar,
   onSelectSource,
@@ -353,7 +353,7 @@ export function GroupTree({
 
   return radars.map((radar) => {
     const members = sources.filter((source) => source.radar_id === radar.radar_id);
-    const isOpen = members.length > 0 && radar.radar_id === openRadarId;
+    const isOpen = members.length > 0 && !closedRadarIds.has(radar.radar_id);
     const isPaused = radar.status === "paused" || !radar.enabled;
     const hasUnread = radar.unread_alert_count > 0 && !isPaused;
     const tones = members.map((source) => getSourceSidebarMeta(source, locale).tone);

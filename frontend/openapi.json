@@ -4840,6 +4840,52 @@
         "title": "ProviderModelsResponse",
         "type": "object"
       },
+      "ProviderPresetDTO": {
+        "additionalProperties": false,
+        "description": "A kind of provider that can be connected, with where to get a key for it.",
+        "properties": {
+          "default_base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Base Url"
+          },
+          "key_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Url"
+          },
+          "preset": {
+            "enum": [
+              "openrouter",
+              "anthropic",
+              "openai",
+              "local",
+              "custom"
+            ],
+            "title": "Preset",
+            "type": "string"
+          }
+        },
+        "required": [
+          "preset",
+          "default_base_url",
+          "key_url"
+        ],
+        "title": "ProviderPresetDTO",
+        "type": "object"
+      },
       "ProviderSaveRequest": {
         "additionalProperties": false,
         "description": "Connect a provider, or change one; an empty ``api_key`` keeps the stored key.",
@@ -4919,7 +4965,7 @@
       },
       "ProvidersListResponse": {
         "additionalProperties": false,
-        "description": "Connected providers and the free-only switch.",
+        "description": "Connected providers, the kinds that can be connected, and the free-only switch.",
         "properties": {
           "free_only": {
             "title": "Free Only",
@@ -4931,10 +4977,18 @@
             },
             "title": "Items",
             "type": "array"
+          },
+          "presets": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderPresetDTO"
+            },
+            "title": "Presets",
+            "type": "array"
           }
         },
         "required": [
           "items",
+          "presets",
           "free_only"
         ],
         "title": "ProvidersListResponse",

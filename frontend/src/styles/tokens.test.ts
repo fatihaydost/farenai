@@ -426,8 +426,8 @@ describe("tokens.css Set A dual-theme and accessibility contract", () => {
 
     // Dark theme exact Set A colors (identical across [data-theme="dark"] and prefers-color-scheme)
     for (const darkScope of [darkAttr, darkMedia]) {
-      expect(resolveCssVar("--bg", darkScope, light)).toBe("#0b1110");
-      expect(resolveCssVar("--surface", darkScope, light)).toBe("#171d1c");
+      expect(resolveCssVar("--bg", darkScope, light)).toBe("#141a19");
+      expect(resolveCssVar("--surface", darkScope, light)).toBe("#1b2221");
       expect(resolveCssVar("--primary", darkScope, light)).toBe("#6da499");
       expect(resolveCssVar("--text", darkScope, light)).toBe("#f1f4f3");
       expect(resolveCssVar("--mark", darkScope, light)).toBe("#f8606f");

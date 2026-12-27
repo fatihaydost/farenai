@@ -4,10 +4,10 @@ import { useMapPanel } from "../hooks/useMapPanel";
 import type { GroupNode } from "../lib/groupNodes";
 import { createGroupScene, type GroupScene } from "../lib/groupScene";
 import { lightRows } from "../lib/mapLink";
+import { useLocale } from "../i18n";
 import { MapLayout } from "./MapLayout";
 
 export interface GroupMapProps {
-  readonly title: string;
   readonly nodes: readonly GroupNode[];
   readonly isRunning: boolean;
   readonly onSelectSource: (sourceId: string) => void;
@@ -20,12 +20,12 @@ export interface GroupMapProps {
  * (`aria-hidden`).
  */
 export function GroupMap({
-  title,
   nodes,
   isRunning,
   onSelectSource,
   children,
 }: GroupMapProps) {
+  const { tx } = useLocale();
   const panel = useMapPanel();
   const [isTurned, setIsTurned] = useState(false);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -67,7 +67,6 @@ export function GroupMap({
 
   return (
     <MapLayout
-      title={title}
       panel={panel}
       stageRef={stageRef}
       hostRef={hostRef}
@@ -76,6 +75,7 @@ export function GroupMap({
       onFit={fit}
       isTurned={isTurned}
       onResetView={resetView}
+      sideHead={<span className="side-name">{tx("Grup haritası", "Group map")}</span>}
     >
       {children}
     </MapLayout>

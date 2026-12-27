@@ -9,7 +9,7 @@
  */
 
 import { placeOnDome, type DomePlace, type GroupNode } from "./groupNodes";
-import { coveredLeft, paneArea } from "./mapLink";
+import { isListBeside, paneArea } from "./mapLink";
 import { createOrbit } from "./orbit";
 import { boxesOverlap, type Box } from "./radarLayout";
 
@@ -363,11 +363,9 @@ export function createGroupScene(
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
     }
-    const covered = coveredLeft(pane);
-    const free = width - covered;
     keep =
       pane === undefined ? keepAreas() : [...keepAreas(), paneArea(stage, pane)];
-    if (covered === 0 && width < NARROW_BELOW) {
+    if (!isListBeside(stage, pane) && width < NARROW_BELOW) {
       const top = Math.max(0, ...keep.filter((b) => b[1] < height / 2).map((b) => b[3]));
       const bottom = Math.min(height, ...keep.filter((b) => b[1] >= height / 2).map((b) => b[1]));
       // Centred in the room between the headline and the buttons.
@@ -378,9 +376,9 @@ export function createGroupScene(
       };
     } else {
       target = {
-        cx: covered + free / 2,
+        cx: width / 2,
         middle: height / 2,
-        size: Math.min(free * 0.36, height * 0.52),
+        size: Math.min(width * 0.4, height * 0.52),
       };
     }
     from = held;

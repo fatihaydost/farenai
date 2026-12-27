@@ -437,8 +437,7 @@ describe("XRayDrawer (M5 Dialog A11y, Timeline, Specs/Diff/Rollback, Snapshots)"
 });
 
 describe("SettingsView (M5 Secrets & Model Configs)", () => {
-  it("clears secret value on create, sends JSON DELETE body, localizes 409/B-R1 errors, and preserves extra_body verbatim on model save (C1/I5)", async () => {
-    let capturedPutModelsBody: Record<string, unknown> | null = null;
+  it("clears secret value on create, sends JSON DELETE body, localizes 409/B-R1 errors and shows usage (C1/I5)", async () => {
     let capturedDeleteInit: RequestInit | undefined;
 
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
@@ -484,36 +483,6 @@ describe("SettingsView (M5 Secrets & Model Configs)", () => {
           409,
         );
       }
-      if (url === "/api/model-configs" && method === "GET") {
-        return makeJsonResponse({
-          paid_models_allowed: false,
-          llm_configured: true,
-          roles: [
-            {
-              role: "explorer",
-              source: "default",
-              targets: [
-                {
-                  target_name: "or-free-1",
-                  priority: 1,
-                  provider: "openrouter",
-                  model: "nvidia/nemotron-3-super-120b-a12b:free",
-                  base_url: null,
-                  extra_body: { reasoning: { enabled: false } },
-                  supports_structured_output: true,
-                  response_format_mode: "json_object",
-                  timeout_s: 45,
-                  max_tokens: 4096,
-                  enabled: true,
-                },
-              ],
-            },
-            { role: "canary", source: "default", targets: [] },
-            { role: "repairer", source: "default", targets: [] },
-            { role: "analyst", source: "default", targets: [] },
-          ],
-        });
-      }
       if (url === "/api/usage" && method === "GET") {
         return makeJsonResponse({
           days_7d: [],
@@ -524,18 +493,6 @@ describe("SettingsView (M5 Secrets & Model Configs)", () => {
           zero_llm_runs_30d: 92,
           total_runs_30d: 100,
           steady_state_zero_cost_ratio: 0.92,
-        });
-      }
-      if (url === "/api/model-configs/explorer" && method === "PUT") {
-        capturedPutModelsBody = JSON.parse(String(init?.body ?? "{}")) as Record<
-          string,
-          unknown
-        >;
-        return makeJsonResponse({
-          role: "explorer",
-          source: "db",
-          targets: (capturedPutModelsBody["targets"] as unknown[]) ?? [],
-          reloaded: false,
         });
       }
       return makeJsonResponse({});
@@ -595,32 +552,7 @@ describe("SettingsView (M5 Secrets & Model Configs)", () => {
       (capturedDeleteInit?.headers as Record<string, string>)["Content-Type"],
     ).toBe("application/json");
 
-    // Models tab: free guard banner, workspace usage, extra_body preserved verbatim, reloaded=false notice
-    fireEvent.click(screen.getByRole("tab", { name: "Yapay zekâ" }));
-    await waitFor(() => {
-      expect(
-        screen.getByText(
-          "Ücretsiz model koruması etkin: yalnızca ':free' modelleri kabul edilir.",
-        ),
-      ).toBeInTheDocument();
-      expect(screen.getByText("%92")).toBeInTheDocument();
-    });
-
-    fireEvent.click(
-      screen.getByRole("button", { name: "Değişiklikleri kaydet" }),
-    );
-    await waitFor(() => {
-      expect(
-        screen.getByText(/sunucuyu yeniden başlatın/i),
-      ).toBeInTheDocument();
-    });
-    const savedTargets = (
-      capturedPutModelsBody as Record<string, unknown> | null
-    )?.["targets"] as Array<Record<string, unknown>> | undefined;
-    expect(savedTargets?.[0]?.["extra_body"]).toEqual({
-      reasoning: { enabled: false },
-    });
-    expect(savedTargets?.[0]?.["supports_structured_output"]).toBe(true);
-    expect(savedTargets?.[0]?.["response_format_mode"]).toBe("json_object");
+    fireEvent.click(screen.getByRole("tab", { name: "Kullanım" }));
+    await screen.findByText("%92");
   });
 });

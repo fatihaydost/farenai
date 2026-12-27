@@ -34,7 +34,7 @@ export function lightRows(pane: HTMLElement | null, key: string | null): void {
 
 /** Brings a row to the middle of its panel, or of the page when the panel is part of it. */
 export function scrollToRow(pane: HTMLElement, row: HTMLElement, behavior: ScrollBehavior): void {
-  if (getComputedStyle(pane).position !== "absolute") {
+  if (getComputedStyle(pane).overflowY !== "auto") {
     row.scrollIntoView({ block: "center", behavior });
     return;
   }
@@ -44,27 +44,20 @@ export function scrollToRow(pane: HTMLElement, row: HTMLElement, behavior: Scrol
   pane.scrollTo({ top, behavior });
 }
 
-/** Width a panel takes from the left of its stage; 0 when it lies below or is put away. */
-export function coveredLeft(pane: HTMLElement | undefined): number {
-  if (
-    pane === undefined ||
-    pane.dataset["closed"] !== undefined ||
-    getComputedStyle(pane).position !== "absolute"
-  ) {
-    return 0;
+/** The list stands beside the stage, not below it. */
+export function isListBeside(stage: HTMLElement, pane: HTMLElement | undefined): boolean {
+  if (pane === undefined) {
+    return false;
   }
-  // Layout values, not the painted box: the panel may still be sliding.
-  return pane.offsetLeft + pane.offsetWidth;
+  const list = pane.getBoundingClientRect();
+  return list.width > 0 && list.right <= stage.getBoundingClientRect().left + 2;
 }
 
-/** Part of the stage that labels leave to the panel, or to the button that brings it back. */
+/** Part of the stage that the list covers; labels keep out of it. */
 export function paneArea(stage: HTMLElement, pane: HTMLElement): Box {
-  const covered = coveredLeft(pane);
-  if (covered > 0) {
-    return [0, 0, covered + 14, stage.clientHeight];
+  if (isListBeside(stage, pane)) {
+    return [0, 0, 0, 0];
   }
-  if (pane.dataset["closed"] !== undefined) {
-    return [0, 0, 400, 70];
-  }
-  return [0, pane.offsetTop - stage.offsetTop - 4, stage.clientWidth, stage.clientHeight];
+  const top = pane.getBoundingClientRect().top - stage.getBoundingClientRect().top;
+  return [0, top - 4, stage.clientWidth, stage.clientHeight];
 }

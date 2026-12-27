@@ -34,6 +34,11 @@ PRESET_BASE_URLS: dict[ProviderPreset, str] = {
     "openai": "https://api.openai.com/v1",
     "local": "http://127.0.0.1:11434/v1",
 }
+PRESET_KEY_URLS: dict[ProviderPreset, str] = {
+    "openrouter": "https://openrouter.ai/settings/keys",
+    "anthropic": "https://platform.claude.com/settings/keys",
+    "openai": "https://platform.openai.com/api-keys",
+}
 PRESET_NAMES: dict[ProviderPreset, str] = {
     "openrouter": "OpenRouter",
     "anthropic": "Anthropic",

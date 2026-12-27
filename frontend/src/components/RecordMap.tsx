@@ -8,27 +8,31 @@ import { createRadarScene, type RadarBand, type RadarScene } from "../lib/radarS
 import { MapLayout } from "./MapLayout";
 
 export interface RecordMapProps {
-  readonly title: string;
   readonly marks: readonly RadarMark[];
   readonly bands: readonly RadarBand[];
   readonly isRunning: boolean;
   /** Makes sure the list is the open tab before a record is looked up in it. */
   readonly onShowRecords: () => void;
+  readonly sideHead?: ReactNode;
+  readonly sideBody?: ReactNode;
+  readonly isStageShown?: boolean;
   readonly children: ReactNode;
 }
 
 /**
- * Source page: the radar fills the page like a map and the records lie over it in a panel. A row
+ * Source page: the records on the left, the radar in the pane beside them. A row
  * and its point are the same thing, so pointing at one lights the other.
  *
- * The drawing is decorative (`aria-hidden`); everything on it is also in the panel.
+ * The drawing is decorative (`aria-hidden`); everything on it is also in the list.
  */
 export function RecordMap({
-  title,
   marks,
   bands,
   isRunning,
   onShowRecords,
+  sideHead,
+  sideBody,
+  isStageShown = true,
   children,
 }: RecordMapProps) {
   const { tx } = useLocale();
@@ -40,9 +44,6 @@ export function RecordMap({
   const sceneRef = useRef<RadarScene | null>(null);
   const showRef = useRef(onShowRecords);
   showRef.current = () => {
-    if (!panel.isOpen) {
-      panel.setOpen(true);
-    }
     onShowRecords();
   };
 
@@ -97,7 +98,6 @@ export function RecordMap({
 
   return (
     <MapLayout
-      title={title}
       panel={panel}
       stageRef={stageRef}
       hostRef={hostRef}
@@ -106,6 +106,9 @@ export function RecordMap({
       onFit={fit}
       isTurned={isTurned}
       onResetView={resetView}
+      sideHead={sideHead}
+      sideBody={sideBody}
+      isStageShown={isStageShown}
     >
       {children}
     </MapLayout>

@@ -145,6 +145,7 @@ function isMenuOpen(): boolean {
 }
 
 afterEach(() => {
+  window.localStorage.clear();
   cleanup();
   vi.restoreAllMocks();
 });
@@ -670,7 +671,7 @@ describe("AppShell", () => {
     }
   });
 
-  it("renders + Kaynak ekle in sidebar below Kaynaklar header, reflects active create mode, and updates topbar/mobile labels", () => {
+  it("renders Kaynak ekle at the top of the sidebar, reflects active create mode, and updates topbar/mobile labels", () => {
     const onStartCreate = vi.fn();
     const onSelectSource = vi.fn();
 
@@ -688,15 +689,11 @@ describe("AppShell", () => {
     );
 
     const sidebar = screen.getByRole("complementary", { name: "Gezinme" });
-    const addBtn = sidebar.querySelector<HTMLButtonElement>("button.nav-add");
+    const addBtn = sidebar.querySelector<HTMLButtonElement>("button.nav-new");
     expect(addBtn).not.toBeNull();
     expect(addBtn).toHaveAccessibleName("Kaynak ekle");
     expect(addBtn?.querySelector("svg.i")).not.toBeNull();
     expect(addBtn).not.toHaveAttribute("aria-current");
-
-    // In the same heading row as its section label
-    const navLabel = sidebar.querySelector("p.nav-label");
-    expect(navLabel?.nextElementSibling).toBe(addBtn);
 
     // Click triggers onStartCreate
     if (addBtn !== null) {
@@ -718,7 +715,7 @@ describe("AppShell", () => {
       </AppShell>,
     );
 
-    const activeAddBtn = sidebar.querySelector<HTMLButtonElement>("button.nav-add");
+    const activeAddBtn = sidebar.querySelector<HTMLButtonElement>("button.nav-new");
     expect(activeAddBtn).toHaveAttribute("aria-current", "page");
 
     const nav = within(sidebar).getByRole("navigation", { name: "İzlenen kaynaklar" });
@@ -1364,32 +1361,50 @@ describe("AppShell", () => {
     const toggle = (name: string) =>
       within(sidebar()).getByRole("button", { name: `${name} grubunun kaynakları` });
 
-    it("opens the group of the current source and only one group at a time", () => {
+    it("shows every group's sources, folds one without leaving the page and remembers it", () => {
       const onSelectRadar = vi.fn();
-      show({ onSelectRadar });
+      const { unmount } = show({ onSelectRadar });
       expect(within(sidebar()).getByRole("button", { name: /TÜBİTAK/ })).toHaveAttribute(
         "aria-current",
         "page",
       );
-      expect(within(sidebar()).queryByRole("button", { name: /ÖSYM/ })).toBeNull();
+      expect(within(sidebar()).getByRole("button", { name: /ÖSYM/ })).toBeInTheDocument();
 
       fireEvent.click(toggle("Sınavlar"));
-      expect(toggle("Sınavlar")).toHaveAttribute("aria-expanded", "true");
-      expect(toggle("Burslar")).toHaveAttribute("aria-expanded", "false");
-      expect(within(sidebar()).getByRole("button", { name: /ÖSYM/ })).toBeInTheDocument();
-      expect(within(sidebar()).queryByRole("button", { name: /TÜBİTAK/ })).toBeNull();
-      // The arrow never leaves the page.
+      expect(toggle("Sınavlar")).toHaveAttribute("aria-expanded", "false");
+      expect(toggle("Burslar")).toHaveAttribute("aria-expanded", "true");
+      expect(within(sidebar()).queryByRole("button", { name: /ÖSYM/ })).toBeNull();
       expect(onSelectRadar).not.toHaveBeenCalled();
 
-      fireEvent.click(toggle("Sınavlar"));
+      unmount();
+      show();
       expect(toggle("Sınavlar")).toHaveAttribute("aria-expanded", "false");
     });
 
     it("shows on a closed group that one of its sources needs attention", () => {
       show();
-      expect(sidebar().querySelectorAll('[data-group-trouble="bad"]')).toHaveLength(1);
-      fireEvent.click(toggle("Sınavlar"));
       expect(sidebar().querySelector("[data-group-trouble]")).toBeNull();
+      fireEvent.click(toggle("Sınavlar"));
+      expect(sidebar().querySelectorAll('[data-group-trouble="bad"]')).toHaveLength(1);
+    });
+
+    it("finds a source by name, also in a folded group", () => {
+      const onSelectSource = vi.fn();
+      show({ onSelectSource });
+      fireEvent.click(toggle("Sınavlar"));
+      fireEvent.click(within(sidebar()).getByRole("button", { name: "Kaynak ara" }));
+      fireEvent.change(within(sidebar()).getByRole("searchbox"), { target: { value: "ösym" } });
+      expect(within(sidebar()).queryByRole("button", { name: /TÜBİTAK/ })).toBeNull();
+      fireEvent.click(within(sidebar()).getByRole("button", { name: /ÖSYM/ }));
+      expect(onSelectSource).toHaveBeenCalledWith("s2");
+    });
+
+    it("puts the menu away and brings it back", () => {
+      show();
+      fireEvent.click(within(sidebar()).getByRole("button", { name: "Menüyü kapat" }));
+      expect(screen.queryByRole("complementary", { name: "Gezinme" })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Menüyü aç" }));
+      expect(sidebar()).toBeInTheDocument();
     });
 
     it("keeps adding a source possible when every source has a group", () => {
@@ -1409,7 +1424,7 @@ describe("AppShell", () => {
       expect(within(nav).getAllByRole("button")).toHaveLength(1);
     });
 
-    it("opens another group in the phone menu without closing the menu", () => {
+    it("folds a group in the phone menu without closing the menu", () => {
       const onSelectSource = vi.fn();
       const { container } = show({ onSelectSource });
       fireEvent.click(container.querySelector<HTMLButtonElement>(".mbar button.switch")!);
@@ -1417,6 +1432,10 @@ describe("AppShell", () => {
         within(getMenu()).getByRole("button", { name: "Sınavlar grubunun kaynakları" }),
       );
       expect(isMenuOpen()).toBe(true);
+      expect(within(getMenu()).queryByRole("button", { name: /ÖSYM/ })).toBeNull();
+      fireEvent.click(
+        within(getMenu()).getByRole("button", { name: "Sınavlar grubunun kaynakları" }),
+      );
       fireEvent.click(within(getMenu()).getByRole("button", { name: /ÖSYM/ }));
       expect(onSelectSource).toHaveBeenCalledWith("s2");
       expect(isMenuOpen()).toBe(false);

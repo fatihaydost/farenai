@@ -17,8 +17,11 @@ import {
   BellIcon,
   ChevronDownIcon,
   ClockIcon,
+  PanelCloseIcon,
+  PanelOpenIcon,
   PlayIcon,
   PlusIcon,
+  SearchIcon,
   SlidersIcon,
   SunIcon,
   WifiOffIcon,
@@ -82,6 +85,33 @@ function renderConnectionGlyph(sseStatus: ConnectionStatus): ReactNode {
     case "disconnected":
       return <WifiOffIcon />;
   }
+}
+
+const SIDEBAR_KEY = "faren.sidebar";
+const GROUPS_KEY = "faren.groups.closed";
+
+function readChoice(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function storeChoice(key: string, value: string | null): void {
+  try {
+    if (value === null) {
+      window.localStorage.removeItem(key);
+    } else {
+      window.localStorage.setItem(key, value);
+    }
+  } catch {
+    // The choice still holds until the page is closed.
+  }
+}
+
+function readClosedGroups(): ReadonlySet<string> {
+  return new Set((readChoice(GROUPS_KEY) ?? "").split(",").filter(Boolean));
 }
 
 /** Rows of the open menu in reading order; the add buttons below are reached with Tab. */
@@ -158,25 +188,50 @@ export function AppShell({
   const ungroupedSources = getUngroupedSources(sources, radars);
   const homeRadarId =
     currentRadarId ?? (resolvedView === "source" ? (activeSource?.radar_id ?? null) : null);
-  const [openRadarId, setOpenRadarId] = useState<string | null>(homeRadarId);
+  const [closedRadarIds, setClosedRadarIds] = useState<ReadonlySet<string>>(readClosedGroups);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(() => readChoice(SIDEBAR_KEY) !== "closed");
+  const [search, setSearch] = useState<string | null>(null);
+  const sidebarButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  const toggleSidebar = (): void => {
+    const next = !isSidebarOpen;
+    setIsSidebarOpen(next);
+    storeChoice(SIDEBAR_KEY, next ? null : "closed");
+    // The pressed button is gone with its pane; the other one takes the focus.
+    requestAnimationFrame(() => sidebarButtonRef.current?.focus());
+  };
+
+  const foldRadar = useCallback((radarId: string, isClosed: boolean): void => {
+    setClosedRadarIds((current) => {
+      if (current.has(radarId) === isClosed) {
+        return current;
+      }
+      const next = new Set(current);
+      if (isClosed) {
+        next.add(radarId);
+      } else {
+        next.delete(radarId);
+      }
+      storeChoice(GROUPS_KEY, next.size > 0 ? [...next].join(",") : null);
+      return next;
+    });
+  }, []);
 
   // The group of the page being looked at opens by itself; any other choice is the user's.
   useEffect(() => {
     if (homeRadarId !== null) {
-      setOpenRadarId(homeRadarId);
+      foldRadar(homeRadarId, false);
     }
-  }, [homeRadarId]);
+  }, [homeRadarId, foldRadar]);
 
-  const toggleRadar = useCallback((radarId: string): void => {
-    setOpenRadarId((current) => (current === radarId ? null : radarId));
-  }, []);
+  const toggleRadar = (radarId: string): void => foldRadar(radarId, !closedRadarIds.has(radarId));
 
   const handleSelectRadar = useCallback(
     (radarId: string): void => {
-      setOpenRadarId(radarId);
+      foldRadar(radarId, false);
       onSelectRadar?.(radarId);
     },
-    [onSelectRadar],
+    [onSelectRadar, foldRadar],
   );
 
   const mobileSwitchLabel = (() => {
@@ -390,7 +445,7 @@ export function AppShell({
           sources={sources}
           currentRadarId={currentRadarId}
           currentSourceId={currentSourceId}
-          openRadarId={openRadarId}
+          closedRadarIds={closedRadarIds}
           onToggleRadar={toggleRadar}
           onSelectRadar={onSelectGroup}
           onSelectSource={onSelect}
@@ -399,37 +454,20 @@ export function AppShell({
     </nav>
   );
 
-  const addSourceButton = (isRow: boolean): ReactNode =>
-    onStartCreate !== undefined ? (
-      <button
-        type="button"
-        className={[
-          "nav-add",
-          isRow ? "nav-add--row" : "",
-          resolvedView === "create-source" ? "is-active" : "",
-        ]
-          .filter(Boolean)
-          .join(" ")}
-        aria-current={resolvedView === "create-source" ? "page" : undefined}
-        aria-label={tx("Kaynak ekle", "Add source")}
-        onClick={onStartCreate}
-      >
-        <PlusIcon />
-        <span>{isRow ? tx("Kaynak ekle", "Add source") : tx("Ekle", "Add")}</span>
-      </button>
-    ) : null;
-
   const sourcesSection = showSourcesSection ? (
     <div className="sidebar-section">
       <div className="nav-head">
         <p className="nav-label">{sourcesLabel}</p>
-        {addSourceButton(false)}
       </div>
       {renderSourceList(onSelectSource)}
     </div>
-  ) : (
-    addSourceButton(true)
-  );
+  ) : null;
+
+  const wanted = search?.trim().toLocaleLowerCase(locale) ?? "";
+  const found =
+    wanted === ""
+      ? null
+      : sources.filter((source) => source.name.toLocaleLowerCase(locale).includes(wanted));
 
   const groupsSection = showRadarsSection ? (
     <div className="sidebar-section sidebar-section--radars">
@@ -458,8 +496,11 @@ export function AppShell({
         {tx("İçeriğe geç", "Skip to content")}
       </a>
 
-      <div className={isMap ? "shell shell--map" : "shell"}>
-        <aside className="sidebar" aria-label={tx("Gezinme", "Navigation")}>
+      <div
+        className={isMap ? "shell shell--map" : "shell"}
+        data-sidebar={isSidebarOpen ? "open" : "closed"}
+      >
+        <aside className="sidebar" hidden={!isSidebarOpen} aria-label={tx("Gezinme", "Navigation")}>
           <div className="brand">
             <img
               className="on-light"
@@ -475,7 +516,62 @@ export function AppShell({
               width={103}
               height={26}
             />
+            <span className="spacer" aria-hidden="true" />
+            {sources.length > 0 ? (
+              <button
+                type="button"
+                className="icon-button"
+                aria-label={tx("Kaynak ara", "Search sources")}
+                title={tx("Kaynak ara", "Search sources")}
+                aria-expanded={search !== null}
+                onClick={() => setSearch(search === null ? "" : null)}
+              >
+                <SearchIcon />
+              </button>
+            ) : null}
+            <button
+              ref={isSidebarOpen ? sidebarButtonRef : undefined}
+              type="button"
+              className="icon-button"
+              aria-label={tx("Menüyü kapat", "Hide menu")}
+              title={tx("Menüyü kapat", "Hide menu")}
+              onClick={toggleSidebar}
+            >
+              <PanelCloseIcon size={18} />
+            </button>
           </div>
+          {search !== null ? (
+            <input
+              autoFocus
+              type="search"
+              className="sidebar-search"
+              aria-label={tx("Kaynak ara", "Search sources")}
+              placeholder={tx("Kaynak ara", "Search sources")}
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  setSearch(null);
+                }
+              }}
+            />
+          ) : null}
+
+          {onStartCreate !== undefined ? (
+            <button
+              type="button"
+              className={
+                resolvedView === "create-source"
+                  ? "nav-item nav-item--primary nav-new is-active"
+                  : "nav-item nav-item--primary nav-new"
+              }
+              aria-current={resolvedView === "create-source" ? "page" : undefined}
+              onClick={onStartCreate}
+            >
+              <PlusIcon />
+              <span>{tx("Kaynak ekle", "Add source")}</span>
+            </button>
+          ) : null}
 
           {onOpenToday !== undefined ||
           onOpenAlerts !== undefined ||
@@ -546,8 +642,23 @@ export function AppShell({
           ) : null}
 
           {/* Groups lead once there are any; until then the sources do. */}
-          {radars.length > 0 ? groupsSection : sourcesSection}
-          {radars.length > 0 ? sourcesSection : groupsSection}
+          {found !== null ? (
+            <nav className="nav nav--found" aria-label={tx("Bulunan kaynaklar", "Sources found")}>
+              <SourceList
+                sources={found}
+                currentSourceId={currentSourceId}
+                onSelectSource={onSelectSource}
+              />
+              {found.length === 0 ? (
+                <p className="nav-empty">{tx("Eşleşen kaynak yok", "No matching source")}</p>
+              ) : null}
+            </nav>
+          ) : (
+            <>
+              {radars.length > 0 ? groupsSection : sourcesSection}
+              {radars.length > 0 ? sourcesSection : groupsSection}
+            </>
+          )}
 
           <div className="sidebar-foot">
             {onOpenSettings !== undefined ? (
@@ -781,6 +892,18 @@ export function AppShell({
           </div>
 
           <header className="topbar">
+            {isSidebarOpen ? null : (
+              <button
+                ref={sidebarButtonRef}
+                type="button"
+                className="icon-button"
+                aria-label={tx("Menüyü aç", "Show menu")}
+                title={tx("Menüyü aç", "Show menu")}
+                onClick={toggleSidebar}
+              >
+                <PanelOpenIcon size={18} />
+              </button>
+            )}
             <div className="crumb">
               {resolvedView === "today" ? (
                 <b>{tx("Bugün", "Today")}</b>

@@ -383,3 +383,20 @@ export function ResetViewIcon(props: IconProps) {
     </IconSvg>
   );
 }
+
+export function CheckIcon(props: IconProps) {
+  return (
+    <IconSvg {...props}>
+      <path d="M5 12.5l4.5 4.5L19 7.5" />
+    </IconSvg>
+  );
+}
+
+export function GaugeIcon(props: IconProps) {
+  return (
+    <IconSvg {...props} strokeWidth={1.6}>
+      <path d="M5 19.5a9 9 0 1 1 14 0" />
+      <path d="M12 13.5l3.5-4.5" />
+    </IconSvg>
+  );
+}

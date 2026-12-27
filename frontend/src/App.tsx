@@ -30,10 +30,14 @@ import { DeleteSourceControl } from "./components/DeleteSourceControl";
 import { ExploreCreatePanel } from "./components/ExploreCreatePanel";
 import { ExploreWorkspace } from "./components/ExploreWorkspace";
 import {
+  ActivityIcon,
   AlertOctagonIcon,
+  ClockIcon,
   InboxIcon,
   PlusIcon,
+  RadarIcon,
   RefreshIcon,
+  SlidersIcon,
   WifiOffIcon,
 } from "./components/Icons";
 import { RadarWorkspace } from "./components/RadarWorkspace";
@@ -49,6 +53,7 @@ import { SourceHeader } from "./components/SourceHeader";
 import { StateBanner } from "./components/StateBanner";
 import { TodayView } from "./components/TodayView";
 import { XRayDrawer } from "./components/XRayDrawer";
+import { useIsBeside } from "./hooks/useMapPanel";
 import { makeFeedbackKey, useRadarsAndAlerts } from "./hooks/useRadarsAndAlerts";
 import {
   useSourceMonitor,
@@ -75,6 +80,9 @@ import {
 } from "./lib/recordView";
 
 type WorkspaceTab = "records" | "changes" | "settings";
+/** Tabs of the pane beside the records on a wide window. */
+type SideTab = "radar" | "changes" | "xray" | "settings";
+const SIDE_TABS: readonly SideTab[] = ["radar", "changes", "xray", "settings"];
 const WORKSPACE_TABS: readonly WorkspaceTab[] = ["records", "changes", "settings"];
 type ActiveView =
   | "today"
@@ -319,6 +327,21 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
       ? "source"
       : activeView;
 
+  // Settings lie over the page they were opened from.
+  const pageViewRef = useRef<Exclude<ActiveView, "settings">>("today");
+  if (effectiveView !== "settings") {
+    pageViewRef.current = effectiveView;
+  }
+  const pageView =
+    pageViewRef.current === "today" && !isInitialLoading && sources.length === 0
+      ? "source"
+      : pageViewRef.current;
+  const isBeside = useIsBeside();
+  const [sideTab, setSideTab] = useState<SideTab>("radar");
+  /** X-Ray stays mounted once opened, so an edit there survives a look at another tab. */
+  const [wasXRayShown, setWasXRayShown] = useState(false);
+  const sideTabRefs = useRef<Partial<Record<SideTab, HTMLButtonElement | null>>>({});
+
   const returnViewRef = useRef<"source" | "radar">("source");
   const prevEffectiveViewRef = useRef<ActiveView>(effectiveView);
   const prevSelectedSourceIdRef = useRef<string | null>(selectedSourceId);
@@ -385,6 +408,10 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
     setActiveView("settings");
   }, []);
 
+  const handleCloseSettings = useCallback((): void => {
+    setActiveView(pageViewRef.current);
+  }, []);
+
   const handleOpenToday = useCallback((): void => {
     setIsXRayOpen(false);
     setActiveView("today");
@@ -444,6 +471,8 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
       setQuery("");
       setFilter("all");
       setActiveTab("records");
+      setSideTab("radar");
+      setWasXRayShown(false);
       setIsXRayOpen(false);
       clearScheduleError();
       clearFeedbackError();
@@ -579,7 +608,7 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
   }, [startView]);
 
   // A new page starts at the top instead of inheriting the previous page's scroll offset.
-  const scrollKey = `${effectiveView}|${selectedSourceId ?? ""}|${selectedRadarId ?? ""}`;
+  const scrollKey = `${pageView}|${selectedSourceId ?? ""}|${selectedRadarId ?? ""}`;
   const prevScrollKeyRef = useRef(scrollKey);
   useEffect(() => {
     if (prevScrollKeyRef.current === scrollKey) {
@@ -750,10 +779,6 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
     tabRefs.current[nextTab]?.focus();
   }, []);
 
-  const handleJumpToChanges = useCallback((): void => {
-    activateTabWithFocus("changes");
-  }, [activateTabWithFocus]);
-
   const handleJumpToRecords = useCallback((): void => {
     activateTabWithFocus("records");
   }, [activateTabWithFocus]);
@@ -856,6 +881,32 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
     [radarMarks, recordBands],
   );
 
+  const onMap =
+    pageView === "source"
+      ? detail !== null &&
+        operationalState !== null &&
+        detail.graduation_state !== "exploring" &&
+        radarMarks.length > 0
+      : pageView === "radar" && radarDetail !== null && radarDetail.sources.length > 0;
+
+  const isSplit = onMap && isBeside && pageView === "source";
+
+  const activateSideTab = useCallback((next: SideTab): void => {
+    setSideTab(next);
+    if (next === "xray") {
+      setWasXRayShown(true);
+    }
+    sideTabRefs.current[next]?.focus();
+  }, []);
+
+  const handleJumpToChanges = useCallback((): void => {
+    if (isSplit) {
+      activateSideTab("changes");
+    } else {
+      activateTabWithFocus("changes");
+    }
+  }, [isSplit, activateSideTab, activateTabWithFocus]);
+
   const showRecordsTab = useCallback(() => setActiveTab("records"), []);
 
   /** Reasons and feedback move under the changed records, so no change is explained twice. */
@@ -918,14 +969,6 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
     () => sanitizeSingleLineError(radarDetailError),
     [radarDetailError],
   );
-
-  const onMap =
-    effectiveView === "source"
-      ? detail !== null &&
-        operationalState !== null &&
-        detail.graduation_state !== "exploring" &&
-        radarMarks.length > 0
-      : effectiveView === "radar" && radarDetail !== null && radarDetail.sources.length > 0;
 
   const renderFallbackBanners = (options?: {
     readonly includeApiError?: boolean;
@@ -994,7 +1037,7 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
   };
 
   const renderWorkspaceContent = () => {
-    if (effectiveView === "explore") {
+    if (pageView === "explore") {
       return (
         <>
           {renderFallbackBanners({ includeApiError: false })}
@@ -1008,7 +1051,7 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
       );
     }
 
-    if (effectiveView === "create-radar") {
+    if (pageView === "create-radar") {
       return (
         <>
           {renderFallbackBanners({ includeApiError: false })}
@@ -1024,7 +1067,7 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
       );
     }
 
-    if (effectiveView === "today") {
+    if (pageView === "today") {
       return (
         <>
           {renderFallbackBanners({ includeApiError: true })}
@@ -1040,20 +1083,7 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
       );
     }
 
-    if (effectiveView === "settings") {
-      return (
-        <>
-          {renderFallbackBanners({ includeApiError: false })}
-          <SettingsView
-            radars={radars}
-            now={now}
-            onLocaleChange={handleExplicitLocaleChange}
-          />
-        </>
-      );
-    }
-
-    if (effectiveView === "actions") {
+    if (pageView === "actions") {
       return (
         <>
           {renderFallbackBanners({ includeApiError: false })}
@@ -1066,7 +1096,7 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
       );
     }
 
-    if (effectiveView === "alerts") {
+    if (pageView === "alerts") {
       return (
         <>
           {renderFallbackBanners({ includeApiError: false })}
@@ -1094,7 +1124,7 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
       );
     }
 
-    if (effectiveView === "radar") {
+    if (pageView === "radar") {
       if (radarDetail !== null) {
         return (
           <>
@@ -1221,7 +1251,7 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
       const tabs = isExploring
         ? WORKSPACE_TABS.filter((tab) => tab !== "settings")
         : WORKSPACE_TABS;
-      const shownTab = tabs.includes(activeTab) ? activeTab : "records";
+      const shownTab = !isSplit && tabs.includes(activeTab) ? activeTab : "records";
       const tabLabels: Readonly<Record<WorkspaceTab, string>> = {
         records: tx("Kayıtlar", "Records", locale),
         changes: tx("Değişiklikler", "Changes", locale),
@@ -1235,6 +1265,43 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
           : tx("otomatik kapalı", "manual", locale),
       };
 
+      const changesPanel = (
+                  <ChangeFeed
+                    detail={detail}
+                    events={changeEvents}
+                    records={records}
+                    onOpenRecords={handleJumpToRecords}
+                    hasMore={eventsNextCursor !== null}
+                    isLoadingMore={isLoadingMoreEvents}
+                    onLoadMore={handleLoadMoreEvents}
+                    sourceRadarId={detail.radar_id ?? null}
+                    feedbackByKey={feedbackByKey}
+                    feedbackBusy={isMutatingFeedback}
+                    onSubmitFeedback={submitFeedbackAction}
+                    onDeleteFeedback={deleteFeedbackAction}
+                    briefs={sourceBriefs}
+                    now={now}
+                  />
+      );
+      const settingsPanel = (
+                    <>
+                      <ScheduleBar
+                        source={detail}
+                        radars={radars}
+                        busy={isUpdatingSchedule}
+                        error={scheduleError}
+                        onUpdateSchedule={handleUpdateSchedule}
+                        now={now}
+                      />
+                      <DeleteSourceControl
+                        sourceId={detail.source_id}
+                        sourceName={detail.name}
+                        busy={isRunning || isMutatingExplore}
+                        onDelete={handleDeleteApprovedSource}
+                      />
+                    </>
+      );
+
       const page = (
         <>
           <SourceHeader
@@ -1242,7 +1309,7 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
             operationalState={operationalState}
             isRunning={isRunning}
             onTriggerRun={handleTriggerRun}
-            onOpenXRay={handleOpenXRay}
+            onOpenXRay={isSplit ? undefined : handleOpenXRay}
             xRayButtonRef={xRayButtonRef}
             inPane={onMap}
             headline={headline}
@@ -1310,6 +1377,7 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
 
           {showRecordTabs ? (
             <>
+              {isSplit ? null : (
               <div
                 className="tabs tabs--page"
                 role="tablist"
@@ -1336,11 +1404,13 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
                   </button>
                 ))}
               </div>
+              )}
 
               <div
                 id="panel-records"
-                role="tabpanel"
-                aria-labelledby="tab-records"
+                role={isSplit ? "region" : "tabpanel"}
+                aria-label={isSplit ? tabLabels.records : undefined}
+                aria-labelledby={isSplit ? undefined : "tab-records"}
                 className="tabpanel"
                 tabIndex={shownTab === "records" ? 0 : -1}
                 hidden={shownTab !== "records"}
@@ -1396,22 +1466,7 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
                 hidden={shownTab !== "changes"}
               >
                 {shownTab === "changes" ? (
-                  <ChangeFeed
-                    detail={detail}
-                    events={changeEvents}
-                    records={records}
-                    onOpenRecords={handleJumpToRecords}
-                    hasMore={eventsNextCursor !== null}
-                    isLoadingMore={isLoadingMoreEvents}
-                    onLoadMore={handleLoadMoreEvents}
-                    sourceRadarId={detail.radar_id ?? null}
-                    feedbackByKey={feedbackByKey}
-                    feedbackBusy={isMutatingFeedback}
-                    onSubmitFeedback={submitFeedbackAction}
-                    onDeleteFeedback={deleteFeedbackAction}
-                    briefs={sourceBriefs}
-                    now={now}
-                  />
+                  changesPanel
                 ) : null}
               </div>
 
@@ -1425,22 +1480,7 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
                   hidden={shownTab !== "settings"}
                 >
                   {shownTab === "settings" ? (
-                    <>
-                      <ScheduleBar
-                        source={detail}
-                        radars={radars}
-                        busy={isUpdatingSchedule}
-                        error={scheduleError}
-                        onUpdateSchedule={handleUpdateSchedule}
-                        now={now}
-                      />
-                      <DeleteSourceControl
-                        sourceId={detail.source_id}
-                        sourceName={detail.name}
-                        busy={isRunning || isMutatingExplore}
-                        onDelete={handleDeleteApprovedSource}
-                      />
-                    </>
+                    settingsPanel
                   ) : null}
                 </div>
               ) : null}
@@ -1448,14 +1488,95 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
           ) : null}
         </>
       );
+      const sideLabels: Readonly<Record<SideTab, string>> = {
+        radar: "Radar",
+        changes: tx("Değişiklikler", "Changes", locale),
+        xray: "X-Ray",
+        settings: tx("Kontrol", "Checks", locale),
+      };
+      const sideIcons: Readonly<Record<SideTab, ReactNode>> = {
+        radar: <RadarIcon />,
+        changes: <ClockIcon />,
+        xray: <ActivityIcon />,
+        settings: <SlidersIcon />,
+      };
+      const sideHead = isSplit ? (
+        <div className="side-tabs" role="tablist" aria-label={tx("Yan panel", "Side panel", locale)}>
+          {SIDE_TABS.map((tab, index) => (
+            <button
+              key={tab}
+              ref={(node) => {
+                sideTabRefs.current[tab] = node;
+              }}
+              id={`side-tab-${tab}`}
+              type="button"
+              role="tab"
+              className="side-tab"
+              aria-selected={sideTab === tab}
+              aria-controls={`side-panel-${tab}`}
+              tabIndex={sideTab === tab ? 0 : -1}
+              onClick={() => activateSideTab(tab)}
+              onKeyDown={(event) => {
+                const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+                if (step !== 0) {
+                  event.preventDefault();
+                  activateSideTab(SIDE_TABS.at((index + step) % SIDE_TABS.length) ?? "radar");
+                }
+              }}
+            >
+              {sideIcons[tab]}
+              <span>{sideLabels[tab]}</span>
+              {tab === "changes" && eventsTotalCount > 0 ? (
+                <span className="tab-count num">{formatCount(eventsTotalCount, locale)}</span>
+              ) : null}
+            </button>
+          ))}
+        </div>
+      ) : null;
+      const sideBody = isSplit ? (
+        <>
+          {sideTab === "changes" || sideTab === "settings" ? (
+            <div
+              id={`side-panel-${sideTab}`}
+              className="side-body"
+              role="tabpanel"
+              aria-labelledby={`side-tab-${sideTab}`}
+            >
+              {sideTab === "changes" ? changesPanel : settingsPanel}
+            </div>
+          ) : null}
+          {wasXRayShown ? (
+            <div
+              id="side-panel-xray"
+              className="side-body side-body--xray"
+              role="tabpanel"
+              aria-labelledby="side-tab-xray"
+              hidden={sideTab !== "xray"}
+            >
+              <XRayDrawer
+                isOpen
+                isInline
+                sourceId={detail.source_id}
+                detail={detail}
+                lastSseEventId={lastSseEventId}
+                onClose={() => activateSideTab("radar")}
+                onSourceMutated={handleRefresh}
+                now={now}
+              />
+            </div>
+          ) : null}
+        </>
+      ) : null;
       return onMap ? (
         <RecordMap
           key={detail.source_id}
-          title={detail.name}
           marks={radarMarks}
           bands={radarBands}
           isRunning={isRunning}
           onShowRecords={showRecordsTab}
+          sideHead={sideHead}
+          sideBody={sideBody}
+          isStageShown={!isSplit || sideTab === "radar"}
         >
           {page}
         </RecordMap>
@@ -1578,9 +1699,17 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
       liveAnnouncement={liveAnnouncement}
     >
       <div className="page">{renderWorkspaceContent()}</div>
+      {effectiveView === "settings" ? (
+        <SettingsView
+          radars={radars}
+          now={now}
+          onLocaleChange={handleExplicitLocaleChange}
+          onClose={handleCloseSettings}
+        />
+      ) : null}
       {detail !== null ? (
         <XRayDrawer
-          isOpen={isXRayOpen && effectiveView === "source"}
+          isOpen={isXRayOpen && !isSplit && effectiveView === "source"}
           sourceId={detail.source_id}
           detail={detail}
           lastSseEventId={lastSseEventId}

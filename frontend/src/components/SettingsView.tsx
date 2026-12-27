@@ -13,41 +13,38 @@ import type { components } from "../api/generated";
 import {
   createSecret,
   deleteSecret,
-  fetchModelConfigs,
   fetchSecrets,
   fetchWorkspaceUsage,
-  updateRoleModelConfig,
   updateSecret,
-  type ModelConfigsListResponse,
-  type ModelTargetDTO,
-  type RoleName,
   type SecretKind,
   type SecretMetadataDTO,
   type WorkspaceUsageResponse,
 } from "../api/settingsClient";
 import { ApiError } from "../api/sourcesClient";
+import { useDialogFocus } from "../hooks/useDialogFocus";
 import { useLocale, type Locale } from "../i18n";
 import { formatCount, formatTimestampTr } from "../lib/format";
 import { formatSettingsErrorMessage } from "../lib/recordView";
+import { AiModelsTab } from "./AiModelsTab";
 import {
   AlertOctagonIcon,
-  AlertTriangleIcon,
   BellIcon,
   CheckCircleIcon,
   FileTextIcon,
+  GaugeIcon,
   KeyIcon,
   PlugIcon,
   PlusIcon,
-  ShieldCheckIcon,
   SlidersIcon,
   SparklesIcon,
+  SearchIcon,
+  XIcon,
 } from "./Icons";
 import { LanguageSetting } from "./LanguageSetting";
 import { McpServersTab } from "./McpServersTab";
 import { PreferencesTab } from "./PreferencesTab";
 import { Reveal } from "./Reveal";
 import { SkillsTab } from "./SkillsTab";
-import { SummarySetting } from "./SummarySetting";
 import { ThemeSetting } from "./ThemeSetting";
 
 type RadarSummaryDTO = components["schemas"]["RadarSummaryDTO"];
@@ -55,45 +52,28 @@ type RadarSummaryDTO = components["schemas"]["RadarSummaryDTO"];
 type SettingsTab =
   | "general"
   | "preferences"
+  | "usage"
   | "models"
   | "secrets"
   | "mcp"
   | "skills";
 
-/** Everyday settings first; the last three are only needed for special sources and tools. */
+/** Everyday settings first; the second block is about how FarenAI thinks and what it may reach. */
 const SETTINGS_TAB_ORDER: readonly SettingsTab[] = [
   "general",
   "preferences",
+  "usage",
   "models",
-  "secrets",
   "mcp",
   "skills",
+  "secrets",
 ];
 
 export interface SettingsViewProps {
   readonly radars?: readonly RadarSummaryDTO[];
   readonly now?: Date;
   readonly onLocaleChange?: (next: Locale) => void;
-}
-
-const ROLE_ORDER: readonly RoleName[] = [
-  "explorer",
-  "canary",
-  "repairer",
-  "analyst",
-];
-
-function getRoleLabel(role: RoleName, locale: Locale): string {
-  switch (role) {
-    case "explorer":
-      return locale === "en" ? "Discovery" : "Keşif";
-    case "canary":
-      return locale === "en" ? "Verification" : "Doğrulama";
-    case "repairer":
-      return locale === "en" ? "Auto-repair" : "Otomatik onarım";
-    case "analyst":
-      return locale === "en" ? "Summaries" : "Özetleme";
-  }
+  readonly onClose?: () => void;
 }
 
 function getSecretKindLabel(kind: SecretKind, locale: Locale): string {
@@ -114,7 +94,15 @@ function parseDomainsInput(raw: string): string[] {
     .filter((item) => item.length > 0);
 }
 
-export function SettingsView({ radars = [], now, onLocaleChange }: SettingsViewProps) {
+const ignore = (): void => {};
+
+/** Settings lie over the page they were opened from. */
+export function SettingsView({
+  radars = [],
+  now,
+  onLocaleChange,
+  onClose = ignore,
+}: SettingsViewProps) {
   const { locale, tx } = useLocale();
   const localeRef = useRef<Locale>(locale);
   localeRef.current = locale;
@@ -123,7 +111,9 @@ export function SettingsView({ radars = [], now, onLocaleChange }: SettingsViewP
   const secretKindId = useId();
   const secretDomainsId = useId();
   const secretValueId = useId();
-  const roleSelectId = useId();
+  const rootRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(rootRef, onClose);
+  const [search, setSearch] = useState("");
   const tabRefs = useRef<Partial<Record<SettingsTab, HTMLButtonElement | null>>>({});
 
   const [activeTab, setActiveTab] = useState<SettingsTab>("general");
@@ -152,19 +142,8 @@ export function SettingsView({ radars = [], now, onLocaleChange }: SettingsViewP
   );
   const [deletingName, setDeletingName] = useState<string | null>(null);
 
-  // Models & Workspace usage state
-  const [modelConfigs, setModelConfigs] =
-    useState<ModelConfigsListResponse | null>(null);
   const [workspaceUsage, setWorkspaceUsage] =
     useState<WorkspaceUsageResponse | null>(null);
-  const [modelsLoading, setModelsLoading] = useState(false);
-  const [modelsError, setModelsError] = useState<string | null>(null);
-  const [modelsNotice, setModelsNotice] = useState<string | null>(null);
-  const [selectedRole, setSelectedRole] = useState<RoleName>("explorer");
-  const selectedRoleRef = useRef<RoleName>(selectedRole);
-  selectedRoleRef.current = selectedRole;
-  const [draftTargets, setDraftTargets] = useState<ModelTargetDTO[]>([]);
-  const [savingModels, setSavingModels] = useState(false);
 
   const loadSecrets = useCallback((signal?: AbortSignal): void => {
     setSecretsLoading(true);
@@ -189,60 +168,25 @@ export function SettingsView({ radars = [], now, onLocaleChange }: SettingsViewP
       });
   }, []);
 
-  const loadModelsAndUsage = useCallback((signal?: AbortSignal): void => {
-    setModelsLoading(true);
-    setModelsError(null);
-    void Promise.all([
-      fetchModelConfigs(signal),
-      fetchWorkspaceUsage(signal),
-    ])
-      .then(([cfg, usage]) => {
-        if (signal?.aborted) {
-          return;
-        }
-        setModelConfigs(cfg);
-        setWorkspaceUsage(usage);
-        const roleEntry = cfg.roles.find(
-          (r) => r.role === selectedRoleRef.current,
-        );
-        setDraftTargets(
-          roleEntry ? roleEntry.targets.map((t) => ({ ...t })) : [],
-        );
-        setModelsLoading(false);
-      })
-      .catch((err: unknown) => {
-        if (signal?.aborted) {
-          return;
-        }
-        const status = err instanceof ApiError ? err.status : null;
-        const msg = err instanceof ApiError ? err.detail : null;
-        setModelsError(
-          formatSettingsErrorMessage(status, msg, localeRef.current),
-        );
-        setModelsLoading(false);
-      });
-  }, []);
-
   useEffect(() => {
     const controller = new AbortController();
     loadSecrets(controller.signal);
-    loadModelsAndUsage(controller.signal);
+    fetchWorkspaceUsage(controller.signal)
+      .then((usage) => {
+        if (!controller.signal.aborted) {
+          setWorkspaceUsage(usage);
+        }
+      })
+      .catch(() => {
+        // The tab then says that there is nothing to show.
+      });
     return () => controller.abort();
-  }, [loadSecrets, loadModelsAndUsage]);
+  }, [loadSecrets]);
 
   // Clear transient notices on live locale change (Public+i18n m2)
   useEffect(() => {
     setSecretsNotice(null);
-    setModelsNotice(null);
   }, [locale]);
-
-  const handleSelectRole = (nextRole: RoleName): void => {
-    setSelectedRole(nextRole);
-    setModelsError(null);
-    setModelsNotice(null);
-    const roleEntry = modelConfigs?.roles.find((r) => r.role === nextRole);
-    setDraftTargets(roleEntry ? roleEntry.targets.map((t) => ({ ...t })) : []);
-  };
 
   const handleCreateSecret = (event: FormEvent): void => {
     event.preventDefault();
@@ -364,95 +308,6 @@ export function SettingsView({ radars = [], now, onLocaleChange }: SettingsViewP
       });
   };
 
-  const handleUpdateTargetField = <K extends keyof ModelTargetDTO>(
-    index: number,
-    key: K,
-    value: ModelTargetDTO[K],
-  ): void => {
-    setDraftTargets((prev) =>
-      prev.map((item, i) => (i === index ? { ...item, [key]: value } : item)),
-    );
-  };
-
-  const handleAddTarget = (): void => {
-    const nextPriority =
-      draftTargets.length > 0
-        ? Math.max(...draftTargets.map((t) => t.priority)) + 1
-        : 1;
-    setDraftTargets((prev) => [
-      ...prev,
-      {
-        target_name: `${selectedRole}-${nextPriority}`,
-        priority: nextPriority,
-        provider: "openrouter",
-        model: "",
-        base_url: null,
-        extra_body: {},
-        supports_structured_output: true,
-        response_format_mode: "json_object",
-        timeout_s: 30,
-        max_tokens: 4096,
-        enabled: true,
-      },
-    ]);
-  };
-
-  const handleRemoveTarget = (index: number): void => {
-    setDraftTargets((prev) => prev.filter((_, i) => i !== index));
-  };
-
-  const handleSaveModels = (): void => {
-    setSavingModels(true);
-    setModelsError(null);
-    setModelsNotice(null);
-
-    // Preserve extra_body, supports_structured_output, response_format_mode verbatim (C1)
-    const sanitizedTargets: ModelTargetDTO[] = draftTargets.map((t, idx) => ({
-      ...t,
-      target_name: t.target_name.trim() || `${selectedRole}-${idx + 1}`,
-      model: t.model.trim(),
-      base_url:
-        typeof t.base_url === "string" && t.base_url.trim().length > 0
-          ? t.base_url.trim()
-          : null,
-    }));
-
-    void updateRoleModelConfig(selectedRole, { targets: sanitizedTargets })
-      .then((res) => {
-        setSavingModels(false);
-        setDraftTargets(res.targets.map((t) => ({ ...t })));
-        setModelConfigs((prev) =>
-          prev === null
-            ? prev
-            : {
-                ...prev,
-                roles: prev.roles.map((r) =>
-                  r.role === res.role
-                    ? { ...r, source: res.source, targets: res.targets }
-                    : r,
-                ),
-              },
-        );
-        setModelsNotice(
-          res.reloaded
-            ? tx(
-                `${getRoleLabel(selectedRole, locale)} model sırası kaydedildi ve hemen etkinleştirildi.`,
-                `Saved ${getRoleLabel(selectedRole, locale)} model chain and hot-reloaded.`,
-              )
-            : tx(
-                `${getRoleLabel(selectedRole, locale)} model sırası kaydedildi. Dil modeli başlangıçta kapalı olduğu için değişikliklerin etkinleşmesi için sunucuyu yeniden başlatın.`,
-                `Saved ${getRoleLabel(selectedRole, locale)} model chain. Restart the server to activate because LLM started disabled.`,
-              ),
-        );
-      })
-      .catch((err: unknown) => {
-        const status = err instanceof ApiError ? err.status : null;
-        const msg = err instanceof ApiError ? err.detail : null;
-        setModelsError(formatSettingsErrorMessage(status, msg, locale));
-        setSavingModels(false);
-      });
-  };
-
   const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>): void => {
     const current = SETTINGS_TAB_ORDER.indexOf(activeTab);
     const count = SETTINGS_TAB_ORDER.length;
@@ -498,11 +353,19 @@ export function SettingsView({ radars = [], now, onLocaleChange }: SettingsViewP
       ),
       icon: <BellIcon />,
     },
+    usage: {
+      label: tx("Kullanım", "Usage"),
+      lead: tx(
+        "Modellere ne kadar iş düştüğü. Token, modelin okuyup yazdığı metnin ölçüsüdür.",
+        "How much work the models did. A token measures the text a model reads and writes.",
+      ),
+      icon: <GaugeIcon />,
+    },
     models: {
       label: tx("Yapay zekâ", "AI models"),
       lead: tx(
-        "Sayfaları okuyan ve özetleri yazan modeller. Bir model yanıt vermezse sıradaki denenir.",
-        "The models that read pages and write summaries. If one does not answer, the next is tried.",
+        "Modeller yeni sayfaları okur, bozulanları onarır ve özetleri yazar. Her günkü kontroller model kullanmaz.",
+        "Models read new pages, repair broken ones and write the summaries. Everyday checks use none.",
       ),
       icon: <SparklesIcon />,
     },
@@ -532,6 +395,11 @@ export function SettingsView({ radars = [], now, onLocaleChange }: SettingsViewP
     },
   };
 
+  const isFound = (tab: SettingsTab): boolean => {
+    const wanted = search.trim().toLocaleLowerCase(locale);
+    return `${tabs[tab].label} ${tabs[tab].lead}`.toLocaleLowerCase(locale).includes(wanted);
+  };
+
   const renderPanelHead = (tab: SettingsTab): ReactNode => (
     <header className="settings-panel-head">
       <h2>{tabs[tab].label}</h2>
@@ -540,13 +408,40 @@ export function SettingsView({ radars = [], now, onLocaleChange }: SettingsViewP
   );
 
   return (
-    <section
-      className="settings-view"
-      aria-labelledby={headingId}
-      data-settings-view="true"
+    <div
+      className="dialog-scrim"
+      onPointerDown={(event) => event.target === event.currentTarget && onClose()}
     >
-      <div className="settings-side">
+      <div
+        ref={rootRef}
+        className="dialog settings-view"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={headingId}
+        data-settings-view="true"
+      >
+      <header className="dialog-head">
         <h1 id={headingId}>{tx("Ayarlar", "Settings")}</h1>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label={tx("Ayarları kapat", "Close settings")}
+          onClick={onClose}
+        >
+          <XIcon />
+        </button>
+      </header>
+      <div className="settings-side">
+        <label className="settings-search">
+          <SearchIcon />
+          <input
+            type="search"
+            aria-label={tx("Ayarlarda ara", "Search settings")}
+            placeholder={tx("Ara", "Search")}
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+        </label>
         <div
           className="settings-nav"
           role="tablist"
@@ -566,6 +461,8 @@ export function SettingsView({ radars = [], now, onLocaleChange }: SettingsViewP
               aria-selected={activeTab === tab}
               aria-controls={`settings-panel-${tab}`}
               tabIndex={activeTab === tab ? 0 : -1}
+              data-autofocus={activeTab === tab ? "" : undefined}
+              hidden={!isFound(tab)}
               onClick={() => setActiveTab(tab)}
               onKeyDown={handleTabKeyDown}
             >
@@ -928,323 +825,24 @@ export function SettingsView({ radars = [], now, onLocaleChange }: SettingsViewP
         hidden={activeTab !== "models"}
       >
         {activeTab === "models" ? (
-          <div className="settings-stack" data-settings-panel="models">
+          <>
             {renderPanelHead("models")}
-            <SummarySetting />
-            {modelConfigs !== null ? (
-              <div
-                className="xray-notice-bar"
-                data-billing-guard={
-                  modelConfigs.paid_models_allowed ? "paid-allowed" : "free-only"
-                }
-              >
-                {modelConfigs.paid_models_allowed ? (
-                  <AlertTriangleIcon />
-                ) : (
-                  <ShieldCheckIcon />
-                )}
-                <span>
-                  {modelConfigs.paid_models_allowed
-                    ? tx(
-                        "Ücretli modeller etkinleştirildi — model maliyetlerini takip edin.",
-                        "Paid models are enabled — monitor your provider usage.",
-                      )
-                    : tx(
-                        "Ücretsiz model koruması etkin: yalnızca ':free' modelleri kabul edilir.",
-                        "Free-model guard active: only ':free' models are permitted.",
-                      )}
-                </span>
-              </div>
-            ) : null}
+            <AiModelsTab />
+          </>
+        ) : null}
+      </div>
 
-            {modelsError !== null ? (
-              <div
-                className="state-banner state-banner--danger"
-                role="alert"
-                data-settings-error="models"
-              >
-                <AlertOctagonIcon />
-                <div className="state-banner-body">
-                  <p>{modelsError}</p>
-                </div>
-              </div>
-            ) : null}
-
-            {modelsNotice !== null ? (
-              <div
-                className="state-banner state-banner--ok"
-                role="status"
-                aria-live="polite"
-                data-settings-notice="models"
-              >
-                <CheckCircleIcon />
-                <div className="state-banner-body">
-                  <p>{modelsNotice}</p>
-                </div>
-              </div>
-            ) : null}
-
-            <section
-              className="xray-card"
-              aria-label={tx("Rol model yapılandırması", "Role model configuration")}
-            >
-              <header className="xray-card-head">
-                <h2>{tx("Model sırası", "Model order")}</h2>
-                <div className="settings-role-picker">
-                  <label htmlFor={roleSelectId}>
-                    {tx("Hangi iş için?", "For which job?")}
-                  </label>
-                  <select
-                    id={roleSelectId}
-                    className="xray-select"
-                    value={selectedRole}
-                    onChange={(e) =>
-                      handleSelectRole(e.target.value as RoleName)
-                    }
-                  >
-                    {ROLE_ORDER.map((role) => (
-                      <option key={role} value={role}>
-                        {getRoleLabel(role, locale)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </header>
-
-              {modelsLoading && modelConfigs === null ? (
-                <p className="xray-empty">
-                  {tx("Model yapılandırması yükleniyor…", "Loading model configs…")}
-                </p>
-              ) : (
-                <div className="settings-targets-list">
-                  {draftTargets.map((target, index) => (
-                    <div
-                      key={`${selectedRole}-${index}`}
-                      className="settings-target-card"
-                      data-model-target={index}
-                    >
-                      <div className="xray-field-grid model-row">
-                        <div className="xray-field">
-                          <label htmlFor={`mt-${selectedRole}-${index}-model`}>
-                            {tx("Model kimliği", "Model ID")}
-                          </label>
-                          <input
-                            id={`mt-${selectedRole}-${index}-model`}
-                            type="text"
-                            className="xray-input"
-                            value={target.model}
-                            onChange={(e) =>
-                              handleUpdateTargetField(
-                                index,
-                                "model",
-                                e.target.value,
-                              )
-                            }
-                          />
-                        </div>
-
-                        <div className="xray-field">
-                          <label htmlFor={`mt-${selectedRole}-${index}-prov`}>
-                            {tx("Sağlayıcı", "Provider")}
-                          </label>
-                          <select
-                            id={`mt-${selectedRole}-${index}-prov`}
-                            className="xray-select"
-                            value={target.provider}
-                            onChange={(e) =>
-                              handleUpdateTargetField(
-                                index,
-                                "provider",
-                                e.target.value as ModelTargetDTO["provider"],
-                              )
-                            }
-                          >
-                            <option value="openrouter">openrouter</option>
-                            <option value="openai_compat">openai_compat</option>
-                          </select>
-                        </div>
-
-                        <div className="xray-field">
-                          <label htmlFor={`mt-${selectedRole}-${index}-prio`}>
-                            {tx("Sıra", "Order")}
-                          </label>
-                          <input
-                            id={`mt-${selectedRole}-${index}-prio`}
-                            type="number"
-                            min={1}
-                            max={1000}
-                            className="xray-input num"
-                            value={target.priority}
-                            onChange={(e) =>
-                              handleUpdateTargetField(
-                                index,
-                                "priority",
-                                Math.max(
-                                  1,
-                                  Number.parseInt(e.target.value, 10) || 1,
-                                ),
-                              )
-                            }
-                          />
-                        </div>
-
-                        <div className="xray-field xray-field--checkbox">
-                          <label className="xray-checkbox-label">
-                            <input
-                              type="checkbox"
-                              checked={target.enabled ?? true}
-                              onChange={(e) =>
-                                handleUpdateTargetField(
-                                  index,
-                                  "enabled",
-                                  e.target.checked,
-                                )
-                              }
-                            />
-                            <span>{tx("Etkin", "Enabled")}</span>
-                          </label>
-                        </div>
-                      </div>
-
-                      <Reveal kind="more" label={tx("Gelişmiş", "Advanced")}>
-                      <div className="xray-field-grid">
-                        <div className="xray-field">
-                          <label htmlFor={`mt-${selectedRole}-${index}-name`}>
-                            {tx("Kısa ad", "Short name")}
-                          </label>
-                          <input
-                            id={`mt-${selectedRole}-${index}-name`}
-                            type="text"
-                            className="xray-input"
-                            value={target.target_name}
-                            onChange={(e) =>
-                              handleUpdateTargetField(
-                                index,
-                                "target_name",
-                                e.target.value,
-                              )
-                            }
-                          />
-                        </div>
-
-                        <div className="xray-field">
-                          <label htmlFor={`mt-${selectedRole}-${index}-url`}>
-                            {tx(
-                              "Uç nokta (isteğe bağlı base_url)",
-                              "Endpoint (optional base_url)",
-                            )}
-                          </label>
-                          <input
-                            id={`mt-${selectedRole}-${index}-url`}
-                            type="url"
-                            className="xray-input"
-                            placeholder={tx(
-                              "Varsayılan sağlayıcı uç noktası",
-                              "Default provider endpoint",
-                            )}
-                            value={target.base_url ?? ""}
-                            onChange={(e) =>
-                              handleUpdateTargetField(
-                                index,
-                                "base_url",
-                                e.target.value.trim().length > 0
-                                  ? e.target.value
-                                  : null,
-                              )
-                            }
-                          />
-                        </div>
-
-                        <div className="xray-field">
-                          <label htmlFor={`mt-${selectedRole}-${index}-timeout`}>
-                            {tx("Zaman aşımı (sn)", "Timeout (s)")}
-                          </label>
-                          <input
-                            id={`mt-${selectedRole}-${index}-timeout`}
-                            type="number"
-                            min={1}
-                            max={300}
-                            className="xray-input num"
-                            value={target.timeout_s ?? 30}
-                            onChange={(e) =>
-                              handleUpdateTargetField(
-                                index,
-                                "timeout_s",
-                                Math.max(
-                                  1,
-                                  Number.parseFloat(e.target.value) || 30,
-                                ),
-                              )
-                            }
-                          />
-                        </div>
-
-                        <div className="xray-field">
-                          <label htmlFor={`mt-${selectedRole}-${index}-maxtok`}>
-                            {tx("Maks. token", "Max tokens")}
-                          </label>
-                          <input
-                            id={`mt-${selectedRole}-${index}-maxtok`}
-                            type="number"
-                            min={64}
-                            max={65536}
-                            className="xray-input num"
-                            value={target.max_tokens ?? 4096}
-                            onChange={(e) =>
-                              handleUpdateTargetField(
-                                index,
-                                "max_tokens",
-                                Math.max(
-                                  64,
-                                  Number.parseInt(e.target.value, 10) || 4096,
-                                ),
-                              )
-                            }
-                          />
-                        </div>
-                      </div>
-                      </Reveal>
-
-                      {draftTargets.length > 1 ? (
-                        <div className="xray-spec-actions">
-                          <button
-                            type="button"
-                            className="btn quiet"
-                            onClick={() => handleRemoveTarget(index)}
-                          >
-                            {tx("Modeli kaldır", "Remove model")}
-                          </button>
-                        </div>
-                      ) : null}
-                    </div>
-                  ))}
-
-                  <div className="xray-editor-actions">
-                    <button
-                      type="button"
-                      className="btn quiet"
-                      onClick={handleAddTarget}
-                    >
-                      <PlusIcon />
-                      <span>{tx("Yedek model ekle", "Add a backup model")}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      className="btn primary"
-                      disabled={savingModels || draftTargets.length === 0}
-                      aria-busy={savingModels}
-                      data-action="save-model-configs"
-                      onClick={handleSaveModels}
-                    >
-                      <CheckCircleIcon />
-                      <span>{tx("Değişiklikleri kaydet", "Save changes")}</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-            </section>
-
+      <div
+        id="settings-panel-usage"
+        role="tabpanel"
+        aria-labelledby="settings-tab-usage"
+        tabIndex={activeTab === "usage" ? 0 : -1}
+        className="tabpanel"
+        hidden={activeTab !== "usage"}
+      >
+        {activeTab === "usage" ? (
+          <>
+            {renderPanelHead("usage")}
             {workspaceUsage !== null ? (
               <section
                 className="xray-card"
@@ -1285,8 +883,10 @@ export function SettingsView({ radars = [], now, onLocaleChange }: SettingsViewP
                   </div>
                 </div>
               </section>
-            ) : null}
-          </div>
+            ) : (
+              <p className="xray-empty">{tx("Henüz kullanım bilgisi yok.", "No usage yet.")}</p>
+            )}
+          </>
         ) : null}
       </div>
 
@@ -1342,6 +942,7 @@ export function SettingsView({ radars = [], now, onLocaleChange }: SettingsViewP
         ) : null}
       </div>
       </div>
-    </section>
+      </div>
+    </div>
   );
 }

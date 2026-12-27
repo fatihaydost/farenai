@@ -1778,12 +1778,23 @@ class ProviderDTO(BaseModel):
     used_by_roles: list[RoleName]
 
 
+class ProviderPresetDTO(BaseModel):
+    """A kind of provider that can be connected, with where to get a key for it."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    preset: ProviderPreset
+    default_base_url: str | None
+    key_url: str | None
+
+
 class ProvidersListResponse(BaseModel):
-    """Connected providers and the free-only switch."""
+    """Connected providers, the kinds that can be connected, and the free-only switch."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     items: list[ProviderDTO]
+    presets: list[ProviderPresetDTO]
     free_only: bool
 
 
@@ -2456,6 +2467,7 @@ __all__ = [
     "ProviderDTO",
     "ProviderKeySource",
     "ProviderModelsResponse",
+    "ProviderPresetDTO",
     "ProviderSaveRequest",
     "ProviderSaveResponse",
     "ProvidersListResponse",

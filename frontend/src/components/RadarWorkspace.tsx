@@ -1177,7 +1177,6 @@ function RadarDetailView({
     >
       {radar.sources.length > 0 ? (
         <GroupMap
-          title={radar.name}
           nodes={nodes}
           isRunning={batchRunning}
           onSelectSource={onSelectSource}

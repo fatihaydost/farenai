@@ -215,10 +215,10 @@
 /* Set A (Offset) — Offset Night (explicit dark hook for tests / future M5 toggle) */
 [data-theme="dark"] {
   color-scheme: dark;
-  --bi-background: #0b1110;
-  --bi-surface: #171d1c;
-  --bi-surface-alt: #262d2b;
-  --bi-border: #3c4341;
+  --bi-background: #141a19;
+  --bi-surface: #1b2221;
+  --bi-surface-alt: #2a3331;
+  --bi-border: #3a4442;
   --bi-text: #f1f4f3;
   --bi-text-muted: #9ea3a1;
   --bi-primary: #6da499;
@@ -236,7 +236,7 @@
   --surface: var(--bi-surface);
   --surface-alt: var(--bi-surface-alt);
   --border: var(--bi-border);
-  --hair: var(--bi-neutral-800);
+  --hair: #28302e;
   --text: var(--bi-text);
   --muted: var(--bi-text-muted);
   --faint: var(--bi-neutral-400);
@@ -254,7 +254,7 @@
   --danger: var(--bi-danger);
   --info: var(--bi-info);
   --nav-active: var(--bi-surface);
-  --sidebar: #050707;
+  --sidebar: #101514;
   --nav-selected: var(--bi-surface-alt);
   --band-bg: var(--bg);
   --band-bg-deep: var(--bg);
@@ -268,8 +268,8 @@
   --band-echo: var(--mark);
   --band-echo-text: var(--accent-text);
   --stage-bg: var(--bg);
-  --stage-lit: #14231f;
-  --stage-edge: #080c0b;
+  --stage-lit: #1a2825;
+  --stage-edge: #101514;
   --stage-dot: #6da499;
   --stage-dot-lit: #b3ecdf;
   --stage-echo: #ff5c72;
@@ -307,10 +307,10 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bi-background: #0b1110;
-    --bi-surface: #171d1c;
-    --bi-surface-alt: #262d2b;
-    --bi-border: #3c4341;
+    --bi-background: #141a19;
+    --bi-surface: #1b2221;
+    --bi-surface-alt: #2a3331;
+    --bi-border: #3a4442;
     --bi-text: #f1f4f3;
     --bi-text-muted: #9ea3a1;
     --bi-primary: #6da499;
@@ -328,7 +328,7 @@
     --surface: var(--bi-surface);
     --surface-alt: var(--bi-surface-alt);
     --border: var(--bi-border);
-    --hair: var(--bi-neutral-800);
+    --hair: #28302e;
     --text: var(--bi-text);
     --muted: var(--bi-text-muted);
     --faint: var(--bi-neutral-400);
@@ -346,7 +346,7 @@
     --danger: var(--bi-danger);
     --info: var(--bi-info);
     --nav-active: var(--bi-surface);
-    --sidebar: #050707;
+    --sidebar: #101514;
     --nav-selected: var(--bi-surface-alt);
     --band-bg: var(--bg);
     --band-bg-deep: var(--bg);
@@ -360,8 +360,8 @@
     --band-echo: var(--mark);
     --band-echo-text: var(--accent-text);
     --stage-bg: var(--bg);
-    --stage-lit: #14231f;
-    --stage-edge: #080c0b;
+    --stage-lit: #1a2825;
+    --stage-edge: #101514;
     --stage-dot: #6da499;
     --stage-dot-lit: #b3ecdf;
     --stage-echo: #ff5c72;

@@ -40,6 +40,8 @@ type XRayTab = "timeline" | "specs" | "snapshots";
 
 export interface XRayDrawerProps {
   readonly isOpen: boolean;
+  /** Part of the page's right pane instead of a drawer over it. */
+  readonly isInline?: boolean;
   readonly sourceId: string;
   readonly detail: SourceDetailDTO;
   readonly lastSseEventId?: string | null;
@@ -179,6 +181,7 @@ function formatDayShort(dayUtc: string): string {
 
 export function XRayDrawer({
   isOpen,
+  isInline = false,
   sourceId,
   detail,
   lastSseEventId = null,
@@ -335,13 +338,15 @@ export function XRayDrawer({
     const controller = new AbortController();
     loadAll(controller.signal);
     const focusHandle = requestAnimationFrame(() => {
-      closeButtonRef.current?.focus();
+      if (!isInline) {
+        closeButtonRef.current?.focus();
+      }
     });
     return () => {
       cancelAnimationFrame(focusHandle);
       controller.abort();
     };
-  }, [isOpen, loadAll]);
+  }, [isOpen, isInline, loadAll]);
 
   // Incremental live refresh via after_event_id when SSE advances
   useEffect(() => {
@@ -383,7 +388,7 @@ export function XRayDrawer({
 
   // Escape key & focus trap inside dialog
   useEffect(() => {
-    if (!isOpen) {
+    if (!isOpen || isInline) {
       return;
     }
     const handleKeyDown = (event: globalThis.KeyboardEvent): void => {
@@ -429,7 +434,7 @@ export function XRayDrawer({
 
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, requestClose]);
+  }, [isOpen, isInline, requestClose]);
 
   const handleLoadMoreEvents = (): void => {
     if (xray === null || !xray.next_cursor || xrayLoadingMore) {
@@ -514,10 +519,10 @@ export function XRayDrawer({
 
   return (
     <div
-      className="xray-backdrop"
-      data-xray-backdrop="true"
+      className={isInline ? "xray-inline" : "xray-backdrop"}
+      data-xray-backdrop={isInline ? undefined : "true"}
       onClick={(event) => {
-        if (event.target === event.currentTarget) {
+        if (!isInline && event.target === event.currentTarget) {
           requestClose();
         }
       }}
@@ -525,8 +530,8 @@ export function XRayDrawer({
       <div
         ref={drawerRef}
         className="xray-drawer"
-        role="dialog"
-        aria-modal="true"
+        role={isInline ? "group" : "dialog"}
+        aria-modal={isInline ? undefined : true}
         aria-labelledby={titleId}
         data-xray-drawer="true"
       >
