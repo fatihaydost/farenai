@@ -80,17 +80,6 @@ export interface ExploreWorkspaceProps {
   readonly now?: Date;
 }
 
-const FIELD_TYPE_LABELS: Readonly<
-  Record<FieldDef["type"], readonly [tr: string, en: string]>
-> = {
-  str: ["Metin", "Text"],
-  int: ["Tam sayı", "Whole number"],
-  float: ["Sayı", "Number"],
-  bool: ["Evet/Hayır", "Yes/No"],
-  date: ["Tarih", "Date"],
-  url: ["Bağlantı", "Link"],
-};
-
 const MAX_PREVIEW_ROWS = 10;
 const MAX_FEEDBACK_NOTE_LENGTH = 500;
 const MAX_SUMMARY_LENGTH = 500;
@@ -1011,18 +1000,12 @@ export function ExploreWorkspace({
               {locale === "en" ? (
                 <>
                   <strong>Are these the records you want to watch?</strong> Once
-                  you approve, FarenAI checks the page on its own and tells you
-                  about changes. The first{" "}
-                  {formatCount(detail.probation_required_runs, locale)} checks are
-                  double-checked by an independent model.
+                  you approve, FarenAI checks the page on its own.
                 </>
               ) : (
                 <>
                   <strong>İzlemek istediğiniz kayıtlar bunlar mı?</strong>{" "}
-                  Onayladığınızda FarenAI sayfayı kendiliğinden kontrol eder ve
-                  değişiklikleri bildirir. İlk{" "}
-                  {formatCount(detail.probation_required_runs, locale)} kontrol
-                  bağımsız bir modelle ayrıca doğrulanır.
+                  Onaylayınca sayfa kendiliğinden kontrol edilir.
                 </>
               )}
             </p>
@@ -1036,8 +1019,8 @@ export function ExploreWorkspace({
             </h2>
             <p className="explore-meta num">
               {locale === "en"
-                ? `${shownNote}${formatCount(session.preview_record_count, locale)} sample records · ${formatCount(session.turns_used, locale)} turns · ${formatCount(session.total_tokens, locale)} tokens`
-                : `${shownNote}${formatCount(session.preview_record_count, locale)} örnek kayıt · ${formatCount(session.turns_used, locale)} tur · ${formatCount(session.total_tokens, locale)} token`}
+                ? `${shownNote}${formatCount(session.preview_record_count, locale)} sample records`
+                : `${shownNote}${formatCount(session.preview_record_count, locale)} örnek kayıt`}
             </p>
           </div>
 
@@ -1260,30 +1243,6 @@ export function ExploreWorkspace({
             )}
           </h2>
 
-          <div className="explore-schema-row">
-            <span className="explore-schema-label">
-              {tx("Kayıtları ayırt eden alan:", "Records are told apart by:", locale)}
-            </span>
-            <div className="explore-key-list">
-              {spec.record_key.map((keyName) => {
-                const keyField = spec.record_schema.fields.find(
-                  (field) => field.name === keyName,
-                );
-                return (
-                  <span
-                    key={keyName}
-                    className="explore-key-badge"
-                    data-key-field={keyName}
-                  >
-                    {keyField !== undefined
-                      ? getFieldLabel(keyField, locale)
-                      : keyName}
-                  </span>
-                );
-              })}
-            </div>
-          </div>
-
           <div className="explore-schema-row explore-schema-row--fields">
             <span className="explore-schema-label">
               {tx("Alanlar:", "Fields:", locale)}
@@ -1306,14 +1265,6 @@ export function ExploreWorkspace({
                   <span className="explore-field-name">
                     {getFieldLabel(field, locale)}
                   </span>
-                  <span className="explore-tag explore-tag--type">
-                    {tx(...FIELD_TYPE_LABELS[field.type], locale)}
-                  </span>
-                  {field.required ? (
-                    <span className="explore-tag explore-tag--required">
-                      {tx("Zorunlu", "Required", locale)}
-                    </span>
-                  ) : null}
                   {canToggle ? (
                     <button
                       type="button"
@@ -1354,11 +1305,37 @@ export function ExploreWorkspace({
             </ul>
             <p className="explore-field-hint">
               {tx(
-                "İzlenen bir alan değiştiğinde uyarı gelir. Sıra, puan, oy ya da görüntülenme gibi sürekli değişen alanların etiketine tıklayıp izlemeyi kapatabilirsiniz. Alan listesi onaydan sonra değişmez.",
-                "A tracked field raises an alert when it changes. Click the tag of fields that change all the time (rank, score, votes, views) to stop tracking them. The list of fields is fixed after approval.",
+                "Sıra ya da görüntülenme gibi sürekli değişen alanları kapatın. Alanlar onaydan sonra değişmez.",
+                "Switch off fields that change all the time, like rank or views. The fields are fixed after approval.",
                 locale,
               )}
             </p>
+          </div>
+
+          <details className="quiet-details">
+            <summary>{tx("Ayrıntılar", "Details", locale)}</summary>
+          <div className="explore-schema-row">
+            <span className="explore-schema-label">
+              {tx("Kayıtları ayırt eden alan:", "Records are told apart by:", locale)}
+            </span>
+            <div className="explore-key-list">
+              {spec.record_key.map((keyName) => {
+                const keyField = spec.record_schema.fields.find(
+                  (field) => field.name === keyName,
+                );
+                return (
+                  <span
+                    key={keyName}
+                    className="explore-key-badge"
+                    data-key-field={keyName}
+                  >
+                    {keyField !== undefined
+                      ? getFieldLabel(keyField, locale)
+                      : keyName}
+                  </span>
+                );
+              })}
+            </div>
           </div>
 
           <div className="explore-schema-row">
@@ -1381,6 +1358,7 @@ export function ExploreWorkspace({
               </span>
             </div>
           ) : null}
+          </details>
 
           {spec.domain_changed ? (
             <div
@@ -1947,13 +1925,11 @@ export function ExploreWorkspace({
               <p>
                 {locale === "en" ? (
                   <>
-                    <strong>Page inspection could not finish.</strong> You can
-                    add a feedback note and try again.
+                    <strong>Page inspection could not finish.</strong>
                   </>
                 ) : (
                   <>
-                    <strong>Sayfa incelemesi tamamlanamadı.</strong> Geri
-                    bildirim ekleyerek yeniden deneyebilirsiniz.
+                    <strong>Sayfa incelemesi tamamlanamadı.</strong>
                   </>
                 )}
               </p>

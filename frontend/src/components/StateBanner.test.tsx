@@ -1059,8 +1059,11 @@ describe("StateBanner", () => {
     expect(banner).toHaveAttribute("aria-live", "polite");
     expect(banner?.querySelector("svg.i")).not.toBeNull();
     expect(banner).toHaveTextContent(
-      "Doğrulama 1/2: FarenAI bu sayfayı doğru okuduğundan emin oluyor. İki farklı listeden sonra kontroller yapay zekâ kullanmadan, ücretsiz sürer.",
+      "FarenAI bu sayfayı doğru okuduğundan emin oluyor. İki farklı listeden sonra kontroller yapay zekâ kullanmadan, ücretsiz sürer.",
     );
+    // One line at first; the reason is behind it.
+    expect(banner?.querySelector("summary")).toHaveTextContent("Doğrulama 1/2");
+    expect(banner?.querySelector("details")).not.toHaveAttribute("open");
 
     const scriptedDetail = makeSourceDetail({
       extractor_kind: "code",

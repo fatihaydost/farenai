@@ -58,6 +58,7 @@ export function FeedbackControls({
     setNoteError(null);
   }, [sourceId, recordKey, feedbackId, feedbackNote]);
 
+  const [isNoteOpen, setIsNoteOpen] = useState(false);
   const activeVote: FeedbackVote | null = feedback?.vote ?? null;
 
   const buildPayload = (
@@ -119,6 +120,7 @@ export function FeedbackControls({
     }
 
     setNoteError(null);
+    setIsNoteOpen(false);
     invokeCallbackSafely(onSubmit(buildPayload(feedback.vote, trimmed)));
   };
 
@@ -165,7 +167,17 @@ export function FeedbackControls({
         </button>
       </div>
 
-      {feedback !== null ? (
+      {feedback !== null && !isNoteOpen ? (
+        <button
+          type="button"
+          className="feedback-note-open"
+          disabled={busy}
+          onClick={() => setIsNoteOpen(true)}
+        >
+          {noteDraft.trim().length > 0 ? noteDraft : tx("Not ekle", "Add a note")}
+        </button>
+      ) : null}
+      {feedback !== null && isNoteOpen ? (
         <form className="feedback-note-form" onSubmit={handleNoteSubmit}>
           <label className="sr-only" htmlFor={noteInputId}>
             {tx("Not ekle", "Add a note")}

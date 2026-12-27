@@ -345,8 +345,8 @@ export function PreferencesTab({ radars = [], now }: PreferencesTabProps) {
             </h2>
             <p className="xray-muted">
               {tx(
-                "Doğrulanan değişiklikler telefonunuza da gelir; mesajdan önemli ya da önemsiz diye işaretleyebilirsiniz.",
-                "Confirmed changes also reach your phone, and you can mark them as useful or not from the message.",
+                "Değişiklikler telefonunuza da gelir.",
+                "Changes also reach your phone.",
               )}
             </p>
           </div>
@@ -446,8 +446,8 @@ export function PreferencesTab({ radars = [], now }: PreferencesTabProps) {
             </h2>
             <p className="xray-muted">
               {tx(
-                "Bir ifadeyi geçen değişiklikleri susturun ya da öne çıkarın.",
-                "Mute changes that contain a phrase, or bring them to the front.",
+                "Bir ifadeyi susturun ya da öne çıkarın.",
+                "Mute a phrase, or bring it to the front.",
               )}
             </p>
           </div>

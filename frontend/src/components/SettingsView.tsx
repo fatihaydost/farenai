@@ -359,47 +359,47 @@ export function SettingsView({
     preferences: {
       label: tx("Bildirimler", "Notifications"),
       lead: tx(
-        "Nereden haber alacağınız ve hangi değişikliklerin sizin için önemli olduğu.",
-        "Where you hear about changes, and which ones matter to you.",
+        "Nereden haber alacağınız ve neyin önemli olduğu.",
+        "Where you hear about changes, and which ones matter.",
       ),
       icon: <BellIcon />,
     },
     usage: {
       label: tx("Kullanım", "Usage"),
       lead: tx(
-        "Modellere ne kadar iş düştüğü. Token, modelin okuyup yazdığı metnin ölçüsüdür.",
-        "How much work the models did. A token measures the text a model reads and writes.",
+        "Modellerin okuyup yazdığı metin, token olarak.",
+        "Text the models read and wrote, in tokens.",
       ),
       icon: <GaugeIcon />,
     },
     models: {
       label: tx("Yapay zekâ", "AI models"),
       lead: tx(
-        "Modeller yeni sayfaları okur, bozulanları onarır ve özetleri yazar. Her günkü kontroller model kullanmaz.",
-        "Models read new pages, repair broken ones and write the summaries. Everyday checks use none.",
+        "Her günkü kontroller model kullanmaz.",
+        "Everyday checks use no model.",
       ),
       icon: <SparklesIcon />,
     },
     secrets: {
       label: tx("Site girişleri", "Site sign-ins"),
       lead: tx(
-        "Giriş isteyen sayfaları okumak için çerez ya da anahtar. Değerler bu bilgisayarda şifreli saklanır ve bir daha gösterilmez.",
-        "Cookies or keys for pages behind a sign-in. Values are encrypted on this computer and never shown again.",
+        "Giriş isteyen sayfalar için. Bu bilgisayarda şifreli saklanır.",
+        "For pages behind a sign-in. Encrypted on this computer.",
       ),
       icon: <KeyIcon />,
     },
     mcp: {
       label: tx("Araç bağlantıları", "Tool connections"),
       lead: tx(
-        "Bir değişiklikten sonra önerilebilecek dış araçlar (MCP sunucuları). Siz izin vermeden hiçbiri çalışmaz.",
-        "Outside tools (MCP servers) that can be suggested after a change. None runs without your permission.",
+        "Dış araçlar (MCP). Siz izin vermeden hiçbiri çalışmaz.",
+        "Outside tools (MCP). None runs without your permission.",
       ),
       icon: <PlugIcon />,
     },
     skills: {
       label: tx("Yetenekler", "Skills"),
       lead: tx(
-        "Özet yazarken yapay zekânın uyacağı kendi talimatlarınız.",
+        "Özet yazarken uyulacak talimatlarınız.",
         "Your own instructions for the AI to follow when it writes summaries.",
       ),
       icon: <FileTextIcon />,

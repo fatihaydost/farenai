@@ -2618,7 +2618,7 @@ describe("App M2c Explore & Graduation integration", () => {
     await waitFor(() => {
       expect(
         container.querySelector('[data-banner="probation"]'),
-      ).toHaveTextContent("Doğrulama 0/2:");
+      ).toHaveTextContent("Doğrulama 0/2");
     });
     expect(approveRequests).toEqual(["exp_01"]);
     expect(
@@ -2668,7 +2668,7 @@ describe("App M2c Explore & Graduation integration", () => {
     await waitFor(() => {
       expect(
         container.querySelector('[data-banner="probation"]'),
-      ).toHaveTextContent("Doğrulama 1/2:");
+      ).toHaveTextContent("Doğrulama 1/2");
       expect(
         container.querySelector('[data-graduation-badge="probation"]'),
       ).toHaveTextContent("Doğrulama 1/2");
@@ -3075,8 +3075,12 @@ describe("App M2c Explore & Graduation integration", () => {
       ).toBeInTheDocument();
     });
 
+    // The session arrives after the heading and starts the two steps over.
+    await waitFor(() => {
+      expect(document.querySelector('[data-explore-state="failed"]')).not.toBeNull();
+    });
     fireEvent.click(screen.getByRole("button", { name: "Kaynağı sil" }));
-    fireEvent.click(screen.getByRole("button", { name: "Silmek için yeniden basın" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Silmek için yeniden basın" }));
 
     await waitFor(() => {
       expect(
@@ -3134,8 +3138,12 @@ describe("App M2c Explore & Graduation integration", () => {
       ).toBeInTheDocument();
     });
 
+    // The session arrives after the heading and starts the two steps over.
+    await waitFor(() => {
+      expect(document.querySelector('[data-explore-state="failed"]')).not.toBeNull();
+    });
     fireEvent.click(screen.getByRole("button", { name: "Kaynağı sil" }));
-    fireEvent.click(screen.getByRole("button", { name: "Silmek için yeniden basın" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Silmek için yeniden basın" }));
 
     await waitFor(() => {
       expect(
@@ -3623,6 +3631,9 @@ describe("App M3 Radars, Analyst Briefs, Web Alerts, Schedule & Feedback integra
       ).toBeInTheDocument();
     });
 
+    // A row tells the change in one line; its links and actions come when it is opened.
+    expect(screen.queryByRole("link", { name: "Kuantum Ağları Bursu" })).toBeNull();
+    fireEvent.click(document.querySelector(".alert-card .row-opener")!);
     const verifiedLink = screen.getByRole("link", {
       name: "Kuantum Ağları Bursu",
     });
@@ -3683,6 +3694,11 @@ describe("App M3 Radars, Analyst Briefs, Web Alerts, Schedule & Feedback integra
       container.querySelector('[data-brief-id="brf_01"] [data-record-key="SCH-2026-07"]'),
     ).toBeNull();
     fireEvent.click(within(briefCard).getByRole("button", { name: "İlgili" }));
+    fireEvent.click(await waitFor(() => {
+      const open = document.querySelector<HTMLElement>(".feedback-note-open");
+      expect(open).not.toBeNull();
+      return open!;
+    }));
     await waitFor(() => {
       const noteInput = within(briefCard).getByPlaceholderText(
         "Kısa not (isteğe bağlı)…",

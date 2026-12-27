@@ -241,6 +241,7 @@ describe("M3 views in English", () => {
     expect(
       screen.getByRole("button", { name: "Not relevant" }),
     ).toBeInTheDocument();
+    fireEvent.click(document.querySelector(".feedback-note-open")!);
     expect(screen.getByLabelText("Add a note")).toHaveAttribute(
       "placeholder",
       "Short note (optional)…",
@@ -442,9 +443,10 @@ describe("M3 views in English", () => {
       screen.getByRole("list", { name: "Alert list" }),
     ).toBeInTheDocument();
     expect(screen.getByText("New")).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Open source" })).toHaveLength(
-      2,
-    );
+    expect(
+      screen.getAllByRole("button", { name: "Open source", hidden: true }),
+    ).toHaveLength(2);
+    fireEvent.click(document.querySelector(".row-opener")!);
     expect(
       screen.getByRole("button", { name: "Mark as read" }),
     ).toBeInTheDocument();

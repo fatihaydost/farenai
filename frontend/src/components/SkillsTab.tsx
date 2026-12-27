@@ -437,7 +437,6 @@ export function SkillsTab({ radars = [], now }: SkillsTabProps) {
                   <div className="skill-card-title-group">
                     <h3 className="skill-card-title">{skill.name}</h3>
                     <div className="skill-card-meta">
-                      <code className="action-tool-badge">{skill.slug}</code>
                       <span
                         className={
                           skill.enabled
@@ -452,11 +451,6 @@ export function SkillsTab({ radars = [], now }: SkillsTabProps) {
                       <span className="xray-chip">
                         {radarNameById(skill.scope_radar_id ?? null)}
                       </span>
-                      {(skill.tags ?? []).map((tag) => (
-                        <span key={tag} className="xray-chip">
-                          #{tag}
-                        </span>
-                      ))}
                     </div>
                   </div>
                   <span className="xray-muted num">

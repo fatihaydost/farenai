@@ -1,7 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { RadarSummaryDTO, SourceSummaryDTO } from "../api/sourcesClient";
-import { useIsPhone } from "../hooks/useIsPhone";
 import { useToday } from "../hooks/useToday";
 import { useLocale } from "../i18n";
 import { formatCount, formatDayMonth, formatTimestampTr, isSafeHttpUrl } from "../lib/format";
@@ -22,7 +21,7 @@ const SHOWN_AT_FIRST = 4;
 /** Records a quiet day shows before the rest is asked for. */
 const RECENT_AT_FIRST = 10;
 
-/** Sources that need attention shown on a phone before the rest is asked for. */
+/** Sources that need attention shown before the rest is asked for. */
 const TROUBLED_AT_FIRST = 3;
 
 export interface TodayViewProps {
@@ -81,7 +80,6 @@ export function TodayView({
 }: TodayViewProps) {
   const { locale, tx } = useLocale();
   const attentionId = useId();
-  const isPhone = useIsPhone();
   const [showsAllTroubled, setShowsAllTroubled] = useState(false);
   const reference = now ?? new Date();
   const checks = sources.map((source) => source.last_run_at ?? "").join("|");
@@ -193,11 +191,11 @@ export function TodayView({
           </div>
           <div className="today-group-body today-attention">
             <SourceList
-              sources={isPhone && !showsAllTroubled ? troubled.slice(0, TROUBLED_AT_FIRST) : troubled}
+              sources={!showsAllTroubled ? troubled.slice(0, TROUBLED_AT_FIRST) : troubled}
               currentSourceId={null}
               onSelectSource={onSelectSource}
             />
-            {isPhone && !showsAllTroubled && waiting > TROUBLED_AT_FIRST ? (
+            {!showsAllTroubled && waiting > TROUBLED_AT_FIRST ? (
               <button type="button" className="today-more" onClick={() => setShowsAllTroubled(true)}>
                 {tx(
                   `${count(waiting - TROUBLED_AT_FIRST)} kaynak daha`,

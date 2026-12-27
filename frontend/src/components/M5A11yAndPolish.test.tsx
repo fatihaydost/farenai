@@ -245,6 +245,7 @@ describe("M5 A11y & Polish Gates", () => {
         />
       </LocaleProvider>,
     );
+    fireEvent.click(document.querySelector(".row-opener")!);
     expect(
       screen.getByRole("link", { name: "Spring Announcement — Alpha Dept" }),
     ).toBeInTheDocument();

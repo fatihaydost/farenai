@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import type { ReactNode } from "react";
 
 import type {
@@ -151,6 +153,38 @@ export function BriefItemNote({
   );
 }
 
+/** Longer summaries show their first two lines until the rest is asked for. */
+const SHORT_SUMMARY_CHARS = 140;
+
+export function BriefSummary({
+  text,
+  className = "brief-summary",
+}: {
+  readonly text: string;
+  readonly className?: string;
+}) {
+  const { tx } = useLocale();
+  const [isOpen, setIsOpen] = useState(false);
+  const isLong = Array.from(text).length > SHORT_SUMMARY_CHARS;
+  return (
+    <>
+      <p className={isLong && !isOpen ? `${className} brief-summary--short` : className}>
+        {text}
+      </p>
+      {isLong ? (
+        <button
+          type="button"
+          className="quiet-more"
+          aria-expanded={isOpen}
+          onClick={() => setIsOpen((open) => !open)}
+        >
+          {isOpen ? tx("Kısalt", "Show less") : tx("Devamını oku", "Read more")}
+        </button>
+      ) : null}
+    </>
+  );
+}
+
 export function BriefCard({
   brief,
   heading,
@@ -272,7 +306,7 @@ export function BriefCard({
           ) : null}
 
           {trimmedSummary.length > 0 ? (
-            <p className="brief-summary">{trimmedSummary}</p>
+            <BriefSummary text={trimmedSummary} />
           ) : null}
 
           {visibleItems.length > 0 ? (

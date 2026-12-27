@@ -32,6 +32,7 @@ import {
   type SourceDetailDTO,
   keyRepeatsTitle,
 } from "../lib/recordView";
+import { BriefSummary } from "./BriefCard";
 import { FeedbackControls } from "./FeedbackControls";
 import {
   AlertOctagonIcon,
@@ -772,7 +773,9 @@ function renderGroupBrief(brief: BriefDTO | undefined, locale: Locale): ReactNod
   return (
     <div className="feed-brief" data-brief-id={brief.brief_id}>
       {headline.length > 0 ? <p className="feed-brief-headline">{headline}</p> : null}
-      {summary.length > 0 ? <p className="feed-brief-summary">{summary}</p> : null}
+      {summary.length > 0 ? (
+        <BriefSummary text={summary} className="feed-brief-summary" />
+      ) : null}
     </div>
   );
 }

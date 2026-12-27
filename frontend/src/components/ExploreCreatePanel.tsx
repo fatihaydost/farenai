@@ -457,8 +457,8 @@ export function ExploreCreatePanel({
       </h1>
       <p className="explore-panel-lead">
         {tx(
-          "İzlemek istediğiniz sayfanın adresini girin. FarenAI sayfa yapısını inceleyip örnek kayıtları onayınıza sunar.",
-          "Enter the page URL you want to watch. FarenAI inspects the page structure and presents sample records for your approval.",
+          "Adresi girin, bulunan kayıtları onayınıza sunalım.",
+          "Enter the address; you approve the records it finds.",
         )}
       </p>
 
@@ -631,12 +631,6 @@ export function ExploreCreatePanel({
                 <SparklesIcon />
                 <span>{tx("Örneklerden doldur", "Fill in from an example")}</span>
               </h2>
-              <p className="templates-gallery-hint">
-                {tx(
-                  "Seçtiğiniz konu üstteki açıklamayı yazar.",
-                  "The topic you pick writes the description above.",
-                )}
-              </p>
             </div>
 
             {templateError !== null ? (

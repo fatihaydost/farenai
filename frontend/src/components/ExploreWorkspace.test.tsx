@@ -604,11 +604,11 @@ describe("ExploreWorkspace — Sub-state B (awaiting_approval)", () => {
     // Banner copy
     expect(workspace).toHaveTextContent("İzlemek istediğiniz kayıtlar bunlar mı?");
     expect(workspace).toHaveTextContent(
-      "Onayladığınızda FarenAI sayfayı kendiliğinden kontrol eder ve değişiklikleri bildirir. İlk 2 kontrol bağımsız bir modelle ayrıca doğrulanır.",
+      "Onaylayınca sayfa kendiliğinden kontrol edilir.",
     );
 
     // Preview section meta
-    expect(workspace).toHaveTextContent("ilk 10 gösteriliyor · 12 örnek kayıt · 4 tur · 18.900 token");
+    expect(workspace).toHaveTextContent("ilk 10 gösteriliyor · 12 örnek kayıt");
 
     // Table headers honor FieldDef.label and include track_changes: false (views_text) clearly marked as İzlenmez
     const table = screen.getByRole("table");
@@ -677,17 +677,14 @@ describe("ExploreWorkspace — Sub-state B (awaiting_approval)", () => {
       "id",
     );
 
-    // Field tags: Zorunlu, Değişiklik izlenir, İzlenmez, types
+    // Each field only says whether its changes are watched
     const viewsItem = schemaSection?.querySelector('[data-field-name="views_text"]');
     expect(viewsItem).not.toBeNull();
     expect(viewsItem).toHaveTextContent("Görüntülenme");
-    expect(viewsItem).toHaveTextContent("Metin");
     expect(viewsItem).toHaveTextContent("İzlenmez");
-    expect(viewsItem).not.toHaveTextContent("Zorunlu");
 
     const titleItem = schemaSection?.querySelector('[data-field-name="title"]');
     expect(titleItem).toHaveTextContent("Burs Adı");
-    expect(titleItem).toHaveTextContent("Zorunlu");
     expect(titleItem).toHaveTextContent("Değişiklik izlenir");
 
     // Expectations copy

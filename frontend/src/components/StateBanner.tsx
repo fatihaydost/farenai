@@ -25,6 +25,7 @@ import {
   RefreshIcon,
   ShieldCheckIcon,
   WifiOffIcon,
+  XIcon,
 } from "./Icons";
 
 export interface StateBannerProps {
@@ -803,10 +804,12 @@ export function StateBanner({
           <div className="state-banner-actions">
             <button
               type="button"
-              className="btn quiet"
+              className="icon-button"
+              aria-label={dismissLabel}
+              title={dismissLabel}
               onClick={onDismissRepairFeedback}
             >
-              {dismissLabel}
+              <XIcon />
             </button>
           </div>
         ) : null}
@@ -832,10 +835,12 @@ export function StateBanner({
           <div className="state-banner-actions">
             <button
               type="button"
-              className="btn quiet"
+              className="icon-button"
+              aria-label={dismissLabel}
+              title={dismissLabel}
               onClick={onDismissRepairFeedback}
             >
-              {dismissLabel}
+              <XIcon />
             </button>
           </div>
         ) : null}
@@ -860,10 +865,12 @@ export function StateBanner({
           <div className="state-banner-actions">
             <button
               type="button"
-              className="btn quiet"
+              className="icon-button"
+              aria-label={dismissLabel}
+              title={dismissLabel}
               onClick={onDismissRebaselineFeedback}
             >
-              {dismissLabel}
+              <XIcon />
             </button>
           </div>
         ) : null}
@@ -889,10 +896,12 @@ export function StateBanner({
           <div className="state-banner-actions">
             <button
               type="button"
-              className="btn quiet"
+              className="icon-button"
+              aria-label={dismissLabel}
+              title={dismissLabel}
               onClick={onDismissRebaselineFeedback}
             >
-              {dismissLabel}
+              <XIcon />
             </button>
           </div>
         ) : null}
@@ -1055,31 +1064,21 @@ export function StateBanner({
       >
         <ShieldCheckIcon />
         <div className="state-banner-body">
-          <p>
-            {locale === "en" ? (
-              <>
-                <strong className="num">
-                  Verifying {detail.probation_verified_runs}/
-                  {detail.probation_required_runs}:
-                </strong>{" "}
-                FarenAI is still making sure it reads this page correctly. After
-                two different lists, checks run without AI and cost nothing.
-              </>
-            ) : (
-              <>
-                <strong className="num">
-                  Doğrulama {detail.probation_verified_runs}/
-                  {detail.probation_required_runs}:
-                </strong>{" "}
-                FarenAI bu sayfayı doğru okuduğundan emin oluyor. İki farklı
-                listeden sonra kontroller yapay zekâ kullanmadan, ücretsiz
-                sürer.
-              </>
-            )}
-          </p>
-          {verificationNote !== null ? (
-            <p data-verification-note="true">{verificationNote}</p>
-          ) : null}
+          <details className="quiet-details">
+            <summary className="num">
+              {tx("Doğrulama", "Verifying")} {detail.probation_verified_runs}/
+              {detail.probation_required_runs}
+            </summary>
+            <p>
+              {tx(
+                "FarenAI bu sayfayı doğru okuduğundan emin oluyor. İki farklı listeden sonra kontroller yapay zekâ kullanmadan, ücretsiz sürer.",
+                "FarenAI is still making sure it reads this page correctly. After two different lists, checks run without AI and cost nothing.",
+              )}
+            </p>
+            {verificationNote !== null ? (
+              <p data-verification-note="true">{verificationNote}</p>
+            ) : null}
+          </details>
         </div>
       </div>,
     );
@@ -1103,10 +1102,12 @@ export function StateBanner({
           <div className="state-banner-actions">
             <button
               type="button"
-              className="btn quiet"
+              className="icon-button"
+              aria-label={dismissLabel}
+              title={dismissLabel}
               onClick={onDismissNotice}
             >
-              {dismissLabel}
+              <XIcon />
             </button>
           </div>
         ) : null}

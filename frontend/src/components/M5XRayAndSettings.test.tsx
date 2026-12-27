@@ -509,7 +509,7 @@ describe("SettingsView (M5 Secrets & Model Configs)", () => {
     expect(screen.getByRole("tab", { name: "Genel" })).toHaveAttribute("aria-selected", "true");
     fireEvent.click(screen.getByRole("tab", { name: "Site girişleri" }));
     expect(
-      screen.getByText(/şifreli saklanır ve bir daha gösterilmez/),
+      screen.getByText(/şifreli saklanır/),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByText("Yeni giriş bilgisi ekle"));
 

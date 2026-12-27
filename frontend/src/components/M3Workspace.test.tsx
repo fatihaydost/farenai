@@ -388,6 +388,8 @@ describe("FeedbackControls", () => {
     expect(onSubmit).not.toHaveBeenCalled();
 
     // Editing and saving the optional note calls onSubmit with active vote
+    expect(screen.queryByPlaceholderText("Kısa not (isteğe bağlı)…")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "İlk not" }));
     const noteInput = screen.getByPlaceholderText("Kısa not (isteğe bağlı)…");
     expect(noteInput).toHaveValue("İlk not");
     fireEvent.change(noteInput, { target: { value: "  Çok önemli burs  " } });
@@ -414,7 +416,10 @@ describe("FeedbackControls", () => {
     });
 
     // Clearing note submits note: null
-    fireEvent.change(noteInput, { target: { value: "   " } });
+    fireEvent.click(document.querySelector(".feedback-note-open")!);
+    fireEvent.change(screen.getByPlaceholderText("Kısa not (isteğe bağlı)…"), {
+      target: { value: "   " },
+    });
     fireEvent.click(screen.getByRole("button", { name: "Kaydet" }));
     expect(onSubmit).toHaveBeenLastCalledWith({
       source_id: "src_burs",
@@ -442,10 +447,7 @@ describe("FeedbackControls", () => {
 
     expect(screen.getByRole("button", { name: "İlgili" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "İlgisiz" })).toBeDisabled();
-    expect(
-      screen.getByPlaceholderText("Kısa not (isteğe bağlı)…"),
-    ).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Kaydet" })).toBeDisabled();
+    expect(document.querySelector(".feedback-note-open")).toBeDisabled();
   });
 
   it("syncs noteDraft across recordKey switches and external feedback.note updates, and rejects notes over 280 chars", () => {
@@ -466,6 +468,7 @@ describe("FeedbackControls", () => {
       />,
     );
 
+    fireEvent.click(document.querySelector(".feedback-note-open")!);
     const input = screen.getByPlaceholderText("Kısa not (isteğe bağlı)…");
     expect(input).toHaveValue("Birinci kayıt notu");
 
@@ -737,6 +740,15 @@ describe("AlertsPanel", () => {
     expect(screen.getByText("Düşük")).toBeInTheDocument();
     expect(screen.getByText("Doğrulama 1/2")).toBeInTheDocument();
 
+    // Closed rows show no links; the second one has nothing safe to show even when open
+    const openers = container.querySelectorAll<HTMLElement>(".row-opener");
+    expect(screen.queryByRole("link")).toBeNull();
+    fireEvent.click(openers[1]!);
+    expect(screen.queryByRole("link")).toBeNull();
+    fireEvent.click(openers[0]!);
+    expect(openers[0]).toHaveAttribute("aria-expanded", "true");
+    expect(openers[1]).toHaveAttribute("aria-expanded", "false");
+
     // Only safe https:// link rendered as <a>; javascript: and data: links omitted
     const links = screen.getAllByRole("link");
     expect(links).toHaveLength(1);
@@ -908,9 +920,11 @@ describe("AlertsPanel", () => {
     const cards = screen.getAllByRole("listitem");
     const firstBtn = within(cards[0] as HTMLElement).getByRole("button", {
       name: "Okundu",
+      hidden: true,
     });
     const secondBtn = within(cards[1] as HTMLElement).getByRole("button", {
       name: "Okundu",
+      hidden: true,
     });
 
     // Click alert 1 -> disabled + aria-busy="true", even when parent flips global isMutating=true

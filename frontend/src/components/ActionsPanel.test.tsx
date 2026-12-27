@@ -1,12 +1,15 @@
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { LocaleProvider } from "../i18n";
 import { formatXRayErrorMessage } from "../lib/recordView";
 import { ActionsPanel } from "./ActionsPanel";
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -47,4 +50,35 @@ it("does not blame the sandbox for an error in the code", () => {
   const detail =
     "Manual spec dry-run failed: Sandbox dry-run failed with status='extractor_error' (exit_code=1)";
   expect(formatXRayErrorMessage(422, detail, "tr")).toMatch(/^Kod çalışırken hata verdi/);
+});
+
+it("asks for values by name and opens a single request by itself", async () => {
+  const sent: unknown[] = [];
+  const action = {
+    action_id: "act_2",
+    tool_name: "read",
+    title: "Tek istek",
+    status: "pending",
+    proposed_args_json: '{"repoName": ""}',
+    created_at: "2026-12-27T10:00:00Z",
+    expires_at: "2027-01-03T10:00:00Z",
+  };
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+    if (init?.method === "POST") {
+      sent.push(JSON.parse(String(init.body)));
+      return json({ ...action, status: "executed" });
+    }
+    return json({ items: [action], pending_count: 1, next_cursor: null });
+  });
+  render(
+    <LocaleProvider initialLocale="tr">
+      <ActionsPanel />
+    </LocaleProvider>,
+  );
+  fireEvent.change(await screen.findByLabelText("repoName"), {
+    target: { value: "python/cpython" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Onayla ve çalıştır" }));
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]).toMatchObject({ arguments: { repoName: "python/cpython" } });
 });

@@ -102,6 +102,44 @@ function getActionStatusClass(status: PendingActionStatus): string {
   }
 }
 
+/** One field per value of a flat argument object; anything deeper is left to the JSON view. */
+function ArgumentFields({
+  draft,
+  disabled,
+  onChange,
+}: {
+  readonly draft: string;
+  readonly disabled: boolean;
+  readonly onChange: (next: string) => void;
+}) {
+  let values: Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(draft);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      return null;
+    }
+    values = parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  return Object.entries(values)
+    .filter(([, value]) => typeof value === "string")
+    .map(([name, value]) => (
+      <label key={name} className="xray-field">
+        <span className="xray-label">{name}</span>
+        <input
+          type="text"
+          className="xray-input"
+          value={value as string}
+          disabled={disabled}
+          onChange={(event) =>
+            onChange(JSON.stringify({ ...values, [name]: event.target.value }, null, 2))
+          }
+        />
+      </label>
+    ));
+}
+
 export function ActionsPanel({
   refreshSignal = 0,
   onPendingCountChange,
@@ -130,6 +168,9 @@ export function ActionsPanel({
 
   const onPendingCountChangeRef = useRef(onPendingCountChange);
   onPendingCountChangeRef.current = onPendingCountChange;
+
+  /** `null` until a request is opened or closed by hand. */
+  const [openId, setOpenId] = useState<string | null>(null);
 
   const loadActions = useCallback(
     (mode: ActionFilterMode, signal?: AbortSignal): void => {
@@ -307,8 +348,8 @@ export function ActionsPanel({
           <h1 id={headingId}>{tx("Onaylar", "Approvals")}</h1>
           <p className="page-sub">
             {tx(
-              "Bir değişiklikten sonra dış araçlara yaptırılması önerilen işler. Siz onaylamadan hiçbiri çalışmaz.",
-              "Work suggested for outside tools after a change. Nothing runs until you approve it.",
+              "Siz onaylamadan hiçbiri çalışmaz.",
+              "Nothing runs until you approve it.",
             )}
           </p>
         </div>
@@ -316,12 +357,13 @@ export function ActionsPanel({
         <div className="actions-head-controls">
           <button
             type="button"
-            className="btn"
+            className="icon-button"
+            aria-label={tx("Yenile", "Refresh")}
+            title={tx("Yenile", "Refresh")}
             disabled={loading}
             onClick={() => loadActions(filterMode)}
           >
             <RefreshIcon />
-            <span>{tx("Yenile", "Refresh")}</span>
           </button>
           {onClose !== undefined ? (
             <button type="button" className="btn" onClick={onClose}>
@@ -388,6 +430,8 @@ export function ActionsPanel({
         <div className="actions-list" data-actions-list="true">
           {actions.map((action) => {
             const isBusy = busyActionId === action.action_id;
+            // A single request has nothing to be picked from, so it is open from the start.
+            const isOpen = openId === null ? actions.length === 1 : openId === action.action_id;
             const argsId = `action-args-${action.action_id}`;
             const noteId = `action-note-${action.action_id}`;
             const argsDraft =
@@ -405,10 +449,20 @@ export function ActionsPanel({
                 className="list-item action-card"
                 data-action-id={action.action_id}
                 data-action-status={action.status}
+                data-open={isOpen ? "true" : undefined}
               >
                 <div className="action-card-head">
                   <div className="action-card-title-group">
-                    <h2 className="action-card-title">{action.title}</h2>
+                    <h2 className="action-card-title">
+                      <button
+                        type="button"
+                        className="row-opener"
+                        aria-expanded={isOpen}
+                        onClick={() => setOpenId(isOpen ? "" : action.action_id)}
+                      >
+                        {action.title}
+                      </button>
+                    </h2>
                     <div className="action-card-meta">
                       <code className="action-tool-badge">
                         {action.server_name_snapshot} · {action.tool_name}
@@ -419,7 +473,7 @@ export function ActionsPanel({
                           {formatTimestampTr(action.created_at, now, locale)}
                         </span>
                       </span>
-                      {action.status === "pending" ? (
+                      {isOpen && action.status === "pending" ? (
                         <span className="xray-muted num">
                           {tx("Son onay:", "Expires:")}{" "}
                           {formatTimestampTr(action.expires_at, now, locale)}
@@ -427,19 +481,29 @@ export function ActionsPanel({
                       ) : null}
                     </div>
                   </div>
-                  <span className={getActionStatusClass(action.status)}>
-                    {getActionStatusLabel(action.status, locale)}
-                  </span>
+                  {filterMode === "all" ? (
+                    <span className={getActionStatusClass(action.status)}>
+                      {getActionStatusLabel(action.status, locale)}
+                    </span>
+                  ) : null}
                 </div>
 
                 {action.rationale ? (
                   <p className="action-card-rationale">{action.rationale}</p>
                 ) : null}
 
-                {action.status === "pending" ? (
+                {isOpen && action.status === "pending" ? (
                   <div className="action-pending-editor">
-                    <div className="xray-field">
-                      <label className="xray-label" htmlFor={argsId}>
+                    <ArgumentFields
+                      draft={argsDraft}
+                      disabled={isBusy}
+                      onChange={(next) =>
+                        setArgsDraftById((prev) => ({ ...prev, [action.action_id]: next }))
+                      }
+                    />
+                    <details className="quiet-details">
+                      <summary>{tx("JSON olarak düzenle", "Edit as JSON")}</summary>
+                      <label className="sr-only" htmlFor={argsId}>
                         {tx(
                           "Araç argümanları (düzenlenebilir JSON)",
                           "Tool arguments (editable JSON)",
@@ -459,7 +523,7 @@ export function ActionsPanel({
                           }))
                         }
                       />
-                    </div>
+                    </details>
 
                     <div className="xray-field">
                       <label className="xray-label" htmlFor={noteId}>
@@ -515,7 +579,7 @@ export function ActionsPanel({
                   </div>
                 ) : null}
 
-                {action.status === "executed" || action.status === "failed" ? (
+                {isOpen && (action.status === "executed" || action.status === "failed") ? (
                   <div className="action-result-block">
                     {action.executed_at ? (
                       <p className="xray-muted num">
@@ -574,7 +638,7 @@ export function ActionsPanel({
                   </div>
                 ) : null}
 
-                {action.status === "rejected" || action.status === "expired" ? (
+                {isOpen && (action.status === "rejected" || action.status === "expired") ? (
                   <div className="action-result-block">
                     {action.decided_at ? (
                       <p className="xray-muted num">
