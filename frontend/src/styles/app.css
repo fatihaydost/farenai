@@ -6705,6 +6705,10 @@ thead + tbody > .row-group:first-child th {
     align-items: stretch;
   }
 
+  .setting-row:has(> .seg, > .schedule-select, > .btn) > .setting-text {
+    align-self: flex-start;
+  }
+
   .settings-view {
     grid-template-columns: minmax(0, 1fr);
     gap: 24px;

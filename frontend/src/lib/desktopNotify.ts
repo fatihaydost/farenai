@@ -1,7 +1,12 @@
 const KEY = "faren.notify";
 
+/** Browsers on Android have the API but throw when a page creates a notification itself. */
 export function canNotify(): boolean {
-  return typeof window !== "undefined" && "Notification" in window;
+  return (
+    typeof window !== "undefined" &&
+    "Notification" in window &&
+    !/Android/i.test(window.navigator.userAgent)
+  );
 }
 
 export function isNotifyOn(): boolean {

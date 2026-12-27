@@ -1487,7 +1487,9 @@ export function ExploreWorkspace({
               )}
             </span>
           </button>
+        </div>
 
+        <div className="explore-actions">
           <button
             type="button"
             className="btn quiet"

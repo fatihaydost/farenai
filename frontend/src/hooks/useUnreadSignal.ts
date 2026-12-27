@@ -24,7 +24,11 @@ export function useUnreadSignal(unread: number, newest: AlertDTO | null): void {
     const isFirst = seenRef.current === undefined;
     // Alert ids grow with time, so a filter that shows older ones raises nothing.
     if (!isFirst && alertId > (seenRef.current ?? "") && document.hidden && isNotifyOn()) {
-      new Notification(newest.title, { body: newest.body, tag: alertId });
+      try {
+        new Notification(newest.title, { body: newest.body, tag: alertId });
+      } catch {
+        // The alert is still in the app; a refused notification must not break the page.
+      }
     }
     if (isFirst || alertId > (seenRef.current ?? "")) {
       seenRef.current = alertId;
