@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validat
 from faren.actions.models import McpTransport
 from faren.browser.config import BrowserSandboxMode
 from faren.llm.models import MIN_MAX_TOKENS, ResponseFormatMode, RoleName
+from faren.providers import ProviderModel, ProviderPreset
 from faren.radar.models import (
     MAX_SCHEDULE_INTERVAL_S,
     MIN_SCHEDULE_INTERVAL_S,
@@ -73,6 +74,7 @@ ExtractorKind = Literal["builtin", "code"]
 CanaryDiffStatus = Literal["matched", "mismatch", "missing"]
 EditableProviderKind = Literal["openrouter", "openai_compat"]
 ModelConfigSourceKind = Literal["database", "default"]
+ProviderKeySource = Literal["stored", "file", "none"]
 
 
 def _require_non_blank(value: str, field_name: str) -> str:
@@ -1763,6 +1765,84 @@ class ModelConfigRoleUpdateResponse(BaseModel):
     reloaded: bool
 
 
+class ProviderDTO(BaseModel):
+    """A connected model provider; the key itself never leaves the server."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    provider_id: str
+    preset: ProviderPreset
+    name: str
+    base_url: str
+    key_source: ProviderKeySource
+    used_by_roles: list[RoleName]
+
+
+class ProvidersListResponse(BaseModel):
+    """Connected providers and the free-only switch."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    items: list[ProviderDTO]
+    free_only: bool
+
+
+class ProviderSaveRequest(BaseModel):
+    """Connect a provider, or change one; an empty ``api_key`` keeps the stored key."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    preset: ProviderPreset
+    name: str | None = Field(default=None, max_length=80)
+    base_url: str | None = Field(default=None, max_length=500)
+    api_key: str | None = Field(default=None, max_length=4000)
+
+
+class ProviderCheckRequest(ProviderSaveRequest):
+    """Try a connection; ``provider_id`` lets the stored key stand in for an empty one."""
+
+    provider_id: str | None = Field(default=None, max_length=64)
+
+
+class ProviderCheckResponse(BaseModel):
+    """Result of a connection check, which costs no tokens."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    ok: bool
+    latency_ms: int | None = None
+    model_count: int = 0
+    free_count: int = 0
+    reason: Literal["key", "address", "timeout", "answer"] | None = None
+    detail: str | None = None
+
+
+class ProviderSaveResponse(BaseModel):
+    """A saved provider; ``restart_required`` when FarenAI started without any model."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    provider: ProviderDTO
+    restart_required: bool
+
+
+class ProviderModelsResponse(BaseModel):
+    """Models one provider offers, free ones first."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    provider_id: str
+    models: list[ProviderModel]
+
+
+class ModelPolicyRequest(BaseModel):
+    """Request payload for ``PUT /api/model-policy``."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    free_only: bool
+
+
 class PreferencesDTO(BaseModel):
     """Workspace preferences returned by ``GET /api/preferences``."""
 
@@ -2370,6 +2450,15 @@ __all__ = [
     "DailyTokenUsagePointDTO",
     "DryRunResultDTO",
     "EditableProviderKind",
+    "ModelPolicyRequest",
+    "ProviderCheckRequest",
+    "ProviderCheckResponse",
+    "ProviderDTO",
+    "ProviderKeySource",
+    "ProviderModelsResponse",
+    "ProviderSaveRequest",
+    "ProviderSaveResponse",
+    "ProvidersListResponse",
     "ExploreApproveRequest",
     "ExploreApproveResponse",
     "ExploreCandidateSpecSummaryDTO",

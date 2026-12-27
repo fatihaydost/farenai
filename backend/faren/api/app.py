@@ -157,6 +157,7 @@ from faren.api.dto import (
 from faren.api.explore_router import create_explore_router
 from faren.api.mcp_router import create_mcp_router
 from faren.api.preferences_router import create_preferences_router
+from faren.api.providers_router import create_providers_router, load_paid_models_choice
 from faren.api.radars_router import create_radars_router
 from faren.api.security import (
     LocalhostGuardMiddleware,
@@ -194,6 +195,7 @@ from faren.llm.model_config import (
     DEFAULT_SECRETS_ENV_PATH,
     FAREN_SECRETS_PATH_ENV,
     load_openrouter_api_key,
+    set_paid_models_choice,
 )
 from faren.llm.models import RouterConfig
 from faren.llm.openai_transport import OpenAICompatTransport
@@ -202,6 +204,7 @@ from faren.llm.redaction import SecretRedactionRegistry, install_log_record_reda
 from faren.llm.router import LLMRouter
 from faren.notify.preferences import PreferenceRuleService
 from faren.notify.telegram import TelegramService, load_telegram_config
+from faren.providers import ProviderKeys, ProviderRepository
 from faren.radar.batch_runner import RadarBatchService
 from faren.radar.scheduler import RadarScheduler
 from faren.sandbox.base import (
@@ -571,12 +574,14 @@ def _build_lifespan_router_config(
     *,
     api_key: str | None,
     self_bind_port: int | None = None,
+    keys: ProviderKeys | None = None,
 ) -> RouterConfig | None:
     """Resolve usable LLMRouter chains with per-role fallback to OpenRouter defaults (M5 C1)."""
     return build_effective_router_config(
         conn,
         api_key=api_key,
         self_bind_port=self_bind_port,
+        keys=keys,
     )
 
 
@@ -1031,6 +1036,8 @@ def create_app(
                 if telegram_secrets:
                     redaction_registry.add(telegram_secrets)
 
+                set_paid_models_choice(await db.run(load_paid_models_choice))
+
                 llm_clock = time.monotonic
                 active_llm: Any
                 llm_configured: bool
@@ -1049,11 +1056,18 @@ def create_app(
                     openrouter_api_key = api_key
                     if api_key:
                         redaction_registry.add_one(api_key)
+                    provider_keys = await db.run(
+                        lambda conn: ProviderKeys(
+                            ProviderRepository.load(conn), secret_store, api_key
+                        )
+                    )
+                    redaction_registry.add(provider_keys.values())
                     router_config = await db.run(
                         lambda conn: _build_lifespan_router_config(
                             conn,
                             api_key=api_key,
                             self_bind_port=valid_bind_port,
+                            keys=provider_keys,
                         )
                     )
                     if router_config is None:
@@ -1545,6 +1559,7 @@ def create_app(
                 fastapi_app.state.redaction_registry = None
                 fastapi_app.state.model_config_lock = None
                 fastapi_app.state.openrouter_api_key = None
+                set_paid_models_choice(None)
                 fastapi_app.state.radar_scheduler = None
                 fastapi_app.state.radar_batch_service = None
                 fastapi_app.state.orchestrator = None
@@ -1688,6 +1703,7 @@ def create_app(
     app.include_router(create_radars_router())
     app.include_router(create_today_router())
     app.include_router(create_settings_router())
+    app.include_router(create_providers_router())
     app.include_router(create_mcp_router())
     app.include_router(create_actions_router())
     app.include_router(create_skills_router())

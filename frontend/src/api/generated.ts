@@ -376,6 +376,27 @@ export interface paths {
         /** Update Role Model Configs */
         put: operations["update_role_model_configs_api_model_configs__role__put"];
         post?: never;
+        /**
+         * Reset Role Models
+         * @description Go back to the built-in free models for one role.
+         */
+        delete: operations["reset_role_models_api_model_configs__role__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/model-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Model Policy */
+        put: operations["update_model_policy_api_model_policy_put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -446,6 +467,76 @@ export interface paths {
         get: operations["get_preferences_api_preferences_get"];
         /** Update Preferences */
         put: operations["update_preferences_api_preferences_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Providers */
+        get: operations["list_providers_api_providers_get"];
+        put?: never;
+        /** Create Provider */
+        post: operations["create_provider_api_providers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/providers/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check Provider */
+        post: operations["check_provider_api_providers_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/providers/{provider_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Provider */
+        put: operations["update_provider_api_providers__provider_id__put"];
+        post?: never;
+        /** Delete Provider */
+        delete: operations["delete_provider_api_providers__provider_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/providers/{provider_id}/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Provider Models */
+        get: operations["list_provider_models_api_providers__provider_id__models_get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -2665,6 +2756,14 @@ export interface components {
             roles: components["schemas"]["RoleModelConfigDTO"][];
         };
         /**
+         * ModelPolicyRequest
+         * @description Request payload for ``PUT /api/model-policy``.
+         */
+        ModelPolicyRequest: {
+            /** Free Only */
+            free_only: boolean;
+        };
+        /**
          * ModelTargetDTO
          * @description Editable model target preserving ``extra_body`` and structured-output settings (M5 C1).
          */
@@ -3047,6 +3146,160 @@ export interface components {
             used_distinct_model?: boolean | null;
             /** Verification Id */
             verification_id: string;
+        };
+        /**
+         * ProviderCheckRequest
+         * @description Try a connection; ``provider_id`` lets the stored key stand in for an empty one.
+         */
+        ProviderCheckRequest: {
+            /** Api Key */
+            api_key?: string | null;
+            /** Base Url */
+            base_url?: string | null;
+            /** Name */
+            name?: string | null;
+            /**
+             * Preset
+             * @enum {string}
+             */
+            preset: "openrouter" | "anthropic" | "openai" | "local" | "custom";
+            /** Provider Id */
+            provider_id?: string | null;
+        };
+        /**
+         * ProviderCheckResponse
+         * @description Result of a connection check, which costs no tokens.
+         */
+        ProviderCheckResponse: {
+            /** Detail */
+            detail?: string | null;
+            /**
+             * Free Count
+             * @default 0
+             */
+            free_count: number;
+            /** Latency Ms */
+            latency_ms?: number | null;
+            /**
+             * Model Count
+             * @default 0
+             */
+            model_count: number;
+            /** Ok */
+            ok: boolean;
+            /** Reason */
+            reason?: ("key" | "address" | "timeout" | "answer") | null;
+        };
+        /**
+         * ProviderDTO
+         * @description A connected model provider; the key itself never leaves the server.
+         */
+        ProviderDTO: {
+            /** Base Url */
+            base_url: string;
+            /**
+             * Key Source
+             * @enum {string}
+             */
+            key_source: "stored" | "file" | "none";
+            /** Name */
+            name: string;
+            /**
+             * Preset
+             * @enum {string}
+             */
+            preset: "openrouter" | "anthropic" | "openai" | "local" | "custom";
+            /** Provider Id */
+            provider_id: string;
+            /** Used By Roles */
+            used_by_roles: ("explorer" | "repairer" | "analyst" | "canary")[];
+        };
+        /**
+         * ProviderModel
+         * @description A model a provider offers, with the call settings that suit it.
+         */
+        ProviderModel: {
+            /** Completion Usd Per M */
+            completion_usd_per_m?: number | null;
+            /** Context Length */
+            context_length?: number | null;
+            /** Extra Body */
+            extra_body?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Is Free
+             * @default false
+             */
+            is_free: boolean;
+            /**
+             * Max Tokens
+             * @default 8192
+             */
+            max_tokens: number;
+            /** Model */
+            model: string;
+            /** Name */
+            name: string;
+            /** Prompt Usd Per M */
+            prompt_usd_per_m?: number | null;
+            /**
+             * Response Format Mode
+             * @default json_object
+             * @enum {string}
+             */
+            response_format_mode: "json_object" | "json_schema" | "prompt_fenced";
+            /**
+             * Timeout S
+             * @default 60
+             */
+            timeout_s: number;
+        };
+        /**
+         * ProviderModelsResponse
+         * @description Models one provider offers, free ones first.
+         */
+        ProviderModelsResponse: {
+            /** Models */
+            models: components["schemas"]["ProviderModel"][];
+            /** Provider Id */
+            provider_id: string;
+        };
+        /**
+         * ProviderSaveRequest
+         * @description Connect a provider, or change one; an empty ``api_key`` keeps the stored key.
+         */
+        ProviderSaveRequest: {
+            /** Api Key */
+            api_key?: string | null;
+            /** Base Url */
+            base_url?: string | null;
+            /** Name */
+            name?: string | null;
+            /**
+             * Preset
+             * @enum {string}
+             */
+            preset: "openrouter" | "anthropic" | "openai" | "local" | "custom";
+        };
+        /**
+         * ProviderSaveResponse
+         * @description A saved provider; ``restart_required`` when FarenAI started without any model.
+         */
+        ProviderSaveResponse: {
+            provider: components["schemas"]["ProviderDTO"];
+            /** Restart Required */
+            restart_required: boolean;
+        };
+        /**
+         * ProvidersListResponse
+         * @description Connected providers and the free-only switch.
+         */
+        ProvidersListResponse: {
+            /** Free Only */
+            free_only: boolean;
+            /** Items */
+            items: components["schemas"]["ProviderDTO"][];
         };
         /**
          * RadarBatchRunRequest
@@ -5739,6 +5992,70 @@ export interface operations {
             };
         };
     };
+    reset_role_models_api_model_configs__role__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                role: "explorer" | "repairer" | "analyst" | "canary";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleModelConfigDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_model_policy_api_model_policy_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelPolicyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProvidersListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_preference_rules_api_preference_rules_get: {
         parameters: {
             query?: {
@@ -5945,6 +6262,189 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PreferencesDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_providers_api_providers_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProvidersListResponse"];
+                };
+            };
+        };
+    };
+    create_provider_api_providers_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderSaveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderSaveResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_provider_api_providers_check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderCheckRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderCheckResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_provider_api_providers__provider_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderSaveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderSaveResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_provider_api_providers__provider_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProvidersListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_provider_models_api_providers__provider_id__models_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderModelsResponse"];
                 };
             };
             /** @description Validation Error */

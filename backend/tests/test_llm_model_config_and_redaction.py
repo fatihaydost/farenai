@@ -484,8 +484,10 @@ def test_default_free_router_config_sets_reasoning_extra_body_and_distinct_canar
             seen_models[target.model] = target.extra_body
 
     # ADR-002 Spike 2 verified reasoning caps:
-    assert seen_models["meta/muse-ember-1.1:free"] == {"reasoning": {"effort": "low"}}
-    assert seen_models["nvidia/nemotron-3.5-super-vl:free"] == {"reasoning": {"enabled": False}}
+    assert seen_models == {
+        "nvidia/nemotron-3.5-super-vl:free": {"reasoning": {"enabled": False}},
+        "nvidia/nemotron-3.5-lightning:free": {"reasoning": {"enabled": False}},
+    }
 
     # Explorer vs Canary MUST use distinct primary targets for independent verification.
     explorer_primary = cfg.chains["explorer"][0]
@@ -1063,7 +1065,7 @@ async def test_model_config_repository_round_trip_and_disabled_filtering(tmp_pat
                 != reloaded_defaults.chains["canary"][0].model
             )
             assert reloaded_defaults.chains["explorer"][0].extra_body == {
-                "reasoning": {"effort": "low"}
+                "reasoning": {"enabled": False}
             }
             assert reloaded_defaults.chains["canary"][0].extra_body == {
                 "reasoning": {"enabled": False}

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import copy
-import os
 import sqlite3
 from datetime import UTC, datetime
 from typing import Any
@@ -31,16 +30,17 @@ from faren.api.dto import (
 )
 from faren.fetch.ssrf import FetchPolicy
 from faren.llm.model_config import (
-    FAREN_ALLOW_PAID_MODELS_ENV,
     ModelConfigRepository,
     ModelConfigRow,
     PaidModelNotAllowedError,
+    are_paid_models_allowed,
     assert_target_billing_allowed,
     default_free_router_config,
 )
-from faren.llm.models import ModelTarget, ProviderKind, RoleName, RouterConfig
+from faren.llm.models import ModelTarget, RoleName, RouterConfig
 from faren.llm.redaction import SecretRedactionRegistry
 from faren.llm.router import LLMRouter
+from faren.providers import ProviderKeys, ProviderRepository
 from faren.storage.db import Database
 from faren.storage.repositories import AppSettingsRepository, AuditLogRepository
 from faren.storage.secrets import (
@@ -147,16 +147,15 @@ def build_effective_router_config(
     *,
     api_key: str | None,
     self_bind_port: int | None = None,
+    keys: ProviderKeys | None = None,
 ) -> RouterConfig | None:
     """Resolve usable per-role chains from ``model_configs`` with per-role default fallback (C1).
 
     Editing or persisting rows for a single role never wipes defaults for the other three roles.
     """
 
-    def _resolve_api_key(provider: ProviderKind, _target_name: str) -> str | None:
-        if provider == "openrouter":
-            return api_key
-        return None
+    provider_keys = keys if keys is not None else ProviderKeys((), None, api_key)
+    api_key = provider_keys.openrouter
 
     defaults: RouterConfig | None = (
         default_free_router_config(api_key=api_key)
@@ -176,7 +175,7 @@ def build_effective_router_config(
             for row in role_rows:
                 if not row.enabled:
                     continue
-                resolved_key = _resolve_api_key(row.provider, row.target_name)
+                resolved_key = provider_keys.resolve(row.provider, row.base_url)
                 target = ModelTarget(
                     name=row.target_name,
                     provider=row.provider,
@@ -401,7 +400,7 @@ def create_settings_router() -> APIRouter:
     async def list_model_configs(request: Request) -> ModelConfigsListResponse:
         db = _require_db(request)
         roles = await db.run(_list_role_configs_tx)
-        paid_allowed = os.environ.get(FAREN_ALLOW_PAID_MODELS_ENV) == "1"
+        paid_allowed = are_paid_models_allowed()
         llm_configured = bool(getattr(request.app.state, "llm_configured", False))
         return ModelConfigsListResponse(
             paid_models_allowed=paid_allowed,
@@ -418,6 +417,7 @@ def create_settings_router() -> APIRouter:
         db = _require_db(request)
         bind_port: int | None = getattr(request.app.state, "bind_port", None)
         api_key: str | None = getattr(request.app.state, "openrouter_api_key", None)
+        store: SecretStore | None = getattr(request.app.state, "secret_store", None)
         active_secrets = _current_redaction_secrets(request)
 
         # Pre-validate uniqueness, enabled count, B-R1 billing guard, and SSRF base_url rules.
@@ -510,6 +510,7 @@ def create_settings_router() -> APIRouter:
                     conn,
                     api_key=api_key,
                     self_bind_port=bind_port,
+                    keys=ProviderKeys(ProviderRepository.load(conn), store, api_key),
                 )
                 return persisted, new_router_cfg
 

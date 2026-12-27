@@ -1,16 +1,16 @@
 {
   "header": {
     "schema_version": 1,
-    "recorded_at": "2026-12-10T05:44:28.629126Z",
-    "model": "nvidia/nemotron-3.5-super-vl:free",
+    "recorded_at": "2026-12-27T13:20:00.221794Z",
+    "model": "nvidia/nemotron-3.5-lightning:free",
     "provider": "openrouter",
     "command": "FAREN_RECORD_L2_CASSETTES=1 uv run pytest -m llm_live backend/tests/test_llm_cassettes_l2.py -v -rs"
   },
   "entries": [
     {
-      "request_fingerprint": "9c8c2ab11fecc9e1a87528b318177265255010526f918b506c4db0e5c71d23bb",
+      "request_fingerprint": "d588fd6fbda26e87fffa6b62fe9484c7c2eb1135540b7ce52dd491fb367cd31d",
       "normalized_request": {
-        "model": "nvidia/nemotron-3.5-super-vl:free",
+        "model": "nvidia/nemotron-3.5-lightning:free",
         "messages": [
           {
             "role": "system",
@@ -31,7 +31,7 @@
         }
       },
       "response": {
-        "text": "```json\n{\n  \"source_id\": \"synthetic-releases-02\",\n  \"item_count\": 3,\n  \"status\": \"ok\",\n  \"top_title\": \"Router Free Tier Guard\"\n}\n```",
+        "text": "```json\n{\n  \"item_count\": 3,\n  \"source_id\": \"synthetic-releases-02\",\n  \"status\": \"ok\",\n  \"top_title\": \"Router Free Tier Guard\"\n}\n```",
         "finish_reason": "stop",
         "prompt_tokens": 275,
         "completion_tokens": 47,
