@@ -530,7 +530,7 @@
     color: var(--bg);
   }
 
-  .map-pane .group-chip[aria-pressed="true"] {
+  .map-pane .group-chip.is-on {
     background-color: var(--bg);
   }
 
