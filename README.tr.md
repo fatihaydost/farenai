@@ -79,9 +79,9 @@ FarenAI web sayfalarını canlı tablolara çevirir ve sayfada gerçekten bir ş
 </table>
 
 <details>
-<summary>Daha fazlası: koyu tema ve telefon</summary>
+<summary>Daha fazlası: açık tema ve telefon</summary>
 <br />
-<img src="docs/screenshots/tr/05-source-dark.png" alt="Koyu temada kaynak sayfası" width="100%" />
+<img src="docs/screenshots/tr/05-source-light.png" alt="Açık temada kaynak sayfası" width="100%" />
 <p align="center"><img src="docs/screenshots/tr/10-mobile.png" alt="Telefonda kaynak sayfası" width="320" /></p>
 </details>
 

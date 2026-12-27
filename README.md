@@ -79,9 +79,9 @@ FarenAI turns web pages into live tables and tells you when something on them ac
 </table>
 
 <details>
-<summary>More: dark mode and phone</summary>
+<summary>More: light mode and phone</summary>
 <br />
-<img src="docs/screenshots/en/05-source-dark.png" alt="Source page in dark mode" width="100%" />
+<img src="docs/screenshots/en/05-source-light.png" alt="Source page in light mode" width="100%" />
 <p align="center"><img src="docs/screenshots/en/10-mobile.png" alt="Source page on a phone" width="320" /></p>
 </details>
 
