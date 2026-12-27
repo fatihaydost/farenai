@@ -6,12 +6,20 @@ import { useLocale } from "../i18n";
 import { formatCount, formatDayMonth, formatTimestampTr, isSafeHttpUrl } from "../lib/format";
 import type { RadarMark } from "../lib/radarMarks";
 import { createRadarScene, type RadarScene } from "../lib/radarScene";
-import { buildTodayGroups, type TodayGroup, type TodayItem } from "../lib/today";
+import {
+  buildRecentRecords,
+  buildTodayGroups,
+  type RecentRecord,
+  type TodayGroup,
+  type TodayItem,
+} from "../lib/today";
 import { AlertOctagonIcon, ArrowRightIcon } from "./Icons";
 import { sourceNeedsAttention } from "./NavTree";
 
 /** Findings a group shows before the rest is asked for. */
 const SHOWN_AT_FIRST = 4;
+/** Records a quiet day shows before the rest is asked for. */
+const RECENT_AT_FIRST = 10;
 
 export interface TodayViewProps {
   readonly sources: readonly SourceSummaryDTO[];
@@ -76,6 +84,7 @@ export function TodayView({
     () => buildTodayGroups(radars, sources, findings ?? []),
     [radars, sources, findings],
   );
+  const recent = useMemo(() => buildRecentRecords(sources, findings ?? []), [sources, findings]);
   const total = groups.reduce((sum, group) => sum + group.count, 0);
   const count = (value: number): string => formatCount(value, locale);
 
@@ -155,7 +164,11 @@ export function TodayView({
         </div>
       ) : null}
 
-      {findings !== null
+      {findings !== null && total === 0 && recent.length > 0 ? (
+        <RecentSection records={recent} now={reference} onSelectSource={onSelectSource} />
+      ) : null}
+
+      {findings !== null && total > 0
         ? groups.map((group) => (
             <TodayGroupSection
               key={group.radar?.radar_id ?? "ungrouped"}
@@ -167,6 +180,49 @@ export function TodayView({
           ))
         : null}
     </div>
+  );
+}
+
+function RecentSection({
+  records,
+  now,
+  onSelectSource,
+}: {
+  readonly records: readonly RecentRecord[];
+  readonly now: Date;
+  readonly onSelectSource: (sourceId: string) => void;
+}) {
+  const { tx } = useLocale();
+  const [isOpen, setIsOpen] = useState(false);
+  const shown = isOpen ? records : records.slice(0, RECENT_AT_FIRST);
+  const rest = records.length - shown.length;
+
+  return (
+    <section className="today-group" data-today-recent="true">
+      <div className="today-group-head">
+        <h2>{tx("Son kayıtlar", "Latest records")}</h2>
+        <p className="today-quiet">
+          {tx("Her kaynağın en yeni kaydı", "The newest from each source")}
+        </p>
+      </div>
+      <div className="today-group-body">
+        <ul className="today-list">
+          {shown.map((record) => (
+            <TodayRow
+              key={record.source.source_id}
+              item={{ ...record, kind: "latest", reason: null }}
+              now={now}
+              onSelectSource={onSelectSource}
+            />
+          ))}
+        </ul>
+        {rest > 0 ? (
+          <button type="button" className="today-more" onClick={() => setIsOpen(true)}>
+            {tx(`${formatCount(rest, "tr")} tane daha göster`, `Show ${formatCount(rest, "en")} more`)}
+          </button>
+        ) : null}
+      </div>
+    </section>
   );
 }
 
@@ -252,12 +308,16 @@ function TodayGroupSection({
   );
 }
 
+interface TodayRowItem extends Pick<TodayItem, "title" | "url" | "published" | "reason" | "source"> {
+  readonly kind: TodayItem["kind"] | "latest";
+}
+
 function TodayRow({
   item,
   now,
   onSelectSource,
 }: {
-  readonly item: TodayItem;
+  readonly item: TodayRowItem;
   readonly now: Date;
   readonly onSelectSource: (sourceId: string) => void;
 }) {

@@ -13,6 +13,14 @@ export interface TodayLatest {
   readonly sourceName: string;
 }
 
+/** The newest dated record of one source. */
+export interface RecentRecord {
+  readonly title: string;
+  readonly url: string | null;
+  readonly published: string;
+  readonly source: SourceSummaryDTO;
+}
+
 export interface TodayGroup {
   /** `null` stands for the sources outside every group. */
   readonly radar: RadarSummaryDTO | null;
@@ -42,6 +50,20 @@ function newestFirst(a: TodayItem, b: TodayItem): number {
   return (
     b.seen_at.localeCompare(a.seen_at) || (b.published ?? "").localeCompare(a.published ?? "")
   );
+}
+
+/** What a quiet day shows instead of news: the newest record of every source, newest first. */
+export function buildRecentRecords(
+  sources: readonly SourceSummaryDTO[],
+  findings: readonly TodaySourceDTO[],
+): readonly RecentRecord[] {
+  const bySource = new Map(findings.map((found) => [found.source_id, found.latest]));
+  return sources
+    .flatMap((source) => {
+      const latest = bySource.get(source.source_id) ?? null;
+      return latest === null ? [] : [{ ...latest, source }];
+    })
+    .sort((a, b) => b.published.localeCompare(a.published));
 }
 
 /** One section per group; groups with news come first, otherwise the menu's order is kept. */

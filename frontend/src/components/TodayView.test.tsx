@@ -104,7 +104,7 @@ describe("TodayView", () => {
     expect(onSelectRadar).toHaveBeenCalledWith("rad_b");
   });
 
-  it("says so on a quiet day and names the latest record", async () => {
+  it("shows the latest record of every source on a quiet day, newest first", async () => {
     vi.stubGlobal(
       "fetch",
       answer({
@@ -115,14 +115,29 @@ describe("TodayView", () => {
             new_count: 0,
             changed_count: 0,
             items: [],
-            latest: { title: "GÖLGE çağrısı", url: null, published: "2026-12-24" },
+            latest: { title: "GÖLGE çağrısı", url: null, published: "2026-12-19" },
+          },
+          {
+            source_id: "s2",
+            new_count: 0,
+            changed_count: 0,
+            items: [],
+            latest: { title: "e-YDS sonuçları", url: null, published: "2026-12-24" },
           },
         ],
       }),
     );
-    show();
+    const onSelectSource = vi.fn();
+    show({ onSelectSource });
     await screen.findByText("Bugün yeni bir şey yok");
-    expect(screen.getByText(/Son kayıt: GÖLGE çağrısı \(TÜBİTAK, 24 Ara\)/)).toBeInTheDocument();
+    const rows = screen.getAllByRole("listitem");
+    expect(rows.map((row) => row.textContent)).toEqual([
+      "e-YDS sonuçlarıÖSYM24 Ara",
+      "GÖLGE çağrısıTÜBİTAK19 Ara",
+    ]);
+    expect(screen.queryByText("Yenilik yok")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "TÜBİTAK" }));
+    expect(onSelectSource).toHaveBeenCalledWith("s1");
   });
 
   it("never claims a quiet day when the findings could not be read, and retries", async () => {
