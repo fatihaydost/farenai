@@ -114,6 +114,32 @@ export function ChevronDownIcon(props: IconProps) {
   );
 }
 
+export function ChevronRightIcon(props: IconProps) {
+  return (
+    <IconSvg {...props}>
+      <path d="M9 6l6 6-6 6" />
+    </IconSvg>
+  );
+}
+
+export function ArrowLeftIcon(props: IconProps) {
+  return (
+    <IconSvg {...props}>
+      <path d="M19 12H5" />
+      <path d="M11 6l-6 6 6 6" />
+    </IconSvg>
+  );
+}
+
+export function MenuIcon(props: IconProps) {
+  return (
+    <IconSvg {...props}>
+      <path d="M5 9h14" />
+      <path d="M5 15h9" />
+    </IconSvg>
+  );
+}
+
 export function ArrowRightIcon(props: IconProps) {
   return (
     <IconSvg {...props}>

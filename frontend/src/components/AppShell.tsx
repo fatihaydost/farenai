@@ -1,10 +1,8 @@
 import {
   useCallback,
   useEffect,
-  useId,
   useRef,
   useState,
-  type KeyboardEvent,
   type ReactNode,
 } from "react";
 
@@ -15,7 +13,6 @@ import { foldForSearch, formatCount } from "../lib/format";
 import { getConnectionStatusLabelTr } from "../lib/recordView";
 import {
   BellIcon,
-  ChevronDownIcon,
   ClockIcon,
   PanelCloseIcon,
   PanelOpenIcon,
@@ -26,6 +23,7 @@ import {
   SunIcon,
   WifiOffIcon,
 } from "./Icons";
+import { PhoneMenu, PhoneTabs, PhoneTopBar, type PhoneTab } from "./PhoneNav";
 import { GroupTree, SourceList, getUngroupedSources } from "./NavTree";
 
 type SourceSummaryDTO = components["schemas"]["SourceSummaryDTO"];
@@ -33,6 +31,7 @@ type RadarSummaryDTO = components["schemas"]["RadarSummaryDTO"];
 
 export type AppShellView =
   | "today"
+  | "sources"
   | "source"
   | "create-source"
   | "radar"
@@ -57,6 +56,10 @@ export interface AppShellProps {
   readonly onOpenCreateRadar?: () => void;
   readonly unreadAlertCount?: number;
   readonly onOpenToday?: () => void;
+  /** The list of all sources: a page of its own on a phone, the sidebar elsewhere. */
+  readonly onOpenSources?: () => void;
+  /** Leads from a source, a group or a form to the page before it. */
+  readonly onBack?: () => void;
   readonly onOpenAlerts?: () => void;
   readonly pendingActionCount?: number;
   readonly onOpenActions?: () => void;
@@ -114,13 +117,6 @@ function readClosedGroups(): ReadonlySet<string> {
   return new Set((readChoice(GROUPS_KEY) ?? "").split(",").filter(Boolean));
 }
 
-/** Rows of the open menu in reading order; the add buttons below are reached with Tab. */
-function getMenuRows(menu: HTMLElement | null): readonly HTMLButtonElement[] {
-  return menu === null
-    ? []
-    : Array.from(menu.querySelectorAll<HTMLButtonElement>("button[data-nav-row]"));
-}
-
 export function AppShell({
   sources,
   selectedSourceId,
@@ -136,6 +132,8 @@ export function AppShell({
   onOpenCreateRadar,
   unreadAlertCount = 0,
   onOpenToday,
+  onOpenSources,
+  onBack,
   onOpenAlerts,
   pendingActionCount = 0,
   onOpenActions,
@@ -144,15 +142,7 @@ export function AppShell({
   children,
 }: AppShellProps) {
   const { locale, tx } = useLocale();
-  const [isSwitcherOpen, setIsSwitcherOpen] = useState(false);
-  const menuId = useId();
 
-  const switcherRef = useRef<HTMLDivElement | null>(null);
-  const switchButtonRef = useRef<HTMLButtonElement | null>(null);
-  const addButtonRef = useRef<HTMLButtonElement | null>(null);
-  const menuRef = useRef<HTMLDivElement | null>(null);
-  /** Set while the menu is being opened with an arrow key: which end takes the focus. */
-  const pendingFocusRef = useRef<"first" | "last" | null>(null);
 
   const resolvedView: AppShellView =
     activeView ?? (isCreatingSource ? "create-source" : "source");
@@ -234,27 +224,6 @@ export function AppShell({
     [onSelectRadar, foldRadar],
   );
 
-  const mobileSwitchLabel = (() => {
-    switch (resolvedView) {
-      case "today":
-        return tx("Bugün", "Today");
-      case "alerts":
-        return tx("Uyarılar", "Alerts");
-      case "actions":
-        return tx("Onaylar", "Approvals");
-      case "settings":
-        return tx("Ayarlar", "Settings");
-      case "create-radar":
-        return tx("Yeni grup ekle", "Add new group");
-      case "create-source":
-        return tx("Yeni kaynak ekle", "Add new source");
-      case "radar":
-        return activeRadar?.name ?? tx("Gruplar", "Groups");
-      case "source":
-        return activeSource?.name ?? tx("Kaynaklar", "Sources");
-    }
-  })();
-
   const connectionLabel = getConnectionStatusLabelTr(sseStatus, locale);
   const connectionClassName = getConnectionClassName(sseStatus);
   const prevSseStatusRef = useRef<ConnectionStatus>(sseStatus);
@@ -271,146 +240,30 @@ export function AppShell({
     }
   }, [sseStatus, connectionLabel, locale]);
 
-  const closeSwitcher = useCallback((restoreFocus: boolean): void => {
-    pendingFocusRef.current = null;
-    setIsSwitcherOpen(false);
-    if (restoreFocus) {
-      switchButtonRef.current?.focus();
-    }
-  }, []);
-
-  /** The current page's row, else the first or last one; without rows, the add button. */
-  const focusMenuRow = useCallback((end: "first" | "last"): void => {
-    const rows = getMenuRows(menuRef.current);
-    const row =
-      rows.find((node) => node.getAttribute("aria-current") === "page") ??
-      rows.at(end === "first" ? 0 : -1);
-    (row ?? addButtonRef.current)?.focus();
-  }, []);
-
-  useEffect(() => {
-    if (!isSwitcherOpen) {
-      return;
-    }
-
-    const pendingEnd = pendingFocusRef.current;
-    if (pendingEnd !== null) {
-      pendingFocusRef.current = null;
-      focusMenuRow(pendingEnd);
-    }
-
-    const handleKeyDown = (event: globalThis.KeyboardEvent): void => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        closeSwitcher(true);
-      }
-    };
-
-    const handleOutsideEvent = (event: Event): void => {
-      const target = event.target;
-      if (
-        target instanceof Node &&
-        switcherRef.current !== null &&
-        !switcherRef.current.contains(target)
-      ) {
-        closeSwitcher(false);
-      }
-    };
-
-    document.addEventListener("keydown", handleKeyDown);
-    document.addEventListener("mousedown", handleOutsideEvent);
-    document.addEventListener("click", handleOutsideEvent);
-    document.addEventListener("focusin", handleOutsideEvent);
-
-    return () => {
-      document.removeEventListener("keydown", handleKeyDown);
-      document.removeEventListener("mousedown", handleOutsideEvent);
-      document.removeEventListener("click", handleOutsideEvent);
-      document.removeEventListener("focusin", handleOutsideEvent);
-    };
-  }, [isSwitcherOpen, closeSwitcher, focusMenuRow]);
-
-  const handleMobileSelect = useCallback(
-    (sourceId: string): void => {
-      onSelectSource(sourceId);
-      closeSwitcher(true);
-    },
-    [onSelectSource, closeSwitcher],
-  );
-
-  const handleMobileSelectRadar = useCallback(
-    (radarId: string): void => {
-      handleSelectRadar(radarId);
-      closeSwitcher(true);
-    },
-    [handleSelectRadar, closeSwitcher],
-  );
-
-  const handleMobileStartCreate = useCallback((): void => {
-    onStartCreate?.();
-    closeSwitcher(true);
-  }, [onStartCreate, closeSwitcher]);
-
-  const handleMobileCreateRadar = useCallback((): void => {
-    onOpenCreateRadar?.();
-    closeSwitcher(true);
-  }, [onOpenCreateRadar, closeSwitcher]);
-
-  const handleMobileOpenAlerts = useCallback((): void => {
-    setIsSwitcherOpen(false);
-    onOpenAlerts?.();
-  }, [onOpenAlerts]);
-
-  const handleMobileOpenActions = useCallback((): void => {
-    setIsSwitcherOpen(false);
-    onOpenActions?.();
-  }, [onOpenActions]);
-
-  const handleMenuKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>): void => {
-    const rows = getMenuRows(menuRef.current);
-    const index = rows.findIndex((node) => node === document.activeElement);
-    let next: number;
-    switch (event.key) {
-      case "ArrowDown":
-        next = (index + 1) % rows.length;
-        break;
-      case "ArrowUp":
-        next = index <= 0 ? rows.length - 1 : index - 1;
-        break;
-      case "Home":
-        next = 0;
-        break;
-      case "End":
-        next = rows.length - 1;
-        break;
+  const [menu, setMenu] = useState<{ readonly withSearch: boolean } | null>(null);
+  const closeMenu = useCallback((): void => setMenu(null), []);
+  const leaveMenu = (go: () => void): void => {
+    setMenu(null);
+    go();
+  };
+  const phoneTab = ((): PhoneTab | null => {
+    switch (resolvedView) {
+      case "today":
+      case "alerts":
+      case "actions":
+        return resolvedView;
+      case "settings":
+        return null;
       default:
-        return;
+        return "sources";
     }
-    if (rows.length > 0) {
-      event.preventDefault();
-      rows[next]?.focus();
-    }
-  }, []);
-
-  const handleSwitchKeyDown = useCallback(
-    (event: KeyboardEvent<HTMLButtonElement>): void => {
-      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") {
-        return;
-      }
-      if (sources.length === 0 && radars.length === 0 && onStartCreate === undefined) {
-        return;
-      }
-      event.preventDefault();
-      const end = event.key === "ArrowUp" ? "last" : "first";
-      if (isSwitcherOpen) {
-        focusMenuRow(end);
-        return;
-      }
-      pendingFocusRef.current = end;
-      setIsSwitcherOpen(true);
-    },
-    [isSwitcherOpen, radars.length, sources.length, onStartCreate, focusMenuRow],
-  );
+  })();
+  /** A single source, a group or a form lies below the list of sources. */
+  const isBelowTab =
+    onBack !== undefined &&
+    (["source", "radar", "create-source", "create-radar"] as const).some(
+      (view) => view === resolvedView,
+    );
 
   const sourcesLabel =
     radars.length > 0 && ungroupedSources.length > 0
@@ -681,216 +534,11 @@ export function AppShell({
         </aside>
 
         <div className="main">
-          <div className="mbar">
-            <span className="mbar-brand">
-              <img
-                className="sym on-light"
-                src="/brand/symbol-light.svg"
-                alt="FarenAI"
-                width={33}
-                height={24}
-              />
-              <img
-                className="sym on-dark"
-                src="/brand/symbol-dark.svg"
-                alt="FarenAI"
-                width={33}
-                height={24}
-              />
-            </span>
-
-            <div className="mbar-switcher" ref={switcherRef}>
-              <button
-                ref={switchButtonRef}
-                type="button"
-                className="switch"
-                aria-expanded={isSwitcherOpen}
-                aria-controls={isSwitcherOpen ? menuId : undefined}
-                onClick={() => setIsSwitcherOpen((open) => !open)}
-                onKeyDown={handleSwitchKeyDown}
-              >
-                <span>{mobileSwitchLabel}</span>
-                <ChevronDownIcon />
-              </button>
-
-              {isSwitcherOpen ? (
-                <div ref={menuRef} id={menuId} className="mbar-menu" onKeyDown={handleMenuKeyDown}>
-                  {onStartCreate !== undefined || onOpenSettings !== undefined ? (
-                    <div className="mbar-add-wrap mbar-add-wrap--top">
-                      {onStartCreate !== undefined ? (
-                        <button
-                          ref={addButtonRef}
-                          type="button"
-                          className={
-                            resolvedView === "create-source"
-                              ? "mbar-add is-active"
-                              : "mbar-add"
-                          }
-                          aria-current={
-                            resolvedView === "create-source"
-                              ? "page"
-                              : undefined
-                          }
-                          onClick={handleMobileStartCreate}
-                        >
-                          <PlusIcon />
-                          <span>{tx("Kaynak ekle", "Add source")}</span>
-                        </button>
-                      ) : null}
-
-                      {onOpenSettings !== undefined ? (
-                        <button
-                          type="button"
-                          className={
-                            resolvedView === "settings"
-                              ? "mbar-add is-active"
-                              : "mbar-add"
-                          }
-                          aria-current={
-                            resolvedView === "settings" ? "page" : undefined
-                          }
-                          data-mobile-settings="true"
-                          onClick={() => {
-                            onOpenSettings();
-                            closeSwitcher(true);
-                          }}
-                        >
-                          <SlidersIcon />
-                          <span>{tx("Ayarlar", "Settings")}</span>
-                        </button>
-                      ) : null}
-                    </div>
-                  ) : null}
-                  {onOpenToday !== undefined ? (
-                    <button
-                      type="button"
-                      className="nav-item nav-item--primary"
-                      data-nav-row="today"
-                      aria-current={resolvedView === "today" ? "page" : undefined}
-                      onClick={() => {
-                        onOpenToday();
-                        closeSwitcher(true);
-                      }}
-                    >
-                      <SunIcon />
-                      <span>{tx("Bugün", "Today")}</span>
-                    </button>
-                  ) : null}
-                  {radars.length > 0 ? (
-                    <>
-                      <p className="mbar-section-label">{tx("Gruplar", "Groups")}</p>
-                      {renderGroupTree(handleMobileSelectRadar, handleMobileSelect)}
-                    </>
-                  ) : null}
-                  {radars.length > 0 && showSourcesSection ? (
-                    <p className="mbar-section-label mbar-section-label--sources">{sourcesLabel}</p>
-                  ) : null}
-                  {showSourcesSection ? renderSourceList(handleMobileSelect) : null}
-
-                  {onOpenCreateRadar !== undefined || onOpenActions !== undefined ? (
-                    <div className="mbar-add-wrap">
-                      {onOpenCreateRadar !== undefined ? (
-                        <button
-                          type="button"
-                          className={
-                            resolvedView === "create-radar"
-                              ? "mbar-add is-active"
-                              : "mbar-add"
-                          }
-                          aria-current={
-                            resolvedView === "create-radar" ? "page" : undefined
-                          }
-                          onClick={handleMobileCreateRadar}
-                        >
-                          <PlusIcon />
-                          <span>{tx("Grup ekle", "Add group")}</span>
-                        </button>
-                      ) : null}
-
-                      {onOpenActions !== undefined ? (
-                        <button
-                          type="button"
-                          className={
-                            resolvedView === "actions"
-                              ? "mbar-add is-active"
-                              : "mbar-add"
-                          }
-                          aria-current={
-                            resolvedView === "actions" ? "page" : undefined
-                          }
-                          data-mobile-actions-menu="true"
-                          onClick={() => {
-                            onOpenActions();
-                            closeSwitcher(true);
-                          }}
-                        >
-                          <PlayIcon />
-                          <span>
-                            {safePendingActions > 0
-                              ? `${tx("Onaylar", "Approvals")} (${formatCount(safePendingActions, locale)})`
-                              : tx("Onaylar", "Approvals")}
-                          </span>
-                        </button>
-                      ) : null}
-
-                    </div>
-                  ) : null}
-                </div>
-              ) : null}
-            </div>
-
-            {onOpenActions !== undefined ? (
-              <button
-                type="button"
-                className={
-                  resolvedView === "actions"
-                    ? "mbar-alerts mbar-actions is-active"
-                    : "mbar-alerts mbar-actions"
-                }
-                aria-current={resolvedView === "actions" ? "page" : undefined}
-                aria-label={actionsAriaLabel}
-                data-mobile-actions="true"
-                onClick={handleMobileOpenActions}
-              >
-                <PlayIcon />
-                {safePendingActions > 0 ? (
-                  <span className="topbar-alerts-badge num" aria-hidden="true">
-                    {formatCount(safePendingActions, locale)}
-                  </span>
-                ) : null}
-              </button>
-            ) : null}
-
-            {onOpenAlerts !== undefined ? (
-              <button
-                type="button"
-                className={
-                  resolvedView === "alerts"
-                    ? "mbar-alerts is-active"
-                    : "mbar-alerts"
-                }
-                aria-current={resolvedView === "alerts" ? "page" : undefined}
-                aria-label={alertsAriaLabel}
-                onClick={handleMobileOpenAlerts}
-              >
-                <BellIcon />
-                {safeUnreadAlerts > 0 ? (
-                  <span className="topbar-alerts-badge num" aria-hidden="true">
-                    {formatCount(safeUnreadAlerts, locale)}
-                  </span>
-                ) : null}
-              </button>
-            ) : null}
-
-            <span
-              className={connectionClassName}
-              role="status"
-              aria-label={connectionLabel}
-              data-status={sseStatus}
-            >
-              {renderConnectionGlyph(sseStatus)}
-            </span>
-          </div>
+          <PhoneTopBar
+            sseStatus={sseStatus}
+            onBack={isBelowTab ? onBack : undefined}
+            onOpenMenu={(withSearch) => setMenu({ withSearch })}
+          />
 
           <header className="topbar">
             {isSidebarOpen ? null : (
@@ -912,6 +560,8 @@ export function AppShell({
                 <b>{tx("Uyarılar", "Alerts")}</b>
               ) : resolvedView === "actions" ? (
                 <b>{tx("Onaylar", "Approvals")}</b>
+              ) : resolvedView === "sources" ? (
+                <b>{tx("Kaynaklar", "Sources")}</b>
               ) : resolvedView === "settings" ? (
                 <b>{tx("Ayarlar", "Settings")}</b>
               ) : resolvedView === "create-radar" ? (
@@ -975,8 +625,48 @@ export function AppShell({
             </div>
             {children}
           </main>
+
+          <PhoneTabs
+            current={phoneTab}
+            isAtTop={phoneTab === resolvedView}
+            unreadAlertCount={safeUnreadAlerts}
+            pendingActionCount={safePendingActions}
+            onOpenToday={onOpenToday}
+            onOpenSources={onOpenSources}
+            onOpenAlerts={onOpenAlerts}
+            onOpenActions={onOpenActions}
+          />
         </div>
       </div>
+
+      {menu !== null ? (
+        <PhoneMenu
+          startsWithSearch={menu.withSearch}
+          sources={sources}
+          currentSourceId={currentSourceId}
+          onSelectSource={(sourceId) => leaveMenu(() => onSelectSource(sourceId))}
+          onStartCreate={
+            onStartCreate !== undefined ? () => leaveMenu(onStartCreate) : undefined
+          }
+          onOpenSettings={
+            onOpenSettings !== undefined ? () => leaveMenu(onOpenSettings) : undefined
+          }
+          onClose={closeMenu}
+        >
+          {radars.length > 0
+            ? renderGroupTree(
+                (radarId) => leaveMenu(() => handleSelectRadar(radarId)),
+                (sourceId) => leaveMenu(() => onSelectSource(sourceId)),
+              )
+            : null}
+          {showSourcesSection ? (
+            <>
+              {radars.length > 0 ? <p className="nav-label">{sourcesLabel}</p> : null}
+              {renderSourceList((sourceId) => leaveMenu(() => onSelectSource(sourceId)))}
+            </>
+          ) : null}
+        </PhoneMenu>
+      ) : null}
     </>
   );
 }

@@ -20,9 +20,15 @@ describe("route hash", () => {
   });
 
   it("returns null for empty or unknown hashes", () => {
-    for (const hash of ["", "#", "#/", "#/nope", "#/sources", "#/sources/a/b", "#/radars/"]) {
+    for (const hash of ["", "#", "#/", "#/nope", "#/sources/a/b", "#/radars/"]) {
       expect(parseRouteHash(hash)).toBeNull();
     }
+  });
+
+  it("opens the list of all sources", () => {
+    const route = { view: "sources", sourceId: null, radarId: null } as const;
+    expect(parseRouteHash("#/sources")).toEqual(route);
+    expect(formatRouteHash(route)).toBe("#/sources");
   });
 
   it("rejects ids with unsafe characters", () => {

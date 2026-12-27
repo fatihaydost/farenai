@@ -7,6 +7,7 @@
 
 export type RouteView =
   | "today"
+  | "sources"
   | "source"
   | "radar"
   | "create-radar"
@@ -57,6 +58,9 @@ export function parseRouteHash(hash: string): AppRoute | null {
     return { view: STATIC_VIEWS[head] as RouteView, sourceId: null, radarId: null };
   }
   if (head === "sources") {
+    if (second === undefined) {
+      return { view: "sources", sourceId: null, radarId: null };
+    }
     if (second === "new") {
       return { view: "explore", sourceId: null, radarId: null };
     }
@@ -80,6 +84,7 @@ export function formatRouteHash(route: AppRoute): string {
     case "alerts":
     case "actions":
     case "settings":
+    case "sources":
       return `#/${route.view}`;
     case "explore":
       return "#/sources/new";

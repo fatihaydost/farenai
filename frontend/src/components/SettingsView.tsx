@@ -21,12 +21,16 @@ import {
   type WorkspaceUsageResponse,
 } from "../api/settingsClient";
 import { ApiError } from "../api/sourcesClient";
+import { useBackToClose } from "../hooks/useBackToClose";
+import { useIsPhone } from "../hooks/useIsPhone";
 import { useDialogFocus } from "../hooks/useDialogFocus";
 import { useLocale, type Locale } from "../i18n";
 import { formatCount, formatTimestampTr } from "../lib/format";
 import { formatSettingsErrorMessage } from "../lib/recordView";
 import { AiModelsTab } from "./AiModelsTab";
 import {
+  ArrowLeftIcon,
+  ChevronRightIcon,
   AlertOctagonIcon,
   BellIcon,
   CheckCircleIcon,
@@ -118,6 +122,12 @@ export function SettingsView({
   const tabRefs = useRef<Partial<Record<SettingsTab, HTMLButtonElement | null>>>({});
 
   const [activeTab, setActiveTab] = useState<SettingsTab>("general");
+  const isPhone = useIsPhone();
+  /** On a phone the sections are a page of their own; choosing one opens it in their place. */
+  const [isSectionOpen, setIsSectionOpen] = useState(false);
+  const showsList = isPhone && !isSectionOpen;
+  const leaveSection = (): void => setIsSectionOpen(false);
+  useBackToClose(isPhone && isSectionOpen, leaveSection);
 
   // Secrets state
   const [secrets, setSecrets] = useState<readonly SecretMetadataDTO[]>([]);
@@ -416,23 +426,38 @@ export function SettingsView({
       <div
         ref={rootRef}
         className="dialog settings-view"
+        data-phone-view={isPhone ? (showsList ? "list" : "section") : undefined}
         role="dialog"
         aria-modal="true"
         aria-labelledby={headingId}
         data-settings-view="true"
       >
       <header className="dialog-head">
-        <h1 id={headingId}>{tx("Ayarlar", "Settings")}</h1>
-        <button
-          type="button"
-          className="icon-button"
-          aria-label={tx("Ayarları kapat", "Close settings")}
-          onClick={onClose}
-        >
-          <XIcon />
-        </button>
+        {isPhone ? (
+          <button
+            type="button"
+            className="round-button"
+            aria-label={showsList ? tx("Ayarları kapat", "Close settings") : tx("Geri", "Back")}
+            onClick={showsList ? onClose : leaveSection}
+          >
+            <ArrowLeftIcon />
+          </button>
+        ) : null}
+        <h1 id={headingId}>
+          {isPhone && !showsList ? tabs[activeTab].label : tx("Ayarlar", "Settings")}
+        </h1>
+        {isPhone ? null : (
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={tx("Ayarları kapat", "Close settings")}
+            onClick={onClose}
+          >
+            <XIcon />
+          </button>
+        )}
       </header>
-      <div className="settings-side">
+      <div className="settings-side" hidden={isPhone && !showsList}>
         <label className="settings-search">
           <SearchIcon />
           <input
@@ -464,17 +489,21 @@ export function SettingsView({
               tabIndex={activeTab === tab ? 0 : -1}
               data-autofocus={activeTab === tab ? "" : undefined}
               hidden={!isFound(tab)}
-              onClick={() => setActiveTab(tab)}
+              onClick={() => {
+                setActiveTab(tab);
+                setIsSectionOpen(true);
+              }}
               onKeyDown={handleTabKeyDown}
             >
               {tabs[tab].icon}
               <span>{tabs[tab].label}</span>
+              {isPhone ? <ChevronRightIcon /> : null}
             </button>
           ))}
         </div>
       </div>
 
-      <div className="settings-main">
+      <div className="settings-main" hidden={showsList}>
       <div
         id="settings-panel-general"
         role="tabpanel"

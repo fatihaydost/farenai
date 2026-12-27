@@ -277,6 +277,19 @@ export function sourceNeedsAttention(source: SourceSummaryDTO, locale: Locale): 
   return ["warn", "bad", "attention"].includes(getSourceSidebarMeta(source, locale).tone);
 }
 
+/** What is wrong or still open on a source, in the menu's words; `null` when it simply works. */
+export function describeSourceState(source: SourceSummaryDTO, locale: Locale): string | null {
+  const meta = getSourceSidebarMeta(source, locale);
+  return isCalm(meta) ? null : meta.sublabel;
+}
+
+/** The mark a source carries in the menu. */
+export function SourceStatusIcon({ source }: { readonly source: SourceSummaryDTO }) {
+  const { locale } = useLocale();
+  const meta = getSourceSidebarMeta(source, locale);
+  return <span className={meta.tone}>{renderStatusIcon(meta.iconKind)}</span>;
+}
+
 /** Sources outside every known group, in their usual order. */
 export function getUngroupedSources(
   sources: readonly SourceSummaryDTO[],

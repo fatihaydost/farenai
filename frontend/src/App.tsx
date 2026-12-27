@@ -53,6 +53,7 @@ import { SettingsView } from "./components/SettingsView";
 import { RecordMap } from "./components/RecordMap";
 import { SourceHeader } from "./components/SourceHeader";
 import { StateBanner } from "./components/StateBanner";
+import { SourcesView } from "./components/SourcesView";
 import { TodayView } from "./components/TodayView";
 import { XRayDrawer } from "./components/XRayDrawer";
 import { useIsBeside } from "./hooks/useMapPanel";
@@ -86,8 +87,12 @@ type WorkspaceTab = "records" | "changes" | "settings";
 type SideTab = "radar" | "changes" | "xray" | "settings";
 const SIDE_TABS: readonly SideTab[] = ["radar", "changes", "xray", "settings"];
 const WORKSPACE_TABS: readonly WorkspaceTab[] = ["records", "changes", "settings"];
+/** Marks history entries made by the app: before such an entry lies another page of the app. */
+const IN_APP = "inApp";
+
 type ActiveView =
   | "today"
+  | "sources"
   | "source"
   | "radar"
   | "create-radar"
@@ -444,7 +449,7 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
 
   const handleOpenXRay = useCallback((): void => {
     // Its own history entry, so Back on a phone closes the window instead of leaving the page.
-    window.history.pushState({ overlay: "xray" }, "");
+    window.history.pushState({ overlay: "xray", [IN_APP]: true }, "");
     setIsXRayOpen(true);
   }, []);
 
@@ -584,7 +589,7 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
     if (isInitialSync) {
       window.history.replaceState(window.history.state, "", target);
     } else {
-      window.history.pushState(null, "", target);
+      window.history.pushState({ [IN_APP]: true }, "", target);
     }
   }, [routeHash, effectiveView, selectedSourceId]);
 
@@ -616,6 +621,17 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
     window.addEventListener("popstate", applyLocationRoute);
     return () => window.removeEventListener("popstate", applyLocationRoute);
   }, [startView]);
+
+  const handleOpenSources = useCallback((): void => setActiveView("sources"), []);
+
+  const handleBack = useCallback((): void => {
+    const state: unknown = window.history.state;
+    if (typeof state === "object" && state !== null && IN_APP in state) {
+      window.history.back();
+    } else {
+      setActiveView("sources");
+    }
+  }, []);
 
   // A new page starts at the top instead of inheriting the previous page's scroll offset.
   const scrollKey = `${pageView}|${selectedSourceId ?? ""}|${selectedRadarId ?? ""}`;
@@ -1059,6 +1075,23 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
             sources={sources}
             onSelectSource={handleSelectSource}
             onOpenSettings={llmConfigured || isInitialLoading ? undefined : handleOpenSettings}
+          />
+        </>
+      );
+    }
+
+    if (pageView === "sources") {
+      return (
+        <>
+          {renderFallbackBanners({ includeApiError: true })}
+          <SourcesView
+            sources={sources}
+            radars={radars}
+            onSelectSource={handleSelectSource}
+            onSelectRadar={handleSelectRadar}
+            onStartCreate={handleStartCreate}
+            onCreateRadar={handleOpenCreateRadar}
+            now={now}
           />
         </>
       );
@@ -1711,6 +1744,8 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
       onOpenCreateRadar={handleOpenCreateRadar}
       unreadAlertCount={unreadAlertCount}
       onOpenToday={handleOpenToday}
+      onOpenSources={handleOpenSources}
+      onBack={handleBack}
       onOpenAlerts={handleOpenAlerts}
       pendingActionCount={pendingActionCount}
       onOpenActions={handleOpenActions}

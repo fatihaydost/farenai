@@ -5,6 +5,7 @@ import "./styles/tokens.css";
 import "./styles/app.css";
 import "./styles/map.css";
 import "./styles/shell.css";
+import "./styles/phone.css";
 import { App } from "./App";
 import { detectInitialLocale, setActiveLocale } from "./i18n";
 import { applyTheme, readStoredTheme } from "./lib/theme";

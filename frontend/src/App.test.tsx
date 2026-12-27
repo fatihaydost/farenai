@@ -4654,7 +4654,6 @@ describe("Static CSS & Component Hygiene Audit", () => {
     expect(css).toContain(".tbl-wrap");
     expect(css).toContain(".cards");
     expect(css).toContain(".nav-add");
-    expect(css).toContain(".mbar-add");
     expect(css).toContain(".grad-dot");
     expect(css).toContain(".explore-create-panel");
     expect(css).toContain(".explore-workspace");
@@ -4662,7 +4661,6 @@ describe("Static CSS & Component Hygiene Audit", () => {
     // M3 component selectors & specificity invariants
     expect(css).toContain(".topbar-alerts");
     expect(css).toContain(".topbar-alerts-badge");
-    expect(css).toContain(".mbar-alerts");
     expect(css).toContain(".nav-count--new");
     expect(css).toContain(".schedule-bar");
     expect(css).toContain(".brief-card");
@@ -4691,10 +4689,6 @@ describe("Static CSS & Component Hygiene Audit", () => {
     expect(css).toMatch(/\.search-input\s*\{[^}]*min-height\s*:\s*44px/);
     // 3. Banner body uses flex-basis 0% so icon stays inline on mobile wrap
     expect(css).toMatch(/\.state-banner-body\s*\{[^}]*flex\s*:\s*1\s+1\s+0%/);
-    // 4. Dark-mode mobile menu option highlight contrasts against var(--surface)
-    expect(css).toMatch(
-      /\.mbar-menu \.nav-item:hover,\s*\.mbar-menu \.nav-item\[aria-current="page"\]\s*\{[^}]*background-color\s*:\s*var\(--surface-alt\)/,
-    );
     // 5. Mobile segmented filter uses proportional flex instead of squeezing 3 equal grid columns
     const mobileBlock = css.split(/@media\s*\(\s*max-width\s*:\s*720px\s*\)/)[1] ?? "";
     expect(mobileBlock).toMatch(/\.seg\s*\{[^}]*display\s*:\s*flex/);

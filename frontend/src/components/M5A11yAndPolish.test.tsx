@@ -181,7 +181,7 @@ describe("M5 A11y & Polish Gates", () => {
     expect(mbar?.querySelector('[data-mobile-settings="true"]')).toBeNull();
 
     // Open mobile switcher sheet -> Settings button is present inside sheet
-    fireEvent.click(container.querySelector(".mbar-switcher .switch") as HTMLElement);
+    fireEvent.click(container.querySelector(".mbar .round-button") as HTMLElement);
     const mobileSettingsBtn = container.querySelector(
       '[data-mobile-settings="true"]',
     );
