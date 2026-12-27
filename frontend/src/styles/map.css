@@ -643,8 +643,27 @@
   font-size: var(--fs-sm);
 }
 
+/* Every part brings its own dot; the one at the start of a line falls into the clipped edge. */
+.map-pane .radar-member-meta {
+  gap: 2px 0;
+  margin-left: -18px;
+  clip-path: inset(0 0 0 18px);
+}
+
+.map-pane .radar-member-meta > :not(.sep) {
+  position: relative;
+  padding-left: 18px;
+}
+
+.map-pane .radar-member-meta > :not(.sep)::before {
+  content: "·";
+  position: absolute;
+  left: 7px;
+  color: var(--faint);
+}
+
+.map-pane .radar-member-meta > .sep,
 .map-pane .radar-member-meta > .st.ok,
-.map-pane .radar-member-meta > .st.ok + .sep,
 .map-pane .radar-member-meta .grad .i {
   display: none;
 }
@@ -927,6 +946,7 @@
   .pane-head .btn.quiet {
     min-height: 32px;
     padding: 0 12px;
+    white-space: nowrap;
   }
 
   .shell--map .content .page > .state-banners {
@@ -938,14 +958,38 @@
   }
 }
 
-/* A narrow list keeps its name readable: the buttons give up their icons first. */
-@container page (max-width: 540px) {
-  .shell--map .pane-head > .radar-actions .btn .i {
-    display: none;
+/* The name comes first: in a narrow pane the buttons shrink to their icons, the main one last. */
+@media (min-width: 1160px) {
+  @container page (max-width: 540px) {
+    .shell--map .pane-head > .radar-actions .btn.quiet > span {
+      clip-path: inset(50%);
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      white-space: nowrap;
+    }
+
+    .shell--map .pane-head > .radar-actions .btn.btn.quiet {
+      width: 34px;
+      padding: 0;
+    }
   }
 
-  .shell--map .pane-head > .radar-actions .btn.btn {
-    padding: 0 10px;
+  @container page (max-width: 440px) {
+    .shell--map .pane-head > :is(.page-head-actions, .radar-actions) .btn > span {
+      clip-path: inset(50%);
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      white-space: nowrap;
+    }
+
+    .shell--map .pane-head > :is(.page-head-actions, .radar-actions) .btn.btn {
+      width: 34px;
+      padding: 0;
+    }
   }
 }
 

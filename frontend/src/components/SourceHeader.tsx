@@ -373,6 +373,7 @@ export function SourceHeader({
             onClick={onTriggerRun}
             disabled={isRunning || isRepairBlockingRun}
             aria-busy={isRunning}
+            title={tx("Şimdi kontrol et", "Check now")}
           >
             <RefreshIcon className={isRunning ? "spin" : undefined} />
             <span>

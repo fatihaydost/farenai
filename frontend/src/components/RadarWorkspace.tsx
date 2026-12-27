@@ -36,6 +36,7 @@ import {
   CheckCircleIcon,
   ClockIcon,
   PauseIcon,
+  PencilIcon,
   PlayIcon,
   RadarIcon,
   RefreshIcon,
@@ -733,6 +734,7 @@ function RadarDetailView({
         className="btn primary"
         disabled={batchRunning || busy}
         aria-busy={batchRunning}
+        title={t("Şimdi kontrol et", "Check now")}
         onClick={() => invokeCallbackSafely(onTriggerRun(radar.radar_id))}
       >
         <RefreshIcon className={batchRunning ? "spin" : undefined} />
@@ -745,6 +747,7 @@ function RadarDetailView({
         type="button"
         className="btn quiet"
         disabled={batchRunning || busy}
+        title={isActive ? t("Duraklat", "Pause") : t("Devam et", "Resume")}
         onClick={handleTogglePause}
       >
         {isActive ? <PauseIcon /> : <PlayIcon />}
@@ -756,9 +759,11 @@ function RadarDetailView({
         className="btn quiet"
         aria-expanded={isEditing}
         disabled={busy}
+        title={t("Düzenle", "Edit")}
         onClick={openEditMode}
       >
-        {t("Düzenle", "Edit")}
+        <PencilIcon />
+        <span>{t("Düzenle", "Edit")}</span>
       </button>
     </div>
   );

@@ -384,6 +384,15 @@ export function ResetViewIcon(props: IconProps) {
   );
 }
 
+export function PencilIcon(props: IconProps) {
+  return (
+    <IconSvg {...props} strokeWidth={1.6}>
+      <path d="M4 20l1-4.5L16.5 4a2.1 2.1 0 0 1 3 3L8 18.8 4 20z" />
+      <path d="M14.5 6l3.5 3.5" />
+    </IconSvg>
+  );
+}
+
 export function CheckIcon(props: IconProps) {
   return (
     <IconSvg {...props}>
