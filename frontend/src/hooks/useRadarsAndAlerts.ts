@@ -39,31 +39,31 @@ export const MAX_ALERTS_WINDOW_LIMIT = 200;
 export const FEEDBACK_KEY_SEPARATOR = "\u001f";
 
 export const RADAR_BATCH_CONFLICT_TR =
-  "Bu radar için toplu kontrol zaten sürüyor";
+  "Bu grup için toplu kontrol zaten sürüyor";
 export const RADAR_BATCH_CONFLICT_EN =
-  "A check is already running for this radar";
+  "A check is already running for this group";
 export const RADAR_EDIT_CONFLICT_TR =
-  "Toplu kontrol sürerken radar değiştirilemez";
+  "Toplu kontrol sürerken grup değiştirilemez";
 export const RADAR_EDIT_CONFLICT_EN =
-  "The radar can't be changed while a check is running";
+  "The group can't be changed while a check is running";
 export const RADAR_DELETE_CONFLICT_TR =
-  "Toplu kontrol sürerken radar silinemez";
+  "Toplu kontrol sürerken grup silinemez";
 export const RADAR_DELETE_CONFLICT_EN =
-  "The radar can't be deleted while a check is running";
+  "The group can't be deleted while a check is running";
 export const SCHEDULE_CONFLICT_TR =
-  "İlgili radarda toplu kontrol sürerken radar üyeliği değiştirilemez";
+  "İlgili grupta toplu kontrol sürerken grup üyeliği değiştirilemez";
 export const SCHEDULE_CONFLICT_EN =
-  "Radar membership can't be changed while that radar is running a check";
+  "Group membership can't be changed while that group is running a check";
 
 const fallbackRadarsLoadError = (): string =>
   tx(
-    "Radarlar yüklenirken bir hata oluştu",
-    "Something went wrong while loading radars",
+    "Gruplar yüklenirken bir hata oluştu",
+    "Something went wrong while loading groups",
   );
 const fallbackRadarDetailError = (): string =>
   tx(
-    "Radar ayrıntıları yüklenirken bir hata oluştu",
-    "Something went wrong while loading radar details",
+    "Grup ayrıntıları yüklenirken bir hata oluştu",
+    "Something went wrong while loading group details",
   );
 const fallbackBriefsLoadError = (): string =>
   tx(
@@ -77,23 +77,23 @@ const fallbackAlertsLoadError = (): string =>
   );
 const fallbackRadarCreateError = (): string =>
   tx(
-    "Radar oluşturulamadı",
-    "Couldn't create the radar",
+    "Grup oluşturulamadı",
+    "Couldn't create the group",
   );
 const fallbackRadarUpdateError = (): string =>
   tx(
-    "Radar güncellenemedi",
-    "Couldn't update the radar",
+    "Grup güncellenemedi",
+    "Couldn't update the group",
   );
 const fallbackRadarDeleteError = (): string =>
   tx(
-    "Radar silinemedi",
-    "Couldn't delete the radar",
+    "Grup silinemedi",
+    "Couldn't delete the group",
   );
 const fallbackRadarRunError = (): string =>
   tx(
-    "Radar kontrolü başlatılamadı",
-    "Couldn't start the radar check",
+    "Grup kontrolü başlatılamadı",
+    "Couldn't start the group check",
   );
 const fallbackScheduleError = (): string =>
   tx(
@@ -1360,8 +1360,8 @@ export function useRadarsAndAlerts(
         } else {
           setRadarActionNotice(
             tx(
-              "Bu radarda henüz bağlı kaynak yok",
-              "This radar has no linked sources yet",
+              "Bu grupta henüz bağlı kaynak yok",
+              "This group has no linked sources yet",
             ),
           );
         }
@@ -1789,6 +1789,12 @@ export function useRadarsAndAlerts(
   const handleSseEvent = useCallback(
     (event: FarenSSEEvent): void => {
       if (!mountedRef.current) {
+        return;
+      }
+
+      if (event.type === "health.changed" && event.payload.new_state === "needs_attention") {
+        // Such an alert has no summary, so no "analyst.completed" follows it.
+        void refreshAlertsInternal({ preserveWindow: true });
         return;
       }
 

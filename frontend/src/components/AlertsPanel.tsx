@@ -91,6 +91,12 @@ function renderSeverityBadge(
   }
 }
 
+/** "30 yeni, 30 kaldırıldı" in brackets after a title that already says so adds nothing. */
+function repeatsTitle(title: string, body: string): boolean {
+  const counts = /^[^.]*\(([^)]+)\)\.?$/.exec(body.trim())?.[1];
+  return counts !== undefined && title.includes(counts);
+}
+
 export function AlertsPanel({
   alerts,
   unreadCount,
@@ -114,6 +120,8 @@ export function AlertsPanel({
 }: AlertsPanelProps) {
   const { locale, isEn, tx } = useLocale();
   const headingId = useId();
+  /** One alert at a time shows its whole text, its links and what can be done with it. */
+  const [openId, setOpenId] = useState<string | null>(null);
   const radarSelectId = useId();
 
   const mountedRef = useRef(true);
@@ -221,7 +229,7 @@ export function AlertsPanel({
       <header className="page-head alerts-head">
         <div className="grow">
           <div className="alerts-title-row">
-            <h1 id={headingId}>{tx("Web Uyarıları", "Web Alerts")}</h1>
+            <h1 id={headingId}>{tx("Uyarılar", "Alerts")}</h1>
             <span
               className={
                 safeUnreadCount > 0
@@ -241,7 +249,7 @@ export function AlertsPanel({
         <div className="alerts-head-actions">
           <button
             type="button"
-            className="btn quiet"
+            className="btn quiet alerts-read-all"
             disabled={
               safeUnreadCount === 0 ||
               isMutating ||
@@ -252,7 +260,8 @@ export function AlertsPanel({
             aria-busy={isMarkingAll}
             onClick={handleMarkAllRead}
           >
-            {tx("Tümünü okundu yap", "Mark all as read")}
+            <CheckCircleIcon />
+            <span>{tx("Tümünü okundu yap", "Mark all as read")}</span>
           </button>
 
           {onClose !== undefined ? (
@@ -283,9 +292,10 @@ export function AlertsPanel({
           </button>
         </div>
 
+        {radars.length > 0 ? (
         <div className="alerts-radar-filter">
           <label className="alerts-filter-label" htmlFor={radarSelectId}>
-            {tx("Radar filtresi", "Radar filter")}
+            {tx("Grup filtresi", "Group filter")}
           </label>
           <select
             id={radarSelectId}
@@ -299,7 +309,7 @@ export function AlertsPanel({
               });
             }}
           >
-            <option value="">{tx("Tüm radarlar", "All radars")}</option>
+            <option value="">{tx("Tüm gruplar", "All groups")}</option>
             {radars.map((radar) => (
               <option key={radar.radar_id} value={radar.radar_id}>
                 {radar.name}
@@ -307,6 +317,7 @@ export function AlertsPanel({
             ))}
           </select>
         </div>
+        ) : null}
       </div>
 
       {normalizedError !== null ? (
@@ -375,7 +386,7 @@ export function AlertsPanel({
           </p>
         </div>
       ) : (
-        <ul className="alerts-list" aria-label={tx("Web uyarıları listesi", "Web alerts list")}>
+        <ul className="alerts-list" aria-label={tx("Uyarı listesi", "Alert list")}>
           {alerts.map((alert) => {
             const isUnread =
               alert.read_at === null || alert.read_at === undefined;
@@ -400,6 +411,7 @@ export function AlertsPanel({
             return (
               <li
                 key={alert.alert_id}
+                data-open={openId === alert.alert_id ? "true" : undefined}
                 className={
                   isUnread
                     ? "alert-card alert-card--unread"
@@ -417,7 +429,7 @@ export function AlertsPanel({
                           className="alert-unread-dot"
                           aria-hidden="true"
                         />
-                        <span>{tx("Yeni", "New")}</span>
+                        <span className="sr-only">{tx("Yeni", "New")}</span>
                       </span>
                     ) : null}
 
@@ -450,10 +462,23 @@ export function AlertsPanel({
                   </time>
                 </div>
 
-                <h2 className="alert-title">{alert.title}</h2>
-                <p className="alert-body">{alert.body}</p>
+                <h2 className="alert-title">
+                  <button
+                    type="button"
+                    className="row-opener"
+                    aria-expanded={openId === alert.alert_id}
+                    onClick={() =>
+                      setOpenId((current) => (current === alert.alert_id ? null : alert.alert_id))
+                    }
+                  >
+                    {alert.title}
+                  </button>
+                </h2>
+                {repeatsTitle(alert.title, alert.body) ? null : (
+                  <p className="alert-body">{alert.body}</p>
+                )}
 
-                {safeLinks.length > 0 ? (
+                {openId === alert.alert_id && safeLinks.length > 0 ? (
                   <div className="alert-links">
                     {(() => {
                       const labelCounts = new Map<string, number>();
@@ -502,7 +527,7 @@ export function AlertsPanel({
                   </div>
                 ) : null}
 
-                <div className="alert-actions">
+                <div className="alert-actions" hidden={openId !== alert.alert_id}>
                   {alert.source_id !== null &&
                   alert.source_id !== undefined &&
                   onOpenSource !== undefined ? (
@@ -521,7 +546,7 @@ export function AlertsPanel({
                       className="btn quiet"
                       onClick={() => onOpenRadar(alert.radar_id as string)}
                     >
-                      {tx("Radarı aç", "Open radar")}
+                      {tx("Grubu aç", "Open group")}
                     </button>
                   ) : null}
 
@@ -544,12 +569,7 @@ export function AlertsPanel({
                         </button>
                       );
                     })()
-                  ) : (
-                    <span className="alert-read-state">
-                      <CheckCircleIcon />
-                      <span>{tx("Okundu", "Read")}</span>
-                    </span>
-                  )}
+                  ) : null}
                 </div>
               </li>
             );

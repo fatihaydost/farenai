@@ -109,6 +109,15 @@ function makeXRayPayload() {
     },
     events: [
       {
+        event_id: "evt_started",
+        source_id: "src-1",
+        radar_id: null,
+        run_id: "run-2",
+        event_type: "run.started",
+        payload: {},
+        created_at: "2026-12-11T10:00:00Z",
+      },
+      {
         event_id: "01JEVT0002",
         source_id: "src-1",
         radar_id: null,
@@ -379,15 +388,19 @@ describe("XRayDrawer (M5 Dialog A11y, Timeline, Specs/Diff/Rollback, Snapshots)"
     expect(dialog).toHaveAttribute("aria-modal", "true");
     expect(dialog).toHaveAttribute("aria-labelledby");
 
-    // Timeline tab renders 7-day progress bars & zero inline styles
+    // The history shows a bar for each day with usage & zero inline styles
     await waitFor(() => {
       expect(screen.getByText(/2,470 tokens/)).toBeInTheDocument();
     });
     expect(container.querySelectorAll("[style]")).toHaveLength(0);
-    expect(container.querySelectorAll("progress.xray-day-progress")).toHaveLength(7);
+    expect(container.querySelectorAll("progress.xray-day-progress")).toHaveLength(3);
+    // The end of a check tells its outcome; its single steps come on request.
+    expect(screen.queryByText("Check started")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "All steps" }));
+    expect(screen.getByText("Check started")).toBeInTheDocument();
 
     // Switch to Specs & Rollback tab
-    fireEvent.click(screen.getByRole("tab", { name: "Specs & Rollback" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Versions" }));
     await waitFor(() => {
       expect(screen.getByText("Schema and record key are locked")).toBeInTheDocument();
       expect(screen.getByText("+new")).toBeInTheDocument();
@@ -419,7 +432,7 @@ describe("XRayDrawer (M5 Dialog A11y, Timeline, Specs/Diff/Rollback, Snapshots)"
     expect(onClose).not.toHaveBeenCalled();
 
     // Switch to Snapshots tab and check PDF sandbox-only notice
-    fireEvent.click(screen.getByRole("tab", { name: "Snapshots" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Pages" }));
     await waitFor(() => {
       expect(screen.getByRole("button", { name: /PDF #1/ })).toBeInTheDocument();
     });
@@ -437,8 +450,7 @@ describe("XRayDrawer (M5 Dialog A11y, Timeline, Specs/Diff/Rollback, Snapshots)"
 });
 
 describe("SettingsView (M5 Secrets & Model Configs)", () => {
-  it("clears secret value on create, sends JSON DELETE body, localizes 409/B-R1 errors, and preserves extra_body verbatim on model save (C1/I5)", async () => {
-    let capturedPutModelsBody: Record<string, unknown> | null = null;
+  it("clears secret value on create, sends JSON DELETE body, localizes 409/B-R1 errors and shows usage (C1/I5)", async () => {
     let capturedDeleteInit: RequestInit | undefined;
 
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
@@ -484,36 +496,6 @@ describe("SettingsView (M5 Secrets & Model Configs)", () => {
           409,
         );
       }
-      if (url === "/api/model-configs" && method === "GET") {
-        return makeJsonResponse({
-          paid_models_allowed: false,
-          llm_configured: true,
-          roles: [
-            {
-              role: "explorer",
-              source: "default",
-              targets: [
-                {
-                  target_name: "or-free-1",
-                  priority: 1,
-                  provider: "openrouter",
-                  model: "nvidia/nemotron-3-super-120b-a12b:free",
-                  base_url: null,
-                  extra_body: { reasoning: { enabled: false } },
-                  supports_structured_output: true,
-                  response_format_mode: "json_object",
-                  timeout_s: 45,
-                  max_tokens: 4096,
-                  enabled: true,
-                },
-              ],
-            },
-            { role: "canary", source: "default", targets: [] },
-            { role: "repairer", source: "default", targets: [] },
-            { role: "analyst", source: "default", targets: [] },
-          ],
-        });
-      }
       if (url === "/api/usage" && method === "GET") {
         return makeJsonResponse({
           days_7d: [],
@@ -526,18 +508,6 @@ describe("SettingsView (M5 Secrets & Model Configs)", () => {
           steady_state_zero_cost_ratio: 0.92,
         });
       }
-      if (url === "/api/model-configs/explorer" && method === "PUT") {
-        capturedPutModelsBody = JSON.parse(String(init?.body ?? "{}")) as Record<
-          string,
-          unknown
-        >;
-        return makeJsonResponse({
-          role: "explorer",
-          source: "db",
-          targets: (capturedPutModelsBody["targets"] as unknown[]) ?? [],
-          reloaded: false,
-        });
-      }
       return makeJsonResponse({});
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -548,15 +518,16 @@ describe("SettingsView (M5 Secrets & Model Configs)", () => {
       </LocaleProvider>,
     );
 
-    // Write-only banner
+    // Everyday settings open first; credentials have their own section
+    expect(screen.getByRole("tab", { name: "Genel" })).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(screen.getByRole("tab", { name: "Site girişleri" }));
     expect(
-      screen.getByText(
-        "Değerler yerel olarak şifreli saklanır ve bir daha gösterilmez.",
-      ),
+      screen.getByText(/şifreli saklanır/),
     ).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Yeni giriş bilgisi ekle"));
 
     // Create secret clears password input immediately
-    fireEvent.change(screen.getByLabelText("Anahtar adı"), {
+    fireEvent.change(screen.getByLabelText("Ad"), {
       target: { value: "portal_cookie" },
     });
     fireEvent.change(screen.getByLabelText("Tür"), {
@@ -568,7 +539,7 @@ describe("SettingsView (M5 Secrets & Model Configs)", () => {
     );
     const valInput = screen.getByLabelText("Değer") as HTMLInputElement;
     fireEvent.change(valInput, { target: { value: "super-secret-value" } });
-    fireEvent.click(screen.getByRole("button", { name: "Gizli anahtar ekle" }));
+    fireEvent.click(screen.getByRole("button", { name: "Kaydet" }));
     expect(valInput.value).toBe("");
 
     // Two-step delete sends JSON Content-Type + "{}" and localizes 409 in Turkish
@@ -594,32 +565,7 @@ describe("SettingsView (M5 Secrets & Model Configs)", () => {
       (capturedDeleteInit?.headers as Record<string, string>)["Content-Type"],
     ).toBe("application/json");
 
-    // Models tab: free guard banner, workspace usage, extra_body preserved verbatim, reloaded=false notice
-    fireEvent.click(screen.getByRole("tab", { name: "Modeller" }));
-    await waitFor(() => {
-      expect(
-        screen.getByText(
-          "Ücretsiz model koruması etkin: yalnızca ':free' modelleri kabul edilir.",
-        ),
-      ).toBeInTheDocument();
-      expect(screen.getByText("%92")).toBeInTheDocument();
-    });
-
-    fireEvent.click(
-      screen.getByRole("button", { name: "Değişiklikleri kaydet" }),
-    );
-    await waitFor(() => {
-      expect(
-        screen.getByText(/sunucuyu yeniden başlatın/i),
-      ).toBeInTheDocument();
-    });
-    const savedTargets = (
-      capturedPutModelsBody as Record<string, unknown> | null
-    )?.["targets"] as Array<Record<string, unknown>> | undefined;
-    expect(savedTargets?.[0]?.["extra_body"]).toEqual({
-      reasoning: { enabled: false },
-    });
-    expect(savedTargets?.[0]?.["supports_structured_output"]).toBe(true);
-    expect(savedTargets?.[0]?.["response_format_mode"]).toBe("json_object");
+    fireEvent.click(screen.getByRole("tab", { name: "Kullanım" }));
+    await screen.findByText("%92");
   });
 });

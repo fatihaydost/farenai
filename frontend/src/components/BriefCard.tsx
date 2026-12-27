@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import type { ReactNode } from "react";
 
 import type {
@@ -43,6 +45,10 @@ export interface BriefCardProps {
     recordKey: string,
   ) => void | Promise<unknown>;
   readonly onSelectSource?: (sourceId: string) => void;
+  /** The page already opens with the headline, so the card does not repeat it. */
+  readonly hideHeadline?: boolean;
+  /** Changes that the record list explains in place; the card lists only the rest. */
+  readonly omitRecordKeys?: ReadonlySet<string>;
   readonly now?: Date;
 }
 
@@ -104,6 +110,81 @@ function resolveItemTitle(item: BriefItemScoreDTO): string {
   return item.record_key;
 }
 
+export interface BriefItemNoteProps {
+  readonly brief: BriefDTO;
+  readonly item: BriefItemScoreDTO;
+  readonly feedback: FeedbackDTO | null;
+  readonly feedbackBusy?: boolean;
+  readonly onSubmitFeedback: NonNullable<BriefCardProps["onSubmitFeedback"]>;
+  readonly onDeleteFeedback: NonNullable<BriefCardProps["onDeleteFeedback"]>;
+}
+
+/** Why a change matters, shown under the record itself: priority, reason and one-click feedback. */
+export function BriefItemNote({
+  brief,
+  item,
+  feedback,
+  feedbackBusy = false,
+  onSubmitFeedback,
+  onDeleteFeedback,
+}: BriefItemNoteProps) {
+  const { locale } = useLocale();
+  const reason = item.reason.trim();
+  return (
+    <div className="brief-note" data-priority={item.priority}>
+      {reason.length > 0 ? <p className="brief-item-reason">{reason}</p> : null}
+      <div className="brief-note-row">
+        {item.priority !== "low" ? renderPriorityBadge(item.priority, locale) : null}
+        <div className="brief-item-feedback">
+          <FeedbackControls
+            sourceId={item.source_id}
+            recordKey={item.record_key}
+            radarId={brief.radar_id ?? null}
+            eventId={item.event_id ?? null}
+            briefId={brief.brief_id}
+            feedback={feedback}
+            busy={feedbackBusy}
+            onSubmit={onSubmitFeedback}
+            onDelete={onDeleteFeedback}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Longer summaries show their first two lines until the rest is asked for. */
+const SHORT_SUMMARY_CHARS = 140;
+
+export function BriefSummary({
+  text,
+  className = "brief-summary",
+}: {
+  readonly text: string;
+  readonly className?: string;
+}) {
+  const { tx } = useLocale();
+  const [isOpen, setIsOpen] = useState(false);
+  const isLong = Array.from(text).length > SHORT_SUMMARY_CHARS;
+  return (
+    <>
+      <p className={isLong && !isOpen ? `${className} brief-summary--short` : className}>
+        {text}
+      </p>
+      {isLong ? (
+        <button
+          type="button"
+          className="quiet-more"
+          aria-expanded={isOpen}
+          onClick={() => setIsOpen((open) => !open)}
+        >
+          {isOpen ? tx("Kısalt", "Show less") : tx("Devamını oku", "Read more")}
+        </button>
+      ) : null}
+    </>
+  );
+}
+
 export function BriefCard({
   brief,
   heading,
@@ -113,6 +194,8 @@ export function BriefCard({
   onSubmitFeedback,
   onDeleteFeedback,
   onSelectSource,
+  hideHeadline = false,
+  omitRecordKeys,
   now,
 }: BriefCardProps) {
   const { locale, tx } = useLocale();
@@ -132,11 +215,15 @@ export function BriefCard({
     (brief.radar_id !== null &&
     brief.radar_id !== undefined &&
     isMissingSourceId
-      ? tx("Radar Özeti", "Radar summary")
+      ? tx("Grup Özeti", "Group summary")
       : tx("Değişiklik Özeti", "Change summary"));
 
-  const visibleItems = brief.items.slice(0, MAX_VISIBLE_BRIEF_ITEMS);
-  const hiddenCount = Math.max(0, brief.items.length - visibleItems.length);
+  const listedItems =
+    omitRecordKeys === undefined
+      ? brief.items
+      : brief.items.filter((item) => !omitRecordKeys.has(item.record_key));
+  const visibleItems = listedItems.slice(0, MAX_VISIBLE_BRIEF_ITEMS);
+  const hiddenCount = Math.max(0, listedItems.length - visibleItems.length);
   const showFeedbackControls =
     onSubmitFeedback !== undefined && onDeleteFeedback !== undefined;
 
@@ -214,12 +301,12 @@ export function BriefCard({
         </p>
       ) : (
         <>
-          {trimmedHeadline.length > 0 ? (
+          {trimmedHeadline.length > 0 && !hideHeadline ? (
             <h3 className="brief-headline">{trimmedHeadline}</h3>
           ) : null}
 
           {trimmedSummary.length > 0 ? (
-            <p className="brief-summary">{trimmedSummary}</p>
+            <BriefSummary text={trimmedSummary} />
           ) : null}
 
           {visibleItems.length > 0 ? (

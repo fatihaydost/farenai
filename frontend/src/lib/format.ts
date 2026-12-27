@@ -50,6 +50,17 @@ const DAY_MONTH_LOCAL_FORMATTERS: Record<Locale, Intl.DateTimeFormat> = {
   }),
 };
 
+const DAY_MONTH_UTC_FORMATTERS: Record<Locale, Intl.DateTimeFormat> = {
+  tr: new Intl.DateTimeFormat("tr-TR", {
+    day: "numeric",
+    month: "short", timeZone: "UTC",
+  }),
+  en: new Intl.DateTimeFormat("en-US", {
+    day: "numeric",
+    month: "short", timeZone: "UTC",
+  }),
+};
+
 const TIME_LOCAL_FORMATTERS: Record<Locale, Intl.DateTimeFormat> = {
   tr: new Intl.DateTimeFormat("tr-TR", {
     hour: "2-digit",
@@ -287,6 +298,19 @@ export function formatDateTr(
   }
 
   return trimmed;
+}
+
+/** A calendar day without its year while the year is the current one ("24 Ara", "16 Oca 2027"). */
+export function formatDayMonth(
+  isoDate: string,
+  now: Date,
+  locale: Locale = getActiveLocale(),
+): string {
+  const date = parseIsoDateOnlyUtc(isoDate.trim());
+  if (date === null || date.getUTCFullYear() !== now.getFullYear()) {
+    return formatDateTr(isoDate, locale);
+  }
+  return DAY_MONTH_UTC_FORMATTERS[locale].format(date);
 }
 
 /**
@@ -534,4 +558,14 @@ export function formatBytes(
     { maximumFractionDigits: 2 },
   ).format(mb);
   return `${formatted} MB`;
+}
+
+/** Case- and diacritic-insensitive form, so `yok` finds `YÖK` and `ISPARTA` finds `Isparta`. */
+export function foldForSearch(text: string): string {
+  return text
+    .trim()
+    .replace(/[İIı]/g, "i")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "");
 }

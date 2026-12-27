@@ -63,7 +63,7 @@ const SAMPLE_TEMPLATES: readonly TemplateCardDTO[] = [
 const SAMPLE_RADARS: readonly RadarSummaryDTO[] = [
   {
     radar_id: "rad_1",
-    name: "Grants Radar",
+    name: "Grants Group",
     description: "Scholarships & grants",
     status: "active",
     enabled: true,
@@ -82,7 +82,7 @@ describe("M7 Starter Template Gallery, Preference Rules & Telegram Settings UI",
     vi.restoreAllMocks();
   });
 
-  it("prefills valid FetchTier from template cards, respects browserAvailable, and handles 409 install calmly", async () => {
+  it("fills only the description from a template, gives typed text back, and handles 409 install calmly", async () => {
     let installCalls = 0;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = typeof input === "string" ? input : input.toString();
@@ -115,7 +115,9 @@ describe("M7 Starter Template Gallery, Preference Rules & Telegram Settings UI",
       expect(screen.getByText("Scholarships & Grants")).toBeInTheDocument();
     });
 
-    // Clicking browser-recommended template when browserAvailable=false falls back to static_http (C4)
+    fireEvent.change(screen.getByLabelText(/What should be tracked/i), {
+      target: { value: "Only laptops" },
+    });
     fireEvent.click(screen.getByText("Price & Stock Watch"));
     const goalBox = screen.getByLabelText(
       /What should be tracked/i,
@@ -124,7 +126,9 @@ describe("M7 Starter Template Gallery, Preference Rules & Telegram Settings UI",
     const tierSelect = screen.getByLabelText(
       /Page reading mode/i,
     ) as HTMLSelectElement;
-    expect(tierSelect.value).toBe("static_http");
+    expect(tierSelect.value).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Bring mine back" }));
+    expect(goalBox.value).toBe("Only laptops");
 
     // 409 on install transitions calmly to Installed chip with zero error alert (m5)
     fireEvent.click(
@@ -274,7 +278,7 @@ describe("M7 Starter Template Gallery, Preference Rules & Telegram Settings UI",
       </LocaleProvider>,
     );
 
-    fireEvent.click(screen.getByRole("tab", { name: /Preferences/i }));
+    fireEvent.click(screen.getByRole("tab", { name: "Notifications" }));
     await waitFor(() => {
       expect(screen.getByText("newsletter")).toBeInTheDocument();
       expect(screen.getByText("*****3456")).toBeInTheDocument();

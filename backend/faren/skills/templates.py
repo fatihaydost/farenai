@@ -17,6 +17,7 @@ from faren.skills.service import (
 )
 from faren.storage.db import Database
 from faren.storage.repositories import (
+    AppSettingsRepository,
     AuditLogRepository,
     RadarRepository,
     SkillRepository,
@@ -50,6 +51,9 @@ class StarterTemplate:
     starter_skill_name: str
     starter_skill_description: str
     starter_skill_instructions: str
+    starter_skill_name_tr: str
+    starter_skill_description_tr: str
+    starter_skill_instructions_tr: str
     starter_skill_tags: tuple[str, ...]
 
 
@@ -85,6 +89,16 @@ STARTER_TEMPLATES: tuple[StarterTemplate, ...] = (
             "14 days. Highlight funding amounts and eligibility criteria concisely; keep routine "
             "FAQ or wording edits low priority."
         ),
+        starter_skill_name_tr="Burs ve hibe önceliklendirme",
+        starter_skill_description_tr=(
+            "Yaklaşan son başvuru tarihlerini, tutarları ve başvuru koşulu değişikliklerini "
+            "öne çıkarır."
+        ),
+        starter_skill_instructions_tr=(
+            "Yeni açılan burs ve hibe çağrılarına ve son başvurusuna 14 günden az kalan "
+            "ilanlara yüksek öncelik ver. Tutarı ve başvuru koşullarını kısaca belirt; olağan "
+            "metin ve sık sorulan soru düzenlemelerini düşük öncelikte tut."
+        ),
         starter_skill_tags=("grants", "scholarships", "deadlines"),
     ),
     StarterTemplate(
@@ -107,6 +121,15 @@ STARTER_TEMPLATES: tuple[StarterTemplate, ...] = (
             "Prioritize items that drop in price by at least 10% or move from out-of-stock to "
             "in-stock. Keep minor description tweaks or price increases low priority unless "
             "stock is nearly depleted."
+        ),
+        starter_skill_name_tr="Fiyat ve stok işaretleri",
+        starter_skill_description_tr=(
+            "Kayda değer fiyat düşüşlerini ve yeniden stoğa girenleri öne çıkarır."
+        ),
+        starter_skill_instructions_tr=(
+            "Fiyatı en az %10 düşen ya da yeniden stoğa giren ürünlere öncelik ver. Küçük "
+            "açıklama değişikliklerini ve stok tükenmek üzere değilse fiyat artışlarını düşük "
+            "öncelikte tut."
         ),
         starter_skill_tags=("prices", "stock", "shopping"),
     ),
@@ -135,6 +158,15 @@ STARTER_TEMPLATES: tuple[StarterTemplate, ...] = (
         starter_skill_instructions=(
             "Flag newly added products, plan or pricing revisions, and discontinued offerings "
             "as high or medium priority. Group minor maintenance updates briefly at low priority."
+        ),
+        starter_skill_name_tr="Katalog ve sürüm odağı",
+        starter_skill_description_tr=(
+            "Yeni çıkanları, fiyat paketlerini ve kaldırılan özellikleri öne çıkarır."
+        ),
+        starter_skill_instructions_tr=(
+            "Yeni eklenen ürünleri, paket ya da fiyat değişikliklerini ve satıştan kalkanları "
+            "yüksek ya da orta öncelikle belirt. Küçük bakım güncellemelerini düşük öncelikte "
+            "kısaca topla."
         ),
         starter_skill_tags=("catalog", "releases", "pricing"),
     ),
@@ -167,6 +199,15 @@ STARTER_TEMPLATES: tuple[StarterTemplate, ...] = (
         starter_skill_instructions=(
             "Elevate tenders, zoning changes, public application deadlines, and newly published "
             "PDF directives. Summarize routine procedural notices concisely at low priority."
+        ),
+        starter_skill_name_tr="Resmî duyuru önceliklendirme",
+        starter_skill_description_tr=(
+            "İhaleleri, başvuru sürelerini ve yeni yayımlanan belgeleri öne çıkarır."
+        ),
+        starter_skill_instructions_tr=(
+            "İhaleleri, imar değişikliklerini, halka açık başvuru sürelerini ve yeni "
+            "yayımlanan PDF yönergelerini öne çıkar. Olağan usul duyurularını düşük öncelikte "
+            "kısaca özetle."
         ),
         starter_skill_tags=("official", "municipal", "notices"),
     ),
@@ -221,12 +262,21 @@ async def install_template_skill(
             raise SkillConflictError(
                 f"Starter skill {template.starter_skill_slug!r} is already installed"
             )
+        turkish = AppSettingsRepository.get_ui_locale(conn) == "tr"
         row = SkillRow(
             skill_id=f"skl_{new_ulid()}",
             slug=template.starter_skill_slug,
-            name=template.starter_skill_name,
-            description=template.starter_skill_description,
-            instructions=template.starter_skill_instructions,
+            name=(template.starter_skill_name_tr if turkish else template.starter_skill_name),
+            description=(
+                template.starter_skill_description_tr
+                if turkish
+                else template.starter_skill_description
+            ),
+            instructions=(
+                template.starter_skill_instructions_tr
+                if turkish
+                else template.starter_skill_instructions
+            ),
             tags_json=json.dumps(list(template.starter_skill_tags), ensure_ascii=False),
             scope_radar_id=clean_radar,
             enabled=True,

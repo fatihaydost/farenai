@@ -216,6 +216,7 @@ async def test_due_selection_runs_only_eligible_sources(db: Database) -> None:
         "src_probation",
         "src_null_next",
         "src_active_radar",
+        "src_needs_attention",
     }
     assert set(launched) == expected
     assert len(launched) == len(expected)
@@ -225,7 +226,6 @@ async def test_due_selection_runs_only_eligible_sources(db: Database) -> None:
     assert await _next_run_at(db, "src_disabled") == _T0 - timedelta(minutes=1)
     assert await _next_run_at(db, "src_future") == _T0 + timedelta(minutes=5)
     assert await _next_run_at(db, "src_exploring") == _T0 - timedelta(minutes=1)
-    assert await _next_run_at(db, "src_needs_attention") == _T0 - timedelta(minutes=1)
     assert await _next_run_at(db, "src_paused_radar") == _T0 - timedelta(minutes=1)
 
 

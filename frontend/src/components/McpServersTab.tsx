@@ -31,8 +31,8 @@ import {
   PlayIcon,
   PlusIcon,
   RefreshIcon,
-  ShieldCheckIcon,
 } from "./Icons";
+import { Reveal } from "./Reveal";
 
 export interface McpServersTabProps {
   readonly secrets: readonly SecretMetadataDTO[];
@@ -504,16 +504,6 @@ export function McpServersTab({
 
   return (
     <div className="settings-stack" data-settings-panel="mcp">
-      <div className="xray-notice-bar" data-mcp-default-deny-banner="true">
-        <ShieldCheckIcon />
-        <span>
-          {tx(
-            "Yeni keşfedilen MCP araçları güvenlik gereği varsayılan olarak kapalıdır; yalnızca 'Salt-okuma' işaretlenen araçlar doğrudan test edilebilir.",
-            "Newly discovered MCP tools default to disabled for safety; only tools marked 'Read-only' can be tested directly.",
-          )}
-        </span>
-      </div>
-
       {error !== null ? (
         <div
           className="state-banner state-banner--danger"
@@ -541,150 +531,12 @@ export function McpServersTab({
         </div>
       ) : null}
 
-      <form
-        className="xray-card settings-form"
-        onSubmit={handleCreateServer}
-        data-mcp-create-form="true"
-      >
-        <header className="xray-card-head">
-          <h2>{tx("Yeni MCP sunucusu", "Add MCP server")}</h2>
-          <span className="xray-chip">Streamable HTTP</span>
-        </header>
-
-        <div className="xray-field-grid">
-          <div className="xray-field">
-            <label htmlFor={addNameId}>{tx("Sunucu adı", "Server name")}</label>
-            <input
-              id={addNameId}
-              type="text"
-              className="xray-input"
-              placeholder={tx("Örn. Katalog MCP", "e.g. Catalog MCP")}
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              required
-            />
-          </div>
-
-          <div className="xray-field">
-            <label htmlFor={addUrlId}>
-              {tx("Uç nokta adresi (HTTPS)", "Endpoint URL (HTTPS)")}
-            </label>
-            <input
-              id={addUrlId}
-              type="url"
-              className="xray-input"
-              placeholder="mcp.example.com/mcp"
-              value={newUrl}
-              onChange={(e) => setNewUrl(e.target.value)}
-              required
-            />
-          </div>
-
-          <div className="xray-field">
-            <label htmlFor={addSecretId}>
-              {tx("Kimlik doğrulama anahtarı (isteğe bağlı)", "Auth secret (optional)")}
-            </label>
-            <select
-              id={addSecretId}
-              className="xray-select"
-              value={newSecretName}
-              onChange={(e) => {
-                const selected = e.target.value;
-                setNewSecretName(selected);
-                setNewPrefix(defaultPrefixForSecret(selected, mcpSecrets));
-              }}
-            >
-              <option value="">{tx("Yok (kimlik doğrulamasız)", "None")}</option>
-              {mcpSecrets.map((sec) => (
-                <option key={sec.name} value={sec.name}>
-                  {sec.name} ({sec.allowed_domains.join(", ")})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {newSecretName ? (
-            <>
-              <div className="xray-field">
-                <label htmlFor={addHeaderId}>
-                  {tx("HTTP başlık adı", "Auth header name")}
-                </label>
-                <input
-                  id={addHeaderId}
-                  type="text"
-                  className="xray-input"
-                  value={newHeaderName}
-                  onChange={(e) => setNewHeaderName(e.target.value)}
-                  required
-                />
-              </div>
-
-              <div className="xray-field">
-                <label htmlFor={addPrefixId}>
-                  {tx("Başlık ön eki (isteğe bağlı)", "Auth prefix (optional)")}
-                </label>
-                <input
-                  id={addPrefixId}
-                  type="text"
-                  className="xray-input"
-                  placeholder="Bearer"
-                  value={newPrefix}
-                  onChange={(e) => setNewPrefix(e.target.value)}
-                />
-              </div>
-            </>
-          ) : null}
-
-          <div className="xray-field">
-            <label htmlFor={addTimeoutId}>
-              {tx("Zaman aşımı (sn, 1–60)", "Timeout (s, 1–60)")}
-            </label>
-            <input
-              id={addTimeoutId}
-              type="number"
-              min={1}
-              max={60}
-              step={1}
-              className="xray-input"
-              value={newTimeout}
-              onChange={(e) => setNewTimeout(e.target.value)}
-              required
-            />
-          </div>
-
-          <div className="xray-field xray-field--checkbox">
-            <label htmlFor={addEnabledId} className="xray-checkbox-label">
-              <input
-                id={addEnabledId}
-                type="checkbox"
-                checked={newEnabled}
-                onChange={(e) => setNewEnabled(e.target.checked)}
-              />
-              <span>{tx("Etkin", "Enabled")}</span>
-            </label>
-          </div>
-        </div>
-
-        <div className="xray-editor-actions">
-          <button
-            type="submit"
-            className="btn primary"
-            disabled={creating}
-            aria-busy={creating}
-            data-action="create-mcp-server"
-          >
-            <PlusIcon />
-            <span>{tx("Sunucu ekle", "Add server")}</span>
-          </button>
-        </div>
-      </form>
-
       <section
         className="xray-card"
         aria-label={tx("Kayıtlı MCP sunucuları", "Registered MCP servers")}
       >
         <header className="xray-card-head">
-          <h2>{tx("Kayıtlı MCP sunucuları", "Registered MCP servers")}</h2>
+          <h2>{tx("Bağlantılar", "Connections")}</h2>
           <span className="xray-card-meta num">
             {formatCount(servers.length, locale)}
           </span>
@@ -695,11 +547,18 @@ export function McpServersTab({
         ) : servers.length === 0 ? (
           <p className="xray-empty">
             {tx(
-              "Henüz kayıtlı MCP sunucusu yok.",
-              "No MCP servers registered yet.",
+              "Henüz bağlantı yok. Yalnız değişiklikten sonra başka bir araçta işlem yaptırmak isterseniz gerekir.",
+              "No connections yet. You only need one to have another tool act after a change.",
             )}
           </p>
         ) : (
+          <>
+          <p className="xray-helper-text" data-mcp-default-deny-banner="true">
+            {tx(
+              "Yeni bulunan araçlar kapalı gelir. Yalnız “Salt-okuma” işaretlenenler buradan denenebilir.",
+              "Newly discovered tools start disabled. Only tools marked “Read-only” can be tested here.",
+            )}
+          </p>
           <ul className="mcp-server-list" data-mcp-servers-list="true">
             {servers.map((srv) => {
               const isEditing = editingId === srv.server_id;
@@ -1288,8 +1147,144 @@ export function McpServersTab({
               );
             })}
           </ul>
+          </>
         )}
       </section>
+
+      <Reveal label={tx("Yeni bağlantı ekle", "Add a connection")}>
+      <form
+        className="settings-form"
+        onSubmit={handleCreateServer}
+        data-mcp-create-form="true"
+      >
+        <div className="xray-field-grid">
+          <div className="xray-field">
+            <label htmlFor={addNameId}>{tx("Sunucu adı", "Server name")}</label>
+            <input
+              id={addNameId}
+              type="text"
+              className="xray-input"
+              placeholder={tx("Örn. Katalog MCP", "e.g. Catalog MCP")}
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              required
+            />
+          </div>
+
+          <div className="xray-field">
+            <label htmlFor={addUrlId}>
+              {tx("Uç nokta adresi (HTTPS)", "Endpoint URL (HTTPS)")}
+            </label>
+            <input
+              id={addUrlId}
+              type="url"
+              className="xray-input"
+              placeholder="mcp.example.com/mcp"
+              value={newUrl}
+              onChange={(e) => setNewUrl(e.target.value)}
+              required
+            />
+          </div>
+
+          <div className="xray-field">
+            <label htmlFor={addSecretId}>
+              {tx("Kimlik doğrulama anahtarı (isteğe bağlı)", "Auth secret (optional)")}
+            </label>
+            <select
+              id={addSecretId}
+              className="xray-select"
+              value={newSecretName}
+              onChange={(e) => {
+                const selected = e.target.value;
+                setNewSecretName(selected);
+                setNewPrefix(defaultPrefixForSecret(selected, mcpSecrets));
+              }}
+            >
+              <option value="">{tx("Yok (kimlik doğrulamasız)", "None")}</option>
+              {mcpSecrets.map((sec) => (
+                <option key={sec.name} value={sec.name}>
+                  {sec.name} ({sec.allowed_domains.join(", ")})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {newSecretName ? (
+            <>
+              <div className="xray-field">
+                <label htmlFor={addHeaderId}>
+                  {tx("HTTP başlık adı", "Auth header name")}
+                </label>
+                <input
+                  id={addHeaderId}
+                  type="text"
+                  className="xray-input"
+                  value={newHeaderName}
+                  onChange={(e) => setNewHeaderName(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div className="xray-field">
+                <label htmlFor={addPrefixId}>
+                  {tx("Başlık ön eki (isteğe bağlı)", "Auth prefix (optional)")}
+                </label>
+                <input
+                  id={addPrefixId}
+                  type="text"
+                  className="xray-input"
+                  placeholder="Bearer"
+                  value={newPrefix}
+                  onChange={(e) => setNewPrefix(e.target.value)}
+                />
+              </div>
+            </>
+          ) : null}
+
+          <div className="xray-field">
+            <label htmlFor={addTimeoutId}>
+              {tx("Zaman aşımı (sn, 1–60)", "Timeout (s, 1–60)")}
+            </label>
+            <input
+              id={addTimeoutId}
+              type="number"
+              min={1}
+              max={60}
+              step={1}
+              className="xray-input"
+              value={newTimeout}
+              onChange={(e) => setNewTimeout(e.target.value)}
+              required
+            />
+          </div>
+
+          <div className="xray-field xray-field--checkbox">
+            <label htmlFor={addEnabledId} className="xray-checkbox-label">
+              <input
+                id={addEnabledId}
+                type="checkbox"
+                checked={newEnabled}
+                onChange={(e) => setNewEnabled(e.target.checked)}
+              />
+              <span>{tx("Etkin", "Enabled")}</span>
+            </label>
+          </div>
+        </div>
+
+        <div className="xray-editor-actions">
+          <button
+            type="submit"
+            className="btn primary"
+            disabled={creating}
+            aria-busy={creating}
+            data-action="create-mcp-server"
+          >
+            <PlusIcon />
+            <span>{tx("Sunucu ekle", "Add server")}</span>
+          </button>
+        </div>
+      </form>
+      </Reveal>
     </div>
   );
 }

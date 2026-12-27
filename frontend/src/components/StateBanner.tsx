@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 
+import type { ProbationVerificationDTO } from "../api/sourcesClient";
 import { useLocale, type Locale } from "../i18n";
 import { sanitizeSingleLine } from "../lib/format";
 import {
@@ -24,6 +25,7 @@ import {
   RefreshIcon,
   ShieldCheckIcon,
   WifiOffIcon,
+  XIcon,
 } from "./Icons";
 
 export interface StateBannerProps {
@@ -40,6 +42,8 @@ export interface StateBannerProps {
   readonly rebaselineNotice?: string | null;
   readonly onDismissRebaselineFeedback?: () => void;
   readonly llmConfigured?: boolean;
+  /** Outcome of the newest double-check, to tell why the count did not move. */
+  readonly lastVerification?: ProbationVerificationDTO | null;
   readonly onTriggerRepair?: (sourceId: string) => void | Promise<unknown>;
   readonly isStartingRepair?: boolean;
   readonly repairError?: string | null;
@@ -295,7 +299,7 @@ function renderOperationalHealthBanner(
                       Verifying {detail.probation_verified_runs}/
                       {detail.probation_required_runs}
                     </span>{" "}
-                    finishes, it returns to Auto ($0) mode.
+                    finishes, checks run without AI ($0) again.
                   </>
                 ) : (
                   <>
@@ -309,7 +313,7 @@ function renderOperationalHealthBanner(
                       Doğrulama {detail.probation_verified_runs}/
                       {detail.probation_required_runs}
                     </span>{" "}
-                    bitince Otomatik ($0) moda geçer.
+                    bitince yeniden yapay zekâsız ($0) çalışır.
                   </>
                 )
               ) : locale === "en" ? (
@@ -321,7 +325,7 @@ function renderOperationalHealthBanner(
                     Verifying {detail.probation_verified_runs}/
                     {detail.probation_required_runs}
                   </span>{" "}
-                  finishes, it returns to Auto ($0) mode.
+                  finishes, checks run without AI ($0) again.
                 </>
               ) : (
                 <>
@@ -331,7 +335,7 @@ function renderOperationalHealthBanner(
                     Doğrulama {detail.probation_verified_runs}/
                     {detail.probation_required_runs}
                   </span>{" "}
-                  bitince Otomatik ($0) moda geçer.
+                  bitince yeniden yapay zekâsız ($0) çalışır.
                 </>
               )}
             </p>
@@ -469,8 +473,8 @@ function renderOperationalHealthBanner(
                     ? "Automatic repair attempts failed; you can retry or re-inspect the source."
                     : "Otomatik onarım denemeleri başarısız oldu; yeniden deneyebilir veya kaynağı yeniden inceleyebilirsiniz."
                   : locale === "en"
-                    ? "Once the page returns to its expected structure, the next check will restore Healthy."
-                    : "Sayfa beklenen yapıya döndüğünde bir sonraki kontrol kaynağı yeniden Sağlıklı yapar."}
+                    ? "Once the page returns to its expected structure, the next check will restore Healthy. Automatic checks go on, at most hourly."
+                    : "Sayfa beklenen yapıya döndüğünde bir sonraki kontrol kaynağı yeniden Sağlıklı yapar. Otomatik kontrol en çok saatte bir sürüyor."}
               </p>
               {healthErrorDetail !== null ? (
                 <code className="state-banner-detail">{healthErrorDetail}</code>
@@ -513,8 +517,8 @@ function renderOperationalHealthBanner(
                   ? "Automatic repair attempts failed; you can retry or re-inspect the source."
                   : "Otomatik onarım denemeleri başarısız oldu; yeniden deneyebilir veya kaynağı yeniden inceleyebilirsiniz."
                 : locale === "en"
-                  ? "Once the page returns to its expected structure, the next check will restore Healthy."
-                  : "Sayfa beklenen yapıya döndüğünde bir sonraki kontrol kaynağı yeniden Sağlıklı yapar."}
+                  ? "Once the page returns to its expected structure, the next check will restore Healthy. Automatic checks go on, at most hourly."
+                  : "Sayfa beklenen yapıya döndüğünde bir sonraki kontrol kaynağı yeniden Sağlıklı yapar. Otomatik kontrol en çok saatte bir sürüyor."}
             </p>
             {healthErrorDetail !== null ? (
               <code className="state-banner-detail">{healthErrorDetail}</code>
@@ -528,6 +532,31 @@ function renderOperationalHealthBanner(
     }
 
     case "suspect": {
+      if (/^empty_held\b/.test(detail.last_error_message ?? "")) {
+        return (
+          <div
+            key="empty-held"
+            className="state-banner state-banner--warn"
+            role="status"
+            aria-live="polite"
+            data-banner="empty-held"
+          >
+            <AlertTriangleIcon />
+            <div className="state-banner-body">
+              <p>
+                <strong>
+                  {locale === "en"
+                    ? "The page came back empty."
+                    : "Sayfa boş geldi."}
+                </strong>{" "}
+                {locale === "en"
+                  ? "Your records are kept. If the page stays empty for at least an hour and three checks, they are marked as removed."
+                  : "Kayıtlarınız duruyor. Sayfa en az bir saat ve üç kontrol boyunca boş kalırsa kaldırılmış sayılırlar."}
+              </p>
+            </div>
+          </div>
+        );
+      }
       if (detail.health_state !== "suspect") {
         return (
           <div
@@ -636,6 +665,7 @@ export function StateBanner({
   rebaselineNotice = null,
   onDismissRebaselineFeedback,
   llmConfigured = false,
+  lastVerification = null,
   onTriggerRepair,
   isStartingRepair = false,
   repairError = null,
@@ -697,6 +727,26 @@ export function StateBanner({
         }
       : null;
 
+  const verificationNote =
+    lastVerification === null
+      ? null
+      : lastVerification.outcome === "inconclusive"
+        ? /unavailable|not configured/i.test(lastVerification.detail)
+          ? tx(
+              "Son doğrulamada yapay zekâ modeli yanıt vermedi; sonraki kontrolde yeniden denenecek.",
+              "The AI model did not answer during the last verification; it is tried again on the next check.",
+            )
+          : tx(
+              "Son doğrulama kesin sonuç vermedi; sonraki kontrolde yeniden denenecek.",
+              "The last verification was not conclusive; it is tried again on the next check.",
+            )
+        : lastVerification.outcome === "verified" && detail.probation_verified_runs > 0
+          ? tx(
+              "Sayım, sayfadaki liste değiştiğinde ilerler.",
+              "The count moves on when the list on the page changes.",
+            )
+          : null;
+
   const banners: ReactNode[] = [];
 
   if (operationalState.isSseDisconnected) {
@@ -754,10 +804,12 @@ export function StateBanner({
           <div className="state-banner-actions">
             <button
               type="button"
-              className="btn quiet"
+              className="icon-button"
+              aria-label={dismissLabel}
+              title={dismissLabel}
               onClick={onDismissRepairFeedback}
             >
-              {dismissLabel}
+              <XIcon />
             </button>
           </div>
         ) : null}
@@ -783,10 +835,12 @@ export function StateBanner({
           <div className="state-banner-actions">
             <button
               type="button"
-              className="btn quiet"
+              className="icon-button"
+              aria-label={dismissLabel}
+              title={dismissLabel}
               onClick={onDismissRepairFeedback}
             >
-              {dismissLabel}
+              <XIcon />
             </button>
           </div>
         ) : null}
@@ -811,10 +865,12 @@ export function StateBanner({
           <div className="state-banner-actions">
             <button
               type="button"
-              className="btn quiet"
+              className="icon-button"
+              aria-label={dismissLabel}
+              title={dismissLabel}
               onClick={onDismissRebaselineFeedback}
             >
-              {dismissLabel}
+              <XIcon />
             </button>
           </div>
         ) : null}
@@ -840,10 +896,12 @@ export function StateBanner({
           <div className="state-banner-actions">
             <button
               type="button"
-              className="btn quiet"
+              className="icon-button"
+              aria-label={dismissLabel}
+              title={dismissLabel}
               onClick={onDismissRebaselineFeedback}
             >
-              {dismissLabel}
+              <XIcon />
             </button>
           </div>
         ) : null}
@@ -1006,29 +1064,21 @@ export function StateBanner({
       >
         <ShieldCheckIcon />
         <div className="state-banner-body">
-          <p>
-            {locale === "en" ? (
-              <>
-                <strong className="num">
-                  Verifying {detail.probation_verified_runs}/
-                  {detail.probation_required_runs}:
-                </strong>{" "}
-                Independent verification in progress. Once two distinct record
-                sets are verified, this source moves to zero-LLM Auto ($0) mode;
-                unchanged checks use no LLM calls.
-              </>
-            ) : (
-              <>
-                <strong className="num">
-                  Doğrulama {detail.probation_verified_runs}/
-                  {detail.probation_required_runs}:
-                </strong>{" "}
-                Bağımsız doğrulama aşamasında. İki farklı kayıt kümesi
-                doğrulandığında kaynak sıfır LLM maliyetiyle otomatik ($0) moda
-                geçer; değişiklik olmayan kontrollerde LLM çağrılmaz.
-              </>
-            )}
-          </p>
+          <details className="quiet-details">
+            <summary className="num">
+              {tx("Doğrulama", "Verifying")} {detail.probation_verified_runs}/
+              {detail.probation_required_runs}
+            </summary>
+            <p>
+              {tx(
+                "FarenAI bu sayfayı doğru okuduğundan emin oluyor. İki farklı listeden sonra kontroller yapay zekâ kullanmadan, ücretsiz sürer.",
+                "FarenAI is still making sure it reads this page correctly. After two different lists, checks run without AI and cost nothing.",
+              )}
+            </p>
+            {verificationNote !== null ? (
+              <p data-verification-note="true">{verificationNote}</p>
+            ) : null}
+          </details>
         </div>
       </div>,
     );
@@ -1052,10 +1102,12 @@ export function StateBanner({
           <div className="state-banner-actions">
             <button
               type="button"
-              className="btn quiet"
+              className="icon-button"
+              aria-label={dismissLabel}
+              title={dismissLabel}
               onClick={onDismissNotice}
             >
-              {dismissLabel}
+              <XIcon />
             </button>
           </div>
         ) : null}

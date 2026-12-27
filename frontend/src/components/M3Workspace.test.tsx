@@ -388,6 +388,8 @@ describe("FeedbackControls", () => {
     expect(onSubmit).not.toHaveBeenCalled();
 
     // Editing and saving the optional note calls onSubmit with active vote
+    expect(screen.queryByPlaceholderText("Kısa not (isteğe bağlı)…")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "İlk not" }));
     const noteInput = screen.getByPlaceholderText("Kısa not (isteğe bağlı)…");
     expect(noteInput).toHaveValue("İlk not");
     fireEvent.change(noteInput, { target: { value: "  Çok önemli burs  " } });
@@ -414,7 +416,10 @@ describe("FeedbackControls", () => {
     });
 
     // Clearing note submits note: null
-    fireEvent.change(noteInput, { target: { value: "   " } });
+    fireEvent.click(document.querySelector(".feedback-note-open")!);
+    fireEvent.change(screen.getByPlaceholderText("Kısa not (isteğe bağlı)…"), {
+      target: { value: "   " },
+    });
     fireEvent.click(screen.getByRole("button", { name: "Kaydet" }));
     expect(onSubmit).toHaveBeenLastCalledWith({
       source_id: "src_burs",
@@ -442,10 +447,7 @@ describe("FeedbackControls", () => {
 
     expect(screen.getByRole("button", { name: "İlgili" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "İlgisiz" })).toBeDisabled();
-    expect(
-      screen.getByPlaceholderText("Kısa not (isteğe bağlı)…"),
-    ).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Kaydet" })).toBeDisabled();
+    expect(document.querySelector(".feedback-note-open")).toBeDisabled();
   });
 
   it("syncs noteDraft across recordKey switches and external feedback.note updates, and rejects notes over 280 chars", () => {
@@ -466,6 +468,7 @@ describe("FeedbackControls", () => {
       />,
     );
 
+    fireEvent.click(document.querySelector(".feedback-note-open")!);
     const input = screen.getByPlaceholderText("Kısa not (isteğe bağlı)…");
     expect(input).toHaveValue("Birinci kayıt notu");
 
@@ -656,7 +659,7 @@ describe("BriefCard", () => {
     assertCleanUiHygiene(container);
   });
 
-  it("treats undefined source_id on radar briefs identically to null for heading and source chips", () => {
+  it("treats undefined source_id on group briefs identically to null for heading and source chips", () => {
     const radarBrief = makeBrief({
       radar_id: "rad_burs",
       source_ids: ["src_burs", "src_burs"],
@@ -671,7 +674,7 @@ describe("BriefCard", () => {
       />,
     );
 
-    expect(screen.getByText("Radar Özeti")).toBeInTheDocument();
+    expect(screen.getByText("Grup Özeti")).toBeInTheDocument();
     expect(
       screen.getAllByText("Üniversite Burs Duyuruları").length,
     ).toBeGreaterThanOrEqual(1);
@@ -730,12 +733,21 @@ describe("AlertsPanel", () => {
     );
 
     expect(
-      screen.getByRole("heading", { level: 1, name: "Web Uyarıları" }),
+      screen.getByRole("heading", { level: 1, name: "Uyarılar" }),
     ).toBeInTheDocument();
     expect(screen.getByText("2 okunmamış")).toBeInTheDocument();
     expect(screen.getByText("Yüksek")).toBeInTheDocument();
     expect(screen.getByText("Düşük")).toBeInTheDocument();
     expect(screen.getByText("Doğrulama 1/2")).toBeInTheDocument();
+
+    // Closed rows show no links; the second one has nothing safe to show even when open
+    const openers = container.querySelectorAll<HTMLElement>(".row-opener");
+    expect(screen.queryByRole("link")).toBeNull();
+    fireEvent.click(openers[1]!);
+    expect(screen.queryByRole("link")).toBeNull();
+    fireEvent.click(openers[0]!);
+    expect(openers[0]).toHaveAttribute("aria-expanded", "true");
+    expect(openers[1]).toHaveAttribute("aria-expanded", "false");
 
     // Only safe https:// link rendered as <a>; javascript: and data: links omitted
     const links = screen.getAllByRole("link");
@@ -770,7 +782,7 @@ describe("AlertsPanel", () => {
     expect(onFilterChange).toHaveBeenCalledWith({ unreadOnly: true });
 
     // Radar filter select
-    const radarSelect = screen.getByLabelText("Radar filtresi");
+    const radarSelect = screen.getByLabelText("Grup filtresi");
     fireEvent.change(radarSelect, { target: { value: "rad_burs" } });
     expect(onFilterChange).toHaveBeenCalledWith({ radarId: "rad_burs" });
 
@@ -908,9 +920,11 @@ describe("AlertsPanel", () => {
     const cards = screen.getAllByRole("listitem");
     const firstBtn = within(cards[0] as HTMLElement).getByRole("button", {
       name: "Okundu",
+      hidden: true,
     });
     const secondBtn = within(cards[1] as HTMLElement).getByRole("button", {
       name: "Okundu",
+      hidden: true,
     });
 
     // Click alert 1 -> disabled + aria-busy="true", even when parent flips global isMutating=true
@@ -954,7 +968,7 @@ describe("AlertsPanel", () => {
 });
 
 describe("ScheduleBar", () => {
-  it("updates schedule_enabled, interval, notify_on_gone, and radar membership (including detach to null)", () => {
+  it("updates schedule_enabled, interval, notify_on_gone, and group membership (including detach to null)", () => {
     const onUpdateSchedule = vi.fn();
     const radars = [
       makeRadarSummary({ radar_id: "rad_burs", name: "Burs Radarı" }),
@@ -1014,7 +1028,7 @@ describe("ScheduleBar", () => {
     });
 
     // Detach from radar -> radar_id: null
-    const radarSelect = screen.getByLabelText("Radar");
+    const radarSelect = screen.getByLabelText("Group");
     fireEvent.change(radarSelect, { target: { value: "" } });
     expect(onUpdateSchedule).toHaveBeenCalledWith("src_burs", {
       radar_id: null,
@@ -1029,10 +1043,10 @@ describe("ScheduleBar", () => {
     assertCleanUiHygiene(container);
   });
 
-  it("shows Duraklatıldı for paused parent Radar, Dikkat gerekiyor for needs_attention, and error alert", () => {
+  it("shows Duraklatıldı for paused parent Grup, Dikkat gerekiyor for needs_attention, and error alert", () => {
     const pausedRadar = makeRadarSummary({
       radar_id: "rad_paused",
-      name: "Duraklatılmış Radar",
+      name: "Duraklatılmış Grup",
       status: "paused",
     });
 
@@ -1043,7 +1057,7 @@ describe("ScheduleBar", () => {
           radar_id: "rad_paused",
         })}
         radars={[pausedRadar]}
-        error="İlgili radarda toplu kontrol sürerken radar üyeliği değiştirilemez"
+        error="İlgili grupta toplu kontrol sürerken grup üyeliği değiştirilemez"
         onUpdateSchedule={vi.fn()}
         now={FIXED_NOW}
       />,
@@ -1051,7 +1065,7 @@ describe("ScheduleBar", () => {
 
     expect(screen.getByText("Duraklatıldı")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "İlgili radarda toplu kontrol sürerken radar üyeliği değiştirilemez",
+      "İlgili grupta toplu kontrol sürerken grup üyeliği değiştirilemez",
     );
     assertCleanUiHygiene(container);
 
@@ -1068,14 +1082,14 @@ describe("ScheduleBar", () => {
       />,
     );
 
-    expect(screen.getByText("Dikkat gerekiyor")).toBeInTheDocument();
+    expect(screen.getByText(/^İlgilenmeniz gerekiyor/)).toBeInTheDocument();
     assertCleanUiHygiene(container);
   });
 
-  it("starts default presets at 300s, preserves custom 60s interval, handles exploring state and enabled=false parent radar", () => {
+  it("starts default presets at 300s, preserves custom 60s interval, handles exploring state and enabled=false parent group", () => {
     const disabledRadar = makeRadarSummary({
       radar_id: "rad_disabled",
-      name: "Devre Dışı Radar",
+      name: "Devre Dışı Grup",
       status: "active",
       enabled: false,
     });
@@ -1130,8 +1144,13 @@ describe("ScheduleBar", () => {
   });
 });
 
+const pickAction = (name: string): void => {
+  fireEvent.click(screen.getByRole("button", { name: "Diğer işlemler" }));
+  fireEvent.click(screen.getByRole("button", { name }));
+};
+
 describe("RadarWorkspace", () => {
-  it("validates and submits Create Radar form with member source checkboxes", async () => {
+  it("validates and submits Create Group form with member source checkboxes", async () => {
     const onCreate = vi.fn().mockResolvedValue(makeRadarDetail());
     const onCancel = vi.fn();
 
@@ -1156,14 +1175,14 @@ describe("RadarWorkspace", () => {
     );
 
     // Empty name triggers validation error
-    fireEvent.click(screen.getByRole("button", { name: "Radarı oluştur" }));
+    fireEvent.click(screen.getByRole("button", { name: "Grubu oluştur" }));
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "Radar adı boş bırakılamaz.",
+      "Grup adı boş bırakılamaz.",
     );
     expect(onCreate).not.toHaveBeenCalled();
 
     // Fill name, description, and check both sources
-    fireEvent.change(screen.getByLabelText("Radar adı"), {
+    fireEvent.change(screen.getByLabelText("Grup adı"), {
       target: { value: "  Akademik Burslar  " },
     });
     fireEvent.change(screen.getByLabelText("Kısa açıklama (isteğe bağlı)"), {
@@ -1172,7 +1191,7 @@ describe("RadarWorkspace", () => {
     fireEvent.click(screen.getByLabelText("Üniversite Burs Duyuruları"));
     fireEvent.click(screen.getByLabelText("TÜBİTAK Destek Çağrıları"));
 
-    fireEvent.click(screen.getByRole("button", { name: "Radarı oluştur" }));
+    fireEvent.click(screen.getByRole("button", { name: "Grubu oluştur" }));
 
     await waitFor(() => {
       expect(onCreate).toHaveBeenCalledWith({
@@ -1231,23 +1250,12 @@ describe("RadarWorkspace", () => {
     expect(onTriggerRun).toHaveBeenCalledWith("rad_burs");
 
     // Pause toggle
-    fireEvent.click(screen.getByRole("button", { name: "Duraklat" }));
+    pickAction("Duraklat");
     expect(onUpdate).toHaveBeenCalledWith("rad_burs", { status: "paused" });
-
-    // Member source click (scoped to Bağlı Kaynaklar section)
-    const membersRegion = screen.getByRole("region", {
-      name: "Bağlı Kaynaklar",
-    });
-    fireEvent.click(
-      within(membersRegion).getByRole("button", {
-        name: /TÜBİTAK Destek Çağrıları/,
-      }),
-    );
-    expect(onSelectSource).toHaveBeenCalledWith("src_tubitak");
 
     // Recent BriefCard rendered with multi-source chip click and FeedbackControls
     const briefsRegion = screen.getByRole("region", {
-      name: "Radar Özetleri",
+      name: "Grup Özetleri",
     });
     expect(
       within(briefsRegion).getByText(
@@ -1262,8 +1270,8 @@ describe("RadarWorkspace", () => {
     expect(onSelectSource).toHaveBeenLastCalledWith("src_burs");
 
     // Inline Edit flow
-    fireEvent.click(screen.getByRole("button", { name: "Düzenle" }));
-    fireEvent.change(screen.getByLabelText("Radar adı"), {
+    pickAction("Düzenle");
+    fireEvent.change(screen.getByLabelText("Grup adı"), {
       target: { value: "Güncel Burs Radarı" },
     });
     fireEvent.click(screen.getByLabelText("YÖK Duyuruları"));
@@ -1279,26 +1287,26 @@ describe("RadarWorkspace", () => {
     });
 
     // Two-step D3 Delete confirmation
-    fireEvent.click(screen.getByRole("button", { name: "Sil" }));
+    pickAction("Sil");
     expect(onDelete).not.toHaveBeenCalled();
 
     const confirmRegion = screen.getByRole("region", {
-      name: "Radar silme onayı",
+      name: "Grup silme onayı",
     });
     expect(confirmRegion).toHaveTextContent(
-      "Bu radar ve radara bağlı özetler ile uyarılar silinir. Bağlı kaynaklar ve kayıtlar korunur, yalnızca bağımsız kaynak hâline gelir.",
+      "Bu grup ve gruba bağlı özetler ile uyarılar silinir. Bağlı kaynaklar ve kayıtlar korunur, yalnızca bağımsız kaynak hâline gelir.",
     );
 
     // Cancel step 2 keeps radar intact
     fireEvent.click(within(confirmRegion).getByRole("button", { name: "Vazgeç" }));
     expect(onDelete).not.toHaveBeenCalled();
     expect(
-      screen.queryByRole("region", { name: "Radar silme onayı" }),
+      screen.queryByRole("region", { name: "Grup silme onayı" }),
     ).not.toBeInTheDocument();
 
     // Confirm step 2 calls onDelete
-    fireEvent.click(screen.getByRole("button", { name: "Sil" }));
-    fireEvent.click(screen.getByRole("button", { name: "Radarı sil" }));
+    pickAction("Sil");
+    fireEvent.click(screen.getByRole("button", { name: "Grubu sil" }));
     await waitFor(() => {
       expect(onDelete).toHaveBeenCalledWith("rad_burs");
     });
@@ -1329,22 +1337,22 @@ describe("RadarWorkspace", () => {
     expect(
       screen.getByRole("button", { name: "Kontrol sürüyor…" }),
     ).toBeDisabled();
+    expect(screen.getByText(/Bu gruba henüz kaynak bağlanmadı/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Diğer işlemler" }));
     expect(screen.getByRole("button", { name: "Devam et" })).toBeDisabled();
-    expect(
-      screen.getByText(/Bu radar için henüz değişiklik özeti yok.*\$0/),
-    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Diğer işlemler" }));
 
     // Opening inline edit while batch_running disables Kaydet with calm notice
-    fireEvent.click(screen.getByRole("button", { name: "Düzenle" }));
+    pickAction("Düzenle");
     expect(screen.getByRole("button", { name: "Kaydet" })).toBeDisabled();
     expect(
-      screen.getByText("Toplu kontrol sürerken radar ayarları değiştirilemez."),
+      screen.getByText("Toplu kontrol sürerken grup ayarları değiştirilemez."),
     ).toBeInTheDocument();
 
     assertCleanUiHygiene(container);
   });
 
-  it("resumes a paused Radar when not batch_running", () => {
+  it("resumes a paused Group when not batch_running", () => {
     const onUpdate = vi.fn();
 
     render(
@@ -1364,7 +1372,7 @@ describe("RadarWorkspace", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Devam et" }));
+    pickAction("Devam et");
     expect(onUpdate).toHaveBeenCalledWith("rad_burs", { status: "active" });
   });
 
@@ -1383,13 +1391,13 @@ describe("RadarWorkspace", () => {
 
     const radarA = makeRadarDetail({
       radar_id: "rad_a",
-      name: "Radar A",
+      name: "Group A",
       status: "active",
       enabled: true,
     });
     const radarB = makeRadarDetail({
       radar_id: "rad_b",
-      name: "Radar B",
+      name: "Group B",
       status: "active",
       enabled: false,
       sources: [],
@@ -1410,9 +1418,9 @@ describe("RadarWorkspace", () => {
     );
 
     // Open edit mode on Radar A and start an in-flight update (also tests double-submit guard)
-    fireEvent.click(screen.getByRole("button", { name: "Düzenle" }));
-    fireEvent.change(screen.getByLabelText("Radar adı"), {
-      target: { value: "Radar A Yeni" },
+    pickAction("Düzenle");
+    fireEvent.change(screen.getByLabelText("Grup adı"), {
+      target: { value: "Grup A Yeni" },
     });
     const saveBtnA = screen.getByRole("button", { name: "Kaydet" });
     fireEvent.click(saveBtnA);
@@ -1435,24 +1443,26 @@ describe("RadarWorkspace", () => {
     );
 
     // Edit form is immediately closed on Radar B, and enabled=false shows Duraklatıldı + Devam et
-    expect(screen.queryByLabelText("Radar adı")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Grup adı")).not.toBeInTheDocument();
     expect(screen.getByText("Duraklatıldı")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Diğer işlemler" }));
     expect(screen.getByRole("button", { name: "Devam et" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Diğer işlemler" }));
 
     // Open edit mode on Radar B, then resolve Radar A's stale in-flight update
-    fireEvent.click(screen.getByRole("button", { name: "Düzenle" }));
-    expect(screen.getByLabelText("Radar adı")).toHaveValue("Radar B");
+    pickAction("Düzenle");
+    expect(screen.getByLabelText("Grup adı")).toHaveValue("Group B");
 
     resolveRadarAUpdate(radarA);
     await Promise.resolve();
 
     // Radar B's edit form MUST remain open and unaffected by Radar A's late settlement
-    expect(screen.getByLabelText("Radar adı")).toHaveValue("Radar B");
+    expect(screen.getByLabelText("Grup adı")).toHaveValue("Group B");
 
     // Open delete confirm on Radar B and switch back to Radar A -> delete confirm resets synchronously
-    fireEvent.click(screen.getByRole("button", { name: "Sil" }));
+    pickAction("Sil");
     expect(
-      screen.getByRole("region", { name: "Radar silme onayı" }),
+      screen.getByRole("region", { name: "Grup silme onayı" }),
     ).toBeInTheDocument();
 
     rerender(
@@ -1468,7 +1478,7 @@ describe("RadarWorkspace", () => {
       />,
     );
     expect(
-      screen.queryByRole("region", { name: "Radar silme onayı" }),
+      screen.queryByRole("region", { name: "Grup silme onayı" }),
     ).not.toBeInTheDocument();
   });
 

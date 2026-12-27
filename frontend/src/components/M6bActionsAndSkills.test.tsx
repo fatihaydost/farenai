@@ -78,7 +78,7 @@ function makeSkill(overrides: Partial<SkillDTO> = {}): SkillDTO {
 const SAMPLE_RADARS: readonly RadarSummaryDTO[] = [
   {
     radar_id: "rad_1",
-    name: "Grants Radar",
+    name: "Grants Group",
     description: "Scholarships & grants",
     status: "active",
     enabled: true,
@@ -91,7 +91,7 @@ const SAMPLE_RADARS: readonly RadarSummaryDTO[] = [
   },
 ];
 
-describe("M6b HITL Action Approval Queue & User-Defined Skills", () => {
+describe("M6b HITL Approvals & User-Defined Skills", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
@@ -144,9 +144,7 @@ describe("M6b HITL Action Approval Queue & User-Defined Skills", () => {
         screen.getByText("Add scholarship deadline reminder"),
       ).toBeInTheDocument();
     });
-    expect(
-      document.querySelector('[data-actions-hitl-banner="true"]'),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/Nothing runs until you approve it/)).toBeInTheDocument();
     expect(onCount).toHaveBeenCalledWith(1);
 
     // Edit JSON arguments + decision note
@@ -173,7 +171,7 @@ describe("M6b HITL Action Approval Queue & User-Defined Skills", () => {
     });
 
     // Switch deterministically to Executed filter -> shows executed + originally proposed args + result preview
-    fireEvent.click(screen.getByRole("button", { name: /^Executed$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Done$/i }));
     await waitFor(() => {
       expect(screen.getByText("Created task Edited Task")).toBeInTheDocument();
     });
@@ -332,7 +330,7 @@ describe("M6b HITL Action Approval Queue & User-Defined Skills", () => {
     const skillCard = document.querySelector(
       '[data-skill-slug="scholarship-priority"]',
     ) as HTMLElement;
-    expect(within(skillCard).getByText("Grants Radar")).toBeInTheDocument();
+    expect(within(skillCard).getByText("Grants Group")).toBeInTheDocument();
 
     // Auto-slug transliteration from Turkish name
     const nameInput = screen.getByLabelText(/Yetenek adı/i) as HTMLInputElement;
@@ -400,7 +398,7 @@ describe("M6b HITL Action Approval Queue & User-Defined Skills", () => {
       </LocaleProvider>,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /^Executed$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Done$/i }));
     await waitFor(() => {
       expect(screen.getByText(/^Executed arguments$/i)).toBeInTheDocument();
     });

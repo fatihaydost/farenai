@@ -21,6 +21,7 @@ M1RunOutcome = Literal[
     "count_ok",
     "repair_exhausted",
     "empty_streak",
+    "empty_held",
 ]
 HealthRunOutcome = M1RunOutcome
 
@@ -97,6 +98,8 @@ def compute_next_health(
       suspect count, and sets ``emit_escalation_event = (current_state != "needs_attention")``
       so repeated broken runs never flood incidents.
     - ``empty_streak``: same escalation for a once-populated source that stayed empty too long.
+    - ``empty_held``: an empty page that is not believed yet; lands in ``"suspect"`` and never
+      escalates (records stay until the emptiness is confirmed).
     - ``extract_error`` or ``low_record_suspect``: increments the consecutive suspect count;
       if ``current_state == "needs_attention"`` or ``next_count >= suspect_escalation_threshold``,
       lands in ``"needs_attention"`` with
@@ -191,6 +194,16 @@ def compute_next_health(
             next_consecutive_suspect=next_count,
             emit_escalation_event=escalated,
             reason=reason,
+        )
+
+    if outcome == "empty_held":
+        sticky = current_state in ("needs_attention", "confirmed_drift", "repairing")
+        return _build_transition(
+            previous_state=current_state,
+            next_state=current_state if sticky else "suspect",
+            next_consecutive_suspect=next_count,
+            emit_escalation_event=False,
+            reason=f"empty_held_{next_count}",
         )
 
     # C5(e): confirmed_drift and repairing MUST NOT accidentally regress to suspect.

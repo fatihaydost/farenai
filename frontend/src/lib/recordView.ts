@@ -34,6 +34,16 @@ const KNOWN_FIELD_LABELS: Record<Locale, Readonly<Record<string, string>>> = {
     deadline: "Son başvuru",
     stipend: "Tutar",
     url: "Bağlantı",
+    score: "Puan",
+    date: "Tarih",
+    time: "Saat",
+    price: "Fiyat",
+    author: "Yazar",
+    category: "Kategori",
+    location: "Konum",
+    description: "Açıklama",
+    summary: "Özet",
+    status: "Durum",
   },
   en: {
     id: "ID",
@@ -211,7 +221,13 @@ export function getFieldLabel(
   } else {
     if (
       typeof fieldOrName.label === "string" &&
-      fieldOrName.label.trim().length > 0
+      fieldOrName.label.trim().length > 0 &&
+      // "Score" for `score` is the field name again, not a label someone chose.
+      !(
+        KNOWN_FIELD_LABELS[locale][fieldOrName.name] !== undefined &&
+        fieldOrName.label.trim().toLowerCase() ===
+          fieldOrName.name.replace(/[_-]+/g, " ").toLowerCase()
+      )
     ) {
       return fieldOrName.label.trim();
     }
@@ -234,6 +250,7 @@ export function getFieldLabel(
 }
 
 /** Comma-list style fields (tags, categories) make poor row titles; prefer the record key. */
+const NAME_LIKE_FIELD_NAME = /(?:^|_)(?:name|title|ad|adi|isim|baslik)$/i;
 const LIST_LIKE_FIELD_NAME =
   /^(?:tags?|labels?|categor(?:y|ies)|keywords?|topics?|etiket(?:ler)?|kategori(?:ler)?)$/i;
 
@@ -259,6 +276,15 @@ export function deriveTableColumns(
   const keySet = new Set(recordKey);
   const trackedFields = schema.fields.filter((field) => field.track_changes);
 
+  const keyTexts = trackedFields.filter(
+    (field) =>
+      field.type === "str" && keySet.has(field.name) && !LIST_LIKE_FIELD_NAME.test(field.name),
+  );
+  // Records known by their name ("exam_name") are titled by it, not by the next text beside it.
+  const keyName = keyTexts.find((field) => NAME_LIKE_FIELD_NAME.test(field.name)) ?? null;
+  // A key made of several fields ("name date") reads badly as a title; its text part reads well.
+  const keyTitle = keyName ?? (keySet.size > 1 ? (keyTexts[0] ?? null) : null);
+
   const titleField =
     trackedFields.find(
       (field) =>
@@ -266,6 +292,7 @@ export function deriveTableColumns(
         field.type !== "url" &&
         !keySet.has(field.name),
     ) ??
+    keyName ??
     trackedFields.find(
       (field) =>
         field.type === "str" &&
@@ -275,7 +302,7 @@ export function deriveTableColumns(
     trackedFields.find(
       (field) => field.name === "title" && field.type !== "url",
     ) ??
-    null;
+    keyTitle;
 
   const urlField =
     trackedFields.find(
@@ -286,8 +313,10 @@ export function deriveTableColumns(
 
   const columns: TableColumn[] = [];
   for (const field of trackedFields) {
+    // Once the key's text is the title, its other parts have no other place to be read.
+    const saidByKey = keySet.has(field.name) && (keyTitle === null || titleField !== keyTitle);
     if (
-      keySet.has(field.name) ||
+      saidByKey ||
       field.name === titleField?.name ||
       field.name === urlField?.name
     ) {
@@ -329,6 +358,12 @@ export function getRecordTitle(
   }
 
   return record.record_key;
+}
+
+/** A key that starts with the title says nothing new; pages differ in how they space the same words. */
+export function keyRepeatsTitle(recordKey: string, title: string): boolean {
+  const plain = (text: string): string => text.replace(/\s+/g, " ").trim();
+  return plain(recordKey).startsWith(plain(title));
 }
 
 /**
@@ -757,6 +792,12 @@ function recordMatchesQuery(
   return false;
 }
 
+function isFreshlyGone(record: RecordDTO, diffs: LatestRunDiffs): boolean {
+  return (
+    diffs.isFromLatestRun && diffs.byRecordKey[record.record_key]?.kind === "gone"
+  );
+}
+
 /**
  * Filters records by mode ("all" | "changed" | "gone") and Turkish case-insensitive search.
  * Under C1, "changed" returns [] whenever latestRunDiffs.isFromLatestRun is false.
@@ -781,6 +822,10 @@ export function filterRecords(
       if (diff === undefined || (diff.kind !== "new" && diff.kind !== "changed")) {
         return false;
       }
+    } else if (record.status === "gone" && !isFreshlyGone(record, latestRunDiffs)) {
+      // "All" means what is on the page now. Records that left in an earlier check stay
+      // reachable through the "gone" filter instead of mixing with current ones.
+      return false;
     }
 
     if (normalizedQuery.length === 0) {
@@ -1117,7 +1162,7 @@ export type GraduationBadgeSource = Pick<
 
 /**
  * Derives localized graduation badge labels per M2c D1 & strict D2:
- * "Otomatik ($0)" / "Auto ($0)" is shown ONLY when graduation_state === "scripted" AND extractor_kind === "code".
+ * "Yapay zekâsız ($0)" / "No AI ($0)" is shown ONLY when graduation_state === "scripted" AND extractor_kind === "code".
  */
 export function getGraduationBadgeLabelTr(
   source: GraduationBadgeSource,
@@ -1128,7 +1173,7 @@ export function getGraduationBadgeLabelTr(
       return `${tx("Doğrulama", "Verifying", locale)} ${source.probation_verified_runs}/${source.probation_required_runs}`;
     case "scripted":
       return source.extractor_kind === "code"
-        ? tx("Otomatik ($0)", "Auto ($0)", locale)
+        ? tx("Yapay zekâsız ($0)", "No AI ($0)", locale)
         : null;
     case "exploring": {
       if (source.latest_explore_state === "running") {
@@ -1334,8 +1379,8 @@ export function localizeApiErrorDetailTr(
   if (normalized.length > 0) {
     if (/radar batch run is already in progress/i.test(normalized)) {
       return tx(
-        "Bu radar için kontrol zaten sürüyor.",
-        "A check is already running for this radar.",
+        "Bu grup için kontrol zaten sürüyor.",
+        "A check is already running for this group.",
         locale,
       );
     }
@@ -1345,8 +1390,8 @@ export function localizeApiErrorDetailTr(
       )
     ) {
       return tx(
-        "Toplu kontrol sürerken radar düzenlenemez.",
-        "Cannot edit this radar while a batch check is running.",
+        "Toplu kontrol sürerken grup düzenlenemez.",
+        "Cannot edit this group while a batch check is running.",
         locale,
       );
     }
@@ -1356,8 +1401,8 @@ export function localizeApiErrorDetailTr(
       )
     ) {
       return tx(
-        "Toplu kontrol sürerken radar silinemez.",
-        "Cannot delete this radar while a batch check is running.",
+        "Toplu kontrol sürerken grup silinemez.",
+        "Cannot delete this group while a batch check is running.",
         locale,
       );
     }
@@ -1367,8 +1412,8 @@ export function localizeApiErrorDetailTr(
       )
     ) {
       return tx(
-        "İlgili radarda toplu kontrol sürerken kaynak üyeliği değiştirilemez.",
-        "Cannot change source membership while the radar has an active check.",
+        "İlgili grupta toplu kontrol sürerken kaynak üyeliği değiştirilemez.",
+        "Cannot change source membership while the group has an active check.",
         locale,
       );
     }
@@ -1391,7 +1436,7 @@ export function localizeApiErrorDetailTr(
       );
     }
     if (/radar not found/i.test(normalized)) {
-      return tx("Seçili radar bulunamadı.", "Selected radar was not found.", locale);
+      return tx("Seçili grup bulunamadı.", "Selected group was not found.", locale);
     }
     if (/source not found/i.test(normalized)) {
       return tx(
@@ -1766,6 +1811,21 @@ export function formatXRayErrorMessage(
   );
 
   if (normalized.length > 0) {
+    if (/dry-run failed with status=/i.test(normalized)) {
+      return tx(
+        "Kod çalışırken hata verdi; değişiklik kaydedilmedi. Hatanın satırını görmek için “Test et”e basın.",
+        "The code failed while running, so nothing was saved. Choose “Dry-run test” to see the failing line.",
+        locale,
+      );
+    }
+    const few = /too_few_records: extracted (\d+), at least (\d+) expected/i.exec(normalized);
+    if (few !== null) {
+      return tx(
+        `Kod ${few[1]} kayıt buldu; en az ${few[2]} kayıt bekleniyor. Değişiklik kaydedilmedi.`,
+        `The code found ${few[1]} records; at least ${few[2]} are expected. Nothing was saved.`,
+        locale,
+      );
+    }
     if (/schema.*locked|record_schema.*immutable|record_key.*immutable|incompatible.*schema/i.test(normalized)) {
       return tx(
         "Şema ve kayıt anahtarı kilitli olduğu için değiştirilemez.",
@@ -2030,6 +2090,14 @@ export function formatActionErrorMessage(
   );
 
   if (normalized.length > 0) {
+    const missing = /^missing_arguments:\s*(.+)$/i.exec(normalized);
+    if (missing !== null) {
+      return tx(
+        `Bu araç şu bilgiler olmadan çalışmaz: ${missing[1]}. Parametrelere değerini yazıp yeniden onaylayın.`,
+        `This tool cannot run without: ${missing[1]}. Fill it in under the parameters and approve again.`,
+        locale,
+      );
+    }
     if (status === 404) {
       return tx(
         "Eylem kaydı bulunamadı.",
@@ -2130,8 +2198,8 @@ export function formatSkillErrorMessage(
     }
     if (status === 404 && /radar/i.test(normalized)) {
       return tx(
-        "Seçilen radar bulunamadı.",
-        "The selected radar was not found.",
+        "Seçilen grup bulunamadı.",
+        "The selected group was not found.",
         locale,
       );
     }
@@ -2204,8 +2272,8 @@ export function formatPreferenceErrorMessage(
   if (status === 404) {
     if (normalized && /radar/i.test(normalized)) {
       return tx(
-        "Seçilen radar bulunamadı.",
-        "Selected radar was not found.",
+        "Seçilen grup bulunamadı.",
+        "Selected group was not found.",
         locale,
       );
     }

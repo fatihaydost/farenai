@@ -40,6 +40,8 @@ type XRayTab = "timeline" | "specs" | "snapshots";
 
 export interface XRayDrawerProps {
   readonly isOpen: boolean;
+  /** Part of the page's right pane instead of a drawer over it. */
+  readonly isInline?: boolean;
   readonly sourceId: string;
   readonly detail: SourceDetailDTO;
   readonly lastSseEventId?: string | null;
@@ -57,6 +59,14 @@ const FOCUSABLE_SELECTOR = [
   "textarea:not([disabled])",
   '[tabindex]:not([tabindex="-1"])',
 ].join(",");
+
+/** The steps of a check. Its end tells the outcome, so these are shown only when asked for. */
+const STEP_EVENTS: ReadonlySet<string> = new Set([
+  "run.started",
+  "fetch.completed",
+  "extract.completed",
+  "diff.computed",
+]);
 
 function getEventTypeLabel(eventType: string, locale: Locale): string {
   switch (eventType) {
@@ -151,7 +161,7 @@ function extractEventMetaSummary(
   const newState = payload["new_state"];
   if (typeof newState === "string" && newState.length > 0) {
     if (newState === "scripted") {
-      parts.push(locale === "en" ? "Auto ($0)" : "Otomatik ($0)");
+      parts.push(locale === "en" ? "No AI ($0)" : "Yapay zekâsız ($0)");
     } else if (newState === "probation") {
       parts.push(locale === "en" ? "Verifying" : "Doğrulama");
     } else if (newState === "healthy") {
@@ -179,6 +189,7 @@ function formatDayShort(dayUtc: string): string {
 
 export function XRayDrawer({
   isOpen,
+  isInline = false,
   sourceId,
   detail,
   lastSseEventId = null,
@@ -210,6 +221,7 @@ export function XRayDrawer({
 
   // Tab 1: X-Ray timeline & usage
   const [xray, setXRay] = useState<SourceXRayResponse | null>(null);
+  const [showsSteps, setShowsSteps] = useState(false);
   const [xrayLoading, setXRayLoading] = useState(false);
   const [xrayLoadingMore, setXRayLoadingMore] = useState(false);
   const [xrayError, setXRayError] = useState<string | null>(null);
@@ -335,13 +347,15 @@ export function XRayDrawer({
     const controller = new AbortController();
     loadAll(controller.signal);
     const focusHandle = requestAnimationFrame(() => {
-      closeButtonRef.current?.focus();
+      if (!isInline) {
+        closeButtonRef.current?.focus();
+      }
     });
     return () => {
       cancelAnimationFrame(focusHandle);
       controller.abort();
     };
-  }, [isOpen, loadAll]);
+  }, [isOpen, isInline, loadAll]);
 
   // Incremental live refresh via after_event_id when SSE advances
   useEffect(() => {
@@ -383,7 +397,7 @@ export function XRayDrawer({
 
   // Escape key & focus trap inside dialog
   useEffect(() => {
-    if (!isOpen) {
+    if (!isOpen || isInline) {
       return;
     }
     const handleKeyDown = (event: globalThis.KeyboardEvent): void => {
@@ -429,7 +443,7 @@ export function XRayDrawer({
 
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, requestClose]);
+  }, [isOpen, isInline, requestClose]);
 
   const handleLoadMoreEvents = (): void => {
     if (xray === null || !xray.next_cursor || xrayLoadingMore) {
@@ -514,10 +528,10 @@ export function XRayDrawer({
 
   return (
     <div
-      className="xray-backdrop"
-      data-xray-backdrop="true"
+      className={isInline ? "xray-inline" : "xray-backdrop"}
+      data-xray-backdrop={isInline ? undefined : "true"}
       onClick={(event) => {
-        if (event.target === event.currentTarget) {
+        if (!isInline && event.target === event.currentTarget) {
           requestClose();
         }
       }}
@@ -525,8 +539,8 @@ export function XRayDrawer({
       <div
         ref={drawerRef}
         className="xray-drawer"
-        role="dialog"
-        aria-modal="true"
+        role={isInline ? "group" : "dialog"}
+        aria-modal={isInline ? undefined : true}
         aria-labelledby={titleId}
         data-xray-drawer="true"
       >
@@ -606,7 +620,7 @@ export function XRayDrawer({
             onClick={() => setActiveTab("timeline")}
             onKeyDown={handleTabKeyDown}
           >
-            {tx("Zaman Çizelgesi ve Kullanım", "Timeline & Usage")}
+            {tx("Geçmiş", "History")}
           </button>
 
           <button
@@ -621,7 +635,7 @@ export function XRayDrawer({
             onClick={() => setActiveTab("specs")}
             onKeyDown={handleTabKeyDown}
           >
-            {tx("Sürümler ve Düzenle", "Specs & Rollback")}
+            {tx("Sürümler", "Versions")}
           </button>
 
           <button
@@ -636,7 +650,7 @@ export function XRayDrawer({
             onClick={() => setActiveTab("snapshots")}
             onKeyDown={handleTabKeyDown}
           >
-            {tx("Anlık Görüntüler", "Snapshots")}
+            {tx("Sayfalar", "Pages")}
           </button>
         </div>
 
@@ -667,12 +681,13 @@ export function XRayDrawer({
                     <h3>{tx("Doğrulama ve sağlık", "Verification & health")}</h3>
                     <button
                       type="button"
-                      className="btn quiet"
+                      className="icon-button"
+                      aria-label={tx("Yenile", "Refresh")}
+                      title={tx("Yenile", "Refresh")}
                       onClick={() => loadAll()}
                       disabled={xrayLoading}
                     >
                       <RefreshIcon className={xrayLoading ? "spin" : undefined} />
-                      <span>{tx("Yenile", "Refresh")}</span>
                     </button>
                   </header>
 
@@ -712,7 +727,7 @@ export function XRayDrawer({
                       }
                     >
                       <CheckCircleIcon />
-                      <span>{tx("Otomatik ($0)", "Auto ($0)")}</span>
+                      <span>{tx("Yapay zekâsız ($0)", "No AI ($0)")}</span>
                     </li>
                   </ol>
 
@@ -796,7 +811,7 @@ export function XRayDrawer({
                     </div>
 
                     <div className="xray-usage-strip" data-usage-strip="7d">
-                      {xray.usage_7d.days.map((day) => (
+                      {xray.usage_7d.days.filter((day) => day.tokens > 0).map((day) => (
                         <div key={day.day_utc} className="xray-usage-day">
                           <span className="xray-usage-day-label num">
                             {formatDayShort(day.day_utc)}
@@ -822,14 +837,16 @@ export function XRayDrawer({
                 >
                   <header className="xray-card-head">
                     <h3>{tx("Zaman çizelgesi", "Event timeline")}</h3>
-                    <span className="xray-card-meta num">
-                      {xray !== null
-                        ? tx(
-                            `${formatCount(xray.events.length, locale)} olay`,
-                            `${formatCount(xray.events.length, locale)} events`,
-                          )
-                        : "—"}
-                    </span>
+                    <button
+                      type="button"
+                      className="quiet-more"
+                      aria-pressed={showsSteps}
+                      onClick={() => setShowsSteps((shown) => !shown)}
+                    >
+                      {showsSteps
+                        ? tx("Adımları gizle", "Hide steps")
+                        : tx("Bütün adımlar", "All steps")}
+                    </button>
                   </header>
 
                   {xrayLoading && xray === null ? (
@@ -846,7 +863,10 @@ export function XRayDrawer({
                   ) : (
                     <>
                       <ul className="xray-timeline-list" data-xray-timeline="true">
-                        {xray.events.map((evt) => {
+                        {(showsSteps
+                          ? xray.events
+                          : xray.events.filter((event) => !STEP_EVENTS.has(event.event_type))
+                        ).map((evt) => {
                           const metaSummary = extractEventMetaSummary(
                             evt,
                             locale,

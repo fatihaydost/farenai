@@ -15,6 +15,7 @@ import {
   type RecordsFilterMode,
   type SourceDetailDTO,
 } from "../lib/recordView";
+import { markTurnover } from "../lib/radarMarks";
 import { RecordsTable } from "./RecordsTable";
 import { RecordsToolbar, deriveRecordsFilterCounts } from "./RecordsToolbar";
 
@@ -894,6 +895,41 @@ describe("RecordsTable", () => {
     );
     expect(screen.getByText("Kaldırılan kayıt yok.")).toBeInTheDocument();
   });
+
+  it("says once that everything is new when the whole list turned over", () => {
+    const detail = makeSourceDetail();
+    const records = ["a", "b", "c", "d"].map((key) =>
+      makeRecord({ record_key: key, first_seen: V2_TS }),
+    );
+    const bulkEvent = makeChangeEvent({
+      event_id: "evt_bulk",
+      record_key: null,
+      kind: "bulk_summary",
+      changed_fields: [],
+      before: null,
+      after: { new_count: 4, gone_count: 4, changed_count: 0 },
+    });
+    const show = (rows: readonly RecordDTO[]) =>
+      render(
+        <RecordsTable
+          detail={detail}
+          records={rows}
+          latestRunDiffs={markTurnover(deriveLatestRunDiffs([bulkEvent], V2_TS), rows)}
+          operationalState={deriveSourceOperationalState(detail, [bulkEvent], "connected")}
+          now={FIXED_NOW}
+        />,
+      );
+
+    const whole = show(records);
+    expect(whole.container.querySelector("[data-all-new]")).toHaveTextContent("Hepsi yeni");
+    expect(whole.container.querySelectorAll(".row--new")).toHaveLength(0);
+    whole.unmount();
+
+    // A record that stayed makes the new ones worth marking one by one.
+    const mixed = show([...records, makeRecord({ record_key: "kept", first_seen: V1_TS })]);
+    expect(mixed.container.querySelector("[data-all-new]")).toBeNull();
+    expect(mixed.container.querySelectorAll(".row--new")).toHaveLength(4);
+  });
 });
 
 describe("RecordsToolbar", () => {
@@ -1132,7 +1168,7 @@ describe("RecordsToolbar", () => {
     render(<LiveRecordsHarness />);
 
     const getRowKeys = () =>
-      Array.from(screen.getByRole("table").querySelectorAll("tbody tr")).map(
+      Array.from(screen.getByRole("table").querySelectorAll("tbody tr[data-record-key]")).map(
         (tr) => tr.getAttribute("data-record-key"),
       );
 
@@ -1160,6 +1196,54 @@ describe("RecordsToolbar", () => {
     expect(screen.queryByRole("table")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Filtreyi temizle" }));
     expect(getRowKeys()).toHaveLength(5);
+  });
+
+  it("keeps records that left in an earlier check out of Tümü but reachable", () => {
+    const detail = makeSourceDetail();
+    const quiet = deriveLatestRunDiffs([], detail.last_run_at, null);
+    const options = { query: "", latestRunDiffs: quiet, schema: detail.record_schema };
+
+    const all = filterRecords(V2_RECORDS, { ...options, filter: "all" });
+    expect(all).toHaveLength(4);
+    expect(all.every((record) => record.status === "active")).toBe(true);
+    expect(
+      filterRecords(V2_RECORDS, { ...options, filter: "gone" }).map((r) => r.record_key),
+    ).toEqual(["SCH-2026-06"]);
+    expect(deriveRecordsFilterCounts(V2_RECORDS, quiet)).toEqual({ all: 4, changed: 0, gone: 1 });
+  });
+
+  it("sorts by a column in both directions and returns to page order", () => {
+    const detail = makeSourceDetail();
+    const records = V2_RECORDS.filter((record) => record.status === "active");
+    const diffs = deriveLatestRunDiffs([], detail.last_run_at, null);
+    render(
+      <RecordsTable
+        detail={detail}
+        records={records}
+        latestRunDiffs={diffs}
+        operationalState={deriveSourceOperationalState(detail, [], "connected")}
+        now={FIXED_NOW}
+      />,
+    );
+    const table = screen.getByRole("table");
+    const stipends = () =>
+      Array.from(table.querySelectorAll("tr[data-record-key]")).map(
+        (tr) =>
+          records.find((r) => r.record_key === tr.getAttribute("data-record-key"))?.data["stipend"],
+      );
+    const numbers = records.map((record) => Number(record.data["stipend"]));
+    const header = within(table).getByRole("columnheader", { name: "Tutar" });
+    const sort = within(header).getByRole("button");
+
+    fireEvent.click(sort);
+    expect(header).toHaveAttribute("aria-sort", "descending");
+    expect(stipends()).toEqual([...numbers].sort((a, b) => b - a));
+    fireEvent.click(sort);
+    expect(header).toHaveAttribute("aria-sort", "ascending");
+    expect(stipends()).toEqual([...numbers].sort((a, b) => a - b));
+    fireEvent.click(sort);
+    expect(header).not.toHaveAttribute("aria-sort");
+    expect(stipends()).toEqual(numbers);
   });
 
   it("hides Şimdi kontrol et in pre-first-run empty state when graduation_state === 'exploring' (C5)", () => {

@@ -199,8 +199,12 @@ class LocalhostGuardMiddleware:
         app: ASGIApp,
         *,
         allowed_origin_ports: Iterable[int] = DEFAULT_ALLOWED_ORIGIN_PORTS,
+        public_origins: Iterable[str] = (),
     ) -> None:
+        """``public_origins`` adds the exact browser addresses of a self-hosted server."""
         self._app = app
+        self._public_origins = frozenset(public_origins)
+        self._public_hosts = frozenset(origin.split("://", 1)[1] for origin in self._public_origins)
         self._allowed_origin_ports = validate_port_allowlist(allowed_origin_ports)
 
     @property
@@ -214,13 +218,17 @@ class LocalhostGuardMiddleware:
         *,
         require_origin: bool = False,
         require_json_content_type: bool = False,
+        allow_cross_site: bool = False,
     ) -> tuple[int, str] | None:
         headers = list(raw_headers)
 
         host_values = _extract_ascii_headers(headers, b"host")
         if host_values is None or len(host_values) != 1:
             return (403, "Forbidden Host header")
-        if not is_valid_localhost_host(host_values[0]):
+        if (
+            not is_valid_localhost_host(host_values[0])
+            and host_values[0].lower() not in self._public_hosts
+        ):
             return (403, "Forbidden Host header")
 
         origin_values = _extract_ascii_headers(headers, b"origin")
@@ -228,16 +236,17 @@ class LocalhostGuardMiddleware:
             return (403, "Forbidden Origin header")
         if require_origin and len(origin_values) != 1:
             return (403, "Missing required Origin header")
-        if len(origin_values) == 1 and not is_valid_localhost_origin(
-            origin_values[0],
-            self._allowed_origin_ports,
+        if (
+            len(origin_values) == 1
+            and origin_values[0] not in self._public_origins
+            and not is_valid_localhost_origin(origin_values[0], self._allowed_origin_ports)
         ):
             return (403, "Forbidden Origin header")
 
         sec_fetch_values = _extract_ascii_headers(headers, b"sec-fetch-site")
         if sec_fetch_values is None:
             return (403, "Forbidden Sec-Fetch-Site header")
-        for value in sec_fetch_values:
+        for value in () if allow_cross_site else sec_fetch_values:
             if not is_allowed_sec_fetch_site(value):
                 return (403, "Forbidden Sec-Fetch-Site header")
 
@@ -260,10 +269,17 @@ class LocalhostGuardMiddleware:
         if scope_type == "http":
             method = str(scope.get("method", "")).upper()
             is_mutating = method in MUTATING_HTTP_METHODS
+            # A link in a Telegram message opens the interface from another site.
+            is_interface = (
+                bool(self._public_origins)
+                and method in ("GET", "HEAD")
+                and not str(scope.get("path", "")).startswith("/api")
+            )
             rejection = self._validate_request_headers(
                 raw_headers,
                 require_origin=is_mutating,
                 require_json_content_type=is_mutating,
+                allow_cross_site=is_interface,
             )
             if rejection is not None:
                 status, detail = rejection

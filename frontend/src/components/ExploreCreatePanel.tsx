@@ -5,13 +5,17 @@ import {
   installTemplateSkill,
   type TemplateCardDTO,
 } from "../api/preferencesClient";
+import { fetchSecrets, type SecretMetadataDTO } from "../api/settingsClient";
 import {
   ApiError,
   type ExploreStartRequest,
   type FetchTier,
+  type SourceSummaryDTO,
 } from "../api/sourcesClient";
 import { useLocale, tx as txDirect } from "../i18n";
 import { isSafeHttpUrl, sanitizeSingleLine } from "../lib/format";
+import { explainFailure } from "../lib/explainFailure";
+import { normalizeSeedUrlInput } from "../lib/seedUrl";
 import {
   formatTemplateErrorMessage,
   getBrowserUnavailableMessage,
@@ -26,12 +30,18 @@ import {
   RefreshIcon,
   SparklesIcon,
 } from "./Icons";
+import { Reveal } from "./Reveal";
 
 export interface ExploreCreatePanelProps {
   readonly onSubmit: (payload: ExploreStartRequest) => Promise<unknown>;
   readonly onCancel: () => void;
   readonly isSubmitting?: boolean;
   readonly browserAvailable?: boolean;
+  /** Sources already there, to notice an address that is added twice. */
+  readonly sources?: readonly SourceSummaryDTO[];
+  readonly onSelectSource?: (sourceId: string) => void;
+  /** Given only when no AI model is connected, which exploring needs. */
+  readonly onOpenSettings?: () => void;
 }
 
 type FetchTierChoice = "" | Exclude<FetchTier, "feed">;
@@ -79,18 +89,22 @@ function hasUrlUserinfo(url: string): boolean {
   return authority.includes("@");
 }
 
-/** Add `https://` when the user typed a bare host such as `example.com/news`. */
-export function normalizeSeedUrlInput(raw: string): string {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0 || trimmed.includes("://")) {
-    return trimmed;
+/** The part of an address that decides the page: no scheme, `www.`, fragment or last slash. */
+function comparableAddress(raw: string): string | null {
+  const url = normalizeSeedUrlInput(raw);
+  if (!isSafeHttpUrl(url)) {
+    return null;
   }
-  const host = trimmed.split(/[/?#]/, 1)[0] ?? "";
-  if (/^(?:[a-z0-9-]+\.)+[a-z0-9-]{2,}(?::\d{1,5})?$/i.test(host)) {
-    // Built from parts so the source keeps no literal external URL (hygiene audit).
-    return `https:${"/".repeat(2)}${trimmed}`;
+  const { host, pathname, search } = new URL(url);
+  return `${host.replace(/^www\./, "")}${pathname.replace(/\/+$/, "")}${search}`;
+}
+
+/** `www.karabuk.edu.tr/duyuru` → `karabuk.edu.tr`; `null` while the address is not complete. */
+function getSiteName(url: string): string | null {
+  if (!isSafeHttpUrl(url)) {
+    return null;
   }
-  return trimmed;
+  return new URL(url).hostname.replace(/^www\./, "").slice(0, MAX_SOURCE_NAME_LENGTH);
 }
 
 /** Map backend seed_url / name validation errors (English) to calm, localized copy. */
@@ -136,7 +150,11 @@ function extractFormErrorMessage(error: unknown): string {
       if (isInvalidPdfContentTypeMessage(sanitized)) {
         return getInvalidPdfContentTypeMessage();
       }
-      return localizeExploreValidationDetail(sanitized) ?? sanitized;
+      return (
+        localizeExploreValidationDetail(sanitized) ??
+        explainFailure(sanitized) ??
+        sanitized
+      );
     }
   }
   if (error instanceof Error) {
@@ -162,6 +180,9 @@ export function ExploreCreatePanel({
   onCancel,
   isSubmitting = false,
   browserAvailable = true,
+  sources = [],
+  onSelectSource,
+  onOpenSettings,
 }: ExploreCreatePanelProps) {
   const { locale, tx } = useLocale();
   const headingId = useId();
@@ -189,6 +210,13 @@ export function ExploreCreatePanel({
   >(null);
   const [templateNotice, setTemplateNotice] = useState<string | null>(null);
   const [templateError, setTemplateError] = useState<string | null>(null);
+  // What the user had typed before a template replaced it, so it can be brought back.
+  const [replacedGoal, setReplacedGoal] = useState<string | null>(null);
+  const [signIns, setSignIns] = useState<readonly SecretMetadataDTO[]>([]);
+  const [signInName, setSignInName] = useState("");
+  const [signInHeader, setSignInHeader] = useState("Authorization");
+  const signInId = useId();
+  const signInHeaderId = useId();
 
   const mountedRef = useRef(true);
   const submittingRef = useRef(false);
@@ -208,6 +236,15 @@ export function ExploreCreatePanel({
       .catch(() => {
         // Silent fallback: starter template gallery is an optional enhancement.
       });
+    void fetchSecrets(controller.signal)
+      .then((res) => {
+        if (mountedRef.current && !controller.signal.aborted) {
+          setSignIns(res.items.filter((item) => item.kind !== "mcp_token"));
+        }
+      })
+      .catch(() => {
+        // Without the list the form works as before, only without a sign-in choice.
+      });
     return () => {
       mountedRef.current = false;
       controller.abort();
@@ -220,14 +257,14 @@ export function ExploreCreatePanel({
   }, [locale]);
 
   const handleSelectTemplate = (tmpl: TemplateCardDTO): void => {
+    const nextGoal = locale === "en" ? tmpl.goal_en : tmpl.goal_tr;
+    // The reading mode stays as it is: Auto already falls back to the browser when needed.
+    const isOwnText =
+      goal.trim().length > 0 &&
+      !templates.some((item) => item.goal_tr === goal || item.goal_en === goal);
+    setReplacedGoal(isOwnText ? goal : null);
     setSelectedTemplateId(tmpl.template_id);
-    setGoal(locale === "en" ? tmpl.goal_en : tmpl.goal_tr);
-    // C4: Strict FetchTier ("static_http" | "browser"), falling back cleanly when browser unavailable.
-    const nextTier: FetchTierChoice =
-      tmpl.recommended_fetch_tier === "browser" && !browserAvailable
-        ? "static_http"
-        : tmpl.recommended_fetch_tier;
-    setFetchTier(nextTier);
+    setGoal(nextGoal);
     setTemplateError(null);
   };
 
@@ -253,8 +290,8 @@ export function ExploreCreatePanel({
         setInstallingTemplateId(null);
         setTemplateNotice(
           localeRef.current === "en"
-            ? `Installed starter skill for "${tmpl.title_en}".`
-            : `"${tmpl.title_tr}" başlangıç yeteneği kuruldu.`,
+            ? `Guidance for "${tmpl.title_en}" now applies to every summary. You can turn it off under Settings → Skills.`
+            : `"${tmpl.title_tr}" yönergeleri artık bütün özetlerde kullanılıyor. Ayarlar → Yetenekler bölümünden kapatabilirsiniz.`,
         );
       })
       .catch((err: unknown) => {
@@ -289,6 +326,16 @@ export function ExploreCreatePanel({
   }, [browserAvailable, fetchTier]);
 
   const busy = isSubmitting || localSubmitting;
+  const selectedSignIn = signIns.find((item) => item.name === signInName);
+  const typedAddress = comparableAddress(seedUrl);
+  const twin =
+    typedAddress === null
+      ? undefined
+      : sources.find((source) => comparableAddress(source.seed_url) === typedAddress);
+  const clearError = (): void => {
+    setFormError(null);
+    setInvalidField(null);
+  };
   const effectiveFetchTier: FetchTierChoice =
     !browserAvailable && fetchTier === "browser" ? "" : fetchTier;
 
@@ -300,8 +347,15 @@ export function ExploreCreatePanel({
       return;
     }
 
-    const trimmedName = name.trim();
+    let trimmedName = name.trim();
     if (trimmedName.length === 0) {
+      // Pressing Enter in the address field submits before blur can suggest the name.
+      trimmedName = getSiteName(normalizeSeedUrlInput(seedUrl)) ?? "";
+      if (trimmedName.length > 0) {
+        setName(trimmedName);
+      }
+    }
+    if (trimmedName.length === 0 && seedUrl.trim().length > 0 && isSafeHttpUrl(normalizeSeedUrlInput(seedUrl))) {
       setInvalidField("name");
       setFormError(tx("Kaynak adı boş bırakılamaz.", "Source name is required."));
       return;
@@ -372,6 +426,14 @@ export function ExploreCreatePanel({
         seed_url: trimmedUrl,
         goal: trimmedGoal.length > 0 ? trimmedGoal : null,
         fetch_tier: effectiveFetchTier === "" ? null : effectiveFetchTier,
+        ...(selectedSignIn !== undefined
+          ? {
+              secret_header_refs: {
+                [selectedSignIn.kind === "cookie" ? "Cookie" : signInHeader.trim()]:
+                  selectedSignIn.name,
+              },
+            }
+          : {}),
       });
     } catch (error: unknown) {
       if (mountedRef.current) {
@@ -395,106 +457,10 @@ export function ExploreCreatePanel({
       </h1>
       <p className="explore-panel-lead">
         {tx(
-          "İzlemek istediğiniz sayfanın adresini girin. FarenAI sayfa yapısını inceleyip örnek kayıtları onayınıza sunar.",
-          "Enter the page URL you want to watch. FarenAI inspects the page structure and presents sample records for your approval.",
+          "Adresi girin, bulunan kayıtları onayınıza sunalım.",
+          "Enter the address; you approve the records it finds.",
         )}
       </p>
-
-      {templates.length > 0 ? (
-        <section
-          className="templates-gallery"
-          aria-label={tx("Başlangıç şablonları", "Starter templates")}
-          data-templates-gallery="true"
-        >
-          <div className="templates-gallery-head">
-            <h2 className="templates-gallery-title">
-              <SparklesIcon />
-              <span>{tx("Başlangıç şablonları", "Starter templates")}</span>
-            </h2>
-            <p className="templates-gallery-hint">
-              {tx(
-                "Bir alan seçerek takip amacını ve önerilen çekim kipini tek tıkla doldurun.",
-                "Pick a domain to prefill the watch goal and recommended fetch mode.",
-              )}
-            </p>
-          </div>
-
-          {templateError !== null ? (
-            <div className="explore-alert explore-alert--danger" role="alert">
-              <AlertOctagonIcon />
-              <p className="explore-alert-text">{templateError}</p>
-            </div>
-          ) : null}
-
-          {templateNotice !== null ? (
-            <div className="explore-alert explore-alert--info" role="status">
-              <CheckCircleIcon />
-              <p className="explore-alert-text">{templateNotice}</p>
-            </div>
-          ) : null}
-
-          <div className="templates-grid">
-            {templates.map((tmpl) => {
-              const isSelected = selectedTemplateId === tmpl.template_id;
-              const isInstalling = installingTemplateId === tmpl.template_id;
-              const title = locale === "en" ? tmpl.title_en : tmpl.title_tr;
-              const summary =
-                locale === "en" ? tmpl.summary_en : tmpl.summary_tr;
-              return (
-                <div
-                  key={tmpl.template_id}
-                  className={
-                    isSelected
-                      ? "template-card template-card--selected"
-                      : "template-card"
-                  }
-                  data-template-id={tmpl.template_id}
-                >
-                  <button
-                    type="button"
-                    className="template-card-select"
-                    aria-pressed={isSelected}
-                    disabled={busy}
-                    onClick={() => handleSelectTemplate(tmpl)}
-                  >
-                    <span className="template-card-title">{title}</span>
-                    <span className="template-card-summary">{summary}</span>
-                  </button>
-                  <div className="template-card-footer">
-                    {tmpl.starter_skill_installed ? (
-                      <span
-                        className="xray-chip template-installed-chip"
-                        data-template-installed={tmpl.template_id}
-                      >
-                        <CheckCircleIcon />
-                        <span>{tx("Kurulu", "Installed")}</span>
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        className="btn quiet template-install-btn"
-                        disabled={busy || isInstalling}
-                        aria-busy={isInstalling}
-                        data-install-template-skill={tmpl.template_id}
-                        onClick={() => handleInstallTemplateSkill(tmpl)}
-                      >
-                        <span>
-                          {isInstalling
-                            ? tx("Kuruluyor…", "Installing…")
-                            : tx(
-                                "Başlangıç yeteneğini kur",
-                                "Install starter skill",
-                              )}
-                        </span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      ) : null}
 
       <form
         className="explore-form"
@@ -503,6 +469,21 @@ export function ExploreCreatePanel({
         }}
         noValidate
       >
+        {onOpenSettings !== undefined ? (
+          <div className="explore-alert explore-alert--warn" role="status" data-needs-model="true">
+            <AlertOctagonIcon />
+            <p className="explore-alert-text">
+              {tx(
+                "Sayfayı inceleyebilmek için bir yapay zekâ modeli bağlanmalı. Ücretsiz bir OpenRouter anahtarı yeterli.",
+                "An AI model must be connected to inspect a page. A free OpenRouter key is enough.",
+              )}{" "}
+              <button type="button" className="link-btn" onClick={onOpenSettings}>
+                {tx("Ayarları aç", "Open Settings")}
+              </button>
+            </p>
+          </div>
+        ) : null}
+
         {formError !== null ? (
           <div
             id={errorAlertId}
@@ -512,6 +493,66 @@ export function ExploreCreatePanel({
           >
             <AlertOctagonIcon />
             <p className="explore-alert-text">{formError}</p>
+          </div>
+        ) : null}
+
+        <div className="explore-field">
+          <label className="explore-field-label" htmlFor={urlInputId}>
+            {tx("Sayfa adresi", "Page address")}
+          </label>
+          <input
+            id={urlInputId}
+            name="seed-url"
+            type="url"
+            className="explore-input"
+            required
+            value={seedUrl}
+            onChange={(event) => {
+              setSeedUrl(event.target.value);
+              clearError();
+            }}
+            onBlur={() => {
+              // The site name is a usable first guess; anything typed by hand wins.
+              const host = getSiteName(normalizeSeedUrlInput(seedUrl));
+              if (name.trim().length === 0 && host !== null) {
+                setName(host);
+              }
+            }}
+            placeholder={
+              locale === "en"
+                ? SEED_URL_PLACEHOLDER_EN
+                : SEED_URL_PLACEHOLDER_TR
+            }
+            disabled={busy}
+            autoComplete="off"
+            inputMode="url"
+            aria-invalid={invalidField === "url" ? true : undefined}
+            aria-describedby={
+              invalidField === "url" && formError !== null
+                ? errorAlertId
+                : undefined
+            }
+          />
+        </div>
+
+        {twin !== undefined ? (
+          <div className="explore-alert explore-alert--info" role="status" data-duplicate-source="true">
+            <CheckCircleIcon />
+            <p className="explore-alert-text">
+              {tx(
+                `Bu sayfa zaten “${twin.name}” adıyla ekli.`,
+                `This page is already added as “${twin.name}”.`,
+              )}{" "}
+              {onSelectSource !== undefined ? (
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={() => onSelectSource(twin.source_id)}
+                >
+                  {tx("Kaynağı aç", "Open it")}
+                </button>
+              ) : null}
+            </p>
           </div>
         ) : null}
 
@@ -527,7 +568,10 @@ export function ExploreCreatePanel({
             maxLength={MAX_SOURCE_NAME_LENGTH}
             required
             value={name}
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => {
+              setName(event.target.value);
+              clearError();
+            }}
             placeholder={tx(
               "Örn: Üniversite Burs Duyuruları",
               "e.g. University Scholarship Board",
@@ -537,35 +581,6 @@ export function ExploreCreatePanel({
             aria-invalid={invalidField === "name" ? true : undefined}
             aria-describedby={
               invalidField === "name" && formError !== null
-                ? errorAlertId
-                : undefined
-            }
-          />
-        </div>
-
-        <div className="explore-field">
-          <label className="explore-field-label" htmlFor={urlInputId}>
-            {tx("Sayfa URL'si", "Page URL")}
-          </label>
-          <input
-            id={urlInputId}
-            name="seed-url"
-            type="url"
-            className="explore-input"
-            required
-            value={seedUrl}
-            onChange={(event) => setSeedUrl(event.target.value)}
-            placeholder={
-              locale === "en"
-                ? SEED_URL_PLACEHOLDER_EN
-                : SEED_URL_PLACEHOLDER_TR
-            }
-            disabled={busy}
-            autoComplete="off"
-            inputMode="url"
-            aria-invalid={invalidField === "url" ? true : undefined}
-            aria-describedby={
-              invalidField === "url" && formError !== null
                 ? errorAlertId
                 : undefined
             }
@@ -586,7 +601,11 @@ export function ExploreCreatePanel({
             rows={2}
             maxLength={MAX_GOAL_LENGTH}
             value={goal}
-            onChange={(event) => setGoal(event.target.value)}
+            onChange={(event) => {
+              setGoal(event.target.value);
+              setReplacedGoal(null);
+              clearError();
+            }}
             placeholder={tx(
               "Örn: Burs başlıkları, son başvuru tarihleri ve aylık tutarlar",
               "e.g. Grant titles, deadlines, and monthly stipends",
@@ -601,8 +620,123 @@ export function ExploreCreatePanel({
           />
         </div>
 
+        {templates.length > 0 ? (
+          <section
+            className="templates-gallery"
+            aria-label={tx("Başlangıç şablonları", "Starter templates")}
+            data-templates-gallery="true"
+          >
+            <div className="templates-gallery-head">
+              <h2 className="templates-gallery-title">
+                <SparklesIcon />
+                <span>{tx("Örneklerden doldur", "Fill in from an example")}</span>
+              </h2>
+            </div>
+
+            {templateError !== null ? (
+              <div className="explore-alert explore-alert--danger" role="alert">
+                <AlertOctagonIcon />
+                <p className="explore-alert-text">{templateError}</p>
+              </div>
+            ) : null}
+
+            {replacedGoal !== null ? (
+              <div className="explore-alert explore-alert--info" role="status">
+                <CheckCircleIcon />
+                <p className="explore-alert-text">
+                  {tx(
+                    "Yazdığınız açıklamanın yerine örnek metin geldi.",
+                    "The example text replaced what you had typed.",
+                  )}{" "}
+                  <button
+                    type="button"
+                    className="link-btn"
+                    disabled={busy}
+                    onClick={() => {
+                      setGoal(replacedGoal);
+                      setReplacedGoal(null);
+                      setSelectedTemplateId(null);
+                    }}
+                  >
+                    {tx("Yazdığımı geri getir", "Bring mine back")}
+                  </button>
+                </p>
+              </div>
+            ) : null}
+
+            {templateNotice !== null ? (
+              <div className="explore-alert explore-alert--info" role="status">
+                <CheckCircleIcon />
+                <p className="explore-alert-text">{templateNotice}</p>
+              </div>
+            ) : null}
+
+            <div className="templates-grid">
+              {templates.map((tmpl) => {
+                const isSelected = selectedTemplateId === tmpl.template_id;
+                const isInstalling = installingTemplateId === tmpl.template_id;
+                const title = locale === "en" ? tmpl.title_en : tmpl.title_tr;
+                const summary =
+                  locale === "en" ? tmpl.summary_en : tmpl.summary_tr;
+                return (
+                  <div
+                    key={tmpl.template_id}
+                    className={
+                      isSelected
+                        ? "template-card template-card--selected"
+                        : "template-card"
+                    }
+                    data-template-id={tmpl.template_id}
+                  >
+                    <button
+                      type="button"
+                      className="template-card-select"
+                      aria-pressed={isSelected}
+                      disabled={busy}
+                      onClick={() => handleSelectTemplate(tmpl)}
+                    >
+                      <span className="template-card-title">{title}</span>
+                      <span className="template-card-summary">{summary}</span>
+                    </button>
+                    <div className="template-card-footer">
+                      {tmpl.starter_skill_installed ? (
+                        <span
+                          className="xray-chip template-installed-chip"
+                          data-template-installed={tmpl.template_id}
+                        >
+                          <CheckCircleIcon />
+                          <span>{tx("Kurulu", "Installed")}</span>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn quiet template-install-btn"
+                          disabled={busy || isInstalling}
+                          aria-busy={isInstalling}
+                          data-install-template-skill={tmpl.template_id}
+                          onClick={() => handleInstallTemplateSkill(tmpl)}
+                        >
+                          <span>
+                            {isInstalling
+                              ? tx("Kuruluyor…", "Installing…")
+                              : tx(
+                                  "Bu konunun özet yönergelerini bütün kaynaklara ekle",
+                                  "Add this topic's summary guidance to all sources",
+                                )}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        ) : null}
+
+        <Reveal kind="more" label={tx("Sayfa okuma yöntemi", "Page reading mode")}>
         <div className="explore-field">
-          <label className="explore-field-label" htmlFor={fetchTierId}>
+          <label className="explore-field-label sr-only" htmlFor={fetchTierId}>
             {tx(
               "Sayfa okuma yöntemi (isteğe bağlı)",
               "Page reading mode (optional)",
@@ -654,6 +788,54 @@ export function ExploreCreatePanel({
                 )}
           </p>
         </div>
+        </Reveal>
+
+        {signIns.length > 0 ? (
+          <Reveal
+            kind="more"
+            label={tx("Site giriş istiyor mu?", "Does the site need a sign-in?")}
+          >
+            <div className="explore-field">
+              <label className="explore-field-label" htmlFor={signInId}>
+                {tx("Kayıtlı site girişi", "Saved site sign-in")}
+              </label>
+              <select
+                id={signInId}
+                name="sign-in"
+                className="explore-select"
+                value={signInName}
+                disabled={busy}
+                onChange={(event) => setSignInName(event.target.value)}
+              >
+                <option value="">{tx("Giriş gerekmiyor", "No sign-in")}</option>
+                {signIns.map((item) => (
+                  <option key={item.secret_id} value={item.name}>
+                    {item.allowed_domains.length > 0
+                      ? `${item.name} (${item.allowed_domains.join(", ")})`
+                      : item.name}
+                  </option>
+                ))}
+              </select>
+              {selectedSignIn?.kind === "header" ? (
+                <>
+                  <label className="explore-field-label" htmlFor={signInHeaderId}>
+                    {tx("Başlık adı", "Header name")}
+                  </label>
+                  <input
+                    id={signInHeaderId}
+                    name="sign-in-header"
+                    type="text"
+                    className="explore-input"
+                    value={signInHeader}
+                    disabled={busy}
+                    autoComplete="off"
+                    onChange={(event) => setSignInHeader(event.target.value)}
+                  />
+                </>
+              ) : null}
+            </div>
+          </Reveal>
+        ) : null}
 
         <div className="explore-actions">
           <button

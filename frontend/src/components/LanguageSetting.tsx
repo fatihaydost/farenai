@@ -31,15 +31,15 @@ export function LanguageSetting({ onLocaleChange }: LanguageSettingProps) {
 
   return (
     <section
-      className="language-setting"
+      className="setting-row"
       aria-labelledby={headingId}
       data-language-setting="true"
     >
-      <div className="language-setting-text">
-        <h2 id={headingId} className="language-setting-title">
+      <div className="setting-text">
+        <h2 id={headingId} className="setting-name">
           {tx("Arayüz dili", "Interface language")}
         </h2>
-        <p id={hintId} className="language-setting-hint">
+        <p id={hintId} className="setting-hint">
           {tx(
             "Menüler, tarihler ve değişiklik özetleri bu dilde gösterilir.",
             "Menus, dates and change summaries use this language.",
@@ -48,7 +48,7 @@ export function LanguageSetting({ onLocaleChange }: LanguageSettingProps) {
       </div>
 
       <div
-        className="seg language-setting-options"
+        className="seg"
         role="group"
         aria-labelledby={headingId}
         aria-describedby={hintId}

@@ -57,8 +57,9 @@ DEFAULT_OPENROUTER_BASE_URL: str = "https://openrouter.ai/api/v1"
 DEFAULT_SECRETS_ENV_PATH: Path = Path("~/.config/faren/.env")
 FAREN_SECRETS_PATH_ENV: str = "FAREN_SECRETS_PATH"
 
-DEFAULT_FREE_PRIMARY_MODEL: str = "meta/muse-ember-1.1:free"
-DEFAULT_FREE_SECONDARY_MODEL: str = "nvidia/nemotron-3.5-super-vl:free"
+# Muse Ember lost its free variant in December 2026 (OpenRouter answers 404).
+DEFAULT_FREE_PRIMARY_MODEL: str = "nvidia/nemotron-3.5-super-vl:free"
+DEFAULT_FREE_SECONDARY_MODEL: str = "nvidia/nemotron-3.5-lightning:free"
 
 _LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1"})
 _OPENROUTER_HOST: str = "openrouter.ai"
@@ -241,6 +242,22 @@ def validate_target_base_url_security(
                 )
 
 
+_paid_models_choice: bool | None = None
+
+
+def set_paid_models_choice(choice: bool | None) -> None:
+    """Apply the switch from Settings; ``None`` leaves the decision to the environment."""
+    global _paid_models_choice
+    _paid_models_choice = choice
+
+
+def are_paid_models_allowed(env: Mapping[str, str] | None = None) -> bool:
+    """Whether targets that cost money may be used. An explicit ``env`` ignores the switch."""
+    if env is None and _paid_models_choice is not None:
+        return _paid_models_choice
+    return (os.environ if env is None else env).get(FAREN_ALLOW_PAID_MODELS_ENV) == "1"
+
+
 def assert_target_billing_allowed(
     target: ModelTarget,
     *,
@@ -254,8 +271,7 @@ def assert_target_billing_allowed(
     # C1 / r3: Unconditional base_url security guard even when FAREN_ALLOW_PAID_MODELS=1.
     validate_target_base_url_security(target, self_bind_port=self_bind_port)
 
-    effective_env: Mapping[str, str] = os.environ if env is None else env
-    if effective_env.get(FAREN_ALLOW_PAID_MODELS_ENV) == "1":
+    if are_paid_models_allowed(env):
         return
 
     if target.provider == "openai_compat":
@@ -356,14 +372,14 @@ def assert_target_billing_allowed(
     )
 
 
-def _make_default_muse_ember_target(*, api_key: str, base_url: str) -> ModelTarget:
+def _make_default_primary_target(*, api_key: str, base_url: str) -> ModelTarget:
     return ModelTarget(
-        name="openrouter-muse-ember-free",
+        name="openrouter-nemotron-super-vl-free",
         provider="openrouter",
         model=DEFAULT_FREE_PRIMARY_MODEL,
         base_url=base_url,
         api_key=SecretStr(api_key),
-        extra_body={"reasoning": {"effort": "low"}},
+        extra_body={"reasoning": {"enabled": False}},
         supports_structured_output=True,
         response_format_mode="json_object",
         timeout_s=DEFAULT_TIMEOUT_S,
@@ -371,9 +387,9 @@ def _make_default_muse_ember_target(*, api_key: str, base_url: str) -> ModelTarg
     )
 
 
-def _make_default_nemotron_target(*, api_key: str, base_url: str) -> ModelTarget:
+def _make_default_secondary_target(*, api_key: str, base_url: str) -> ModelTarget:
     return ModelTarget(
-        name="openrouter-nemotron-super-vl-free",
+        name="openrouter-nemotron-lightning-free",
         provider="openrouter",
         model=DEFAULT_FREE_SECONDARY_MODEL,
         base_url=base_url,
@@ -395,27 +411,27 @@ def default_free_router_config(
 
     Configures explicit ``extra_body.reasoning`` caps per verified Spike 2 model and assigns
     distinct primary targets for ``explorer`` vs ``canary`` so independent verification uses a
-    different model family by default.
+    different model by default.
     """
     if not isinstance(api_key, str):
         raise TypeError("api_key must be a str")
 
     chains: dict[RoleName, list[ModelTarget]] = {
         "explorer": [
-            _make_default_muse_ember_target(api_key=api_key, base_url=base_url),
-            _make_default_nemotron_target(api_key=api_key, base_url=base_url),
+            _make_default_primary_target(api_key=api_key, base_url=base_url),
+            _make_default_secondary_target(api_key=api_key, base_url=base_url),
         ],
         "repairer": [
-            _make_default_muse_ember_target(api_key=api_key, base_url=base_url),
-            _make_default_nemotron_target(api_key=api_key, base_url=base_url),
+            _make_default_primary_target(api_key=api_key, base_url=base_url),
+            _make_default_secondary_target(api_key=api_key, base_url=base_url),
         ],
         "analyst": [
-            _make_default_muse_ember_target(api_key=api_key, base_url=base_url),
-            _make_default_nemotron_target(api_key=api_key, base_url=base_url),
+            _make_default_primary_target(api_key=api_key, base_url=base_url),
+            _make_default_secondary_target(api_key=api_key, base_url=base_url),
         ],
         "canary": [
-            _make_default_nemotron_target(api_key=api_key, base_url=base_url),
-            _make_default_muse_ember_target(api_key=api_key, base_url=base_url),
+            _make_default_secondary_target(api_key=api_key, base_url=base_url),
+            _make_default_primary_target(api_key=api_key, base_url=base_url),
         ],
     }
     return RouterConfig(chains=chains)
@@ -901,6 +917,7 @@ __all__ = [
     "ModelConfigRepository",
     "ModelConfigRow",
     "PaidModelNotAllowedError",
+    "are_paid_models_allowed",
     "assert_target_billing_allowed",
     "default_free_router_config",
     "is_loopback_base_url",
@@ -908,5 +925,6 @@ __all__ = [
     "load_env_var_from_secrets_file",
     "load_openrouter_api_key",
     "resolve_secrets_env_path",
+    "set_paid_models_choice",
     "validate_target_base_url_security",
 ]

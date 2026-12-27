@@ -1820,7 +1820,13 @@ async def test_source_empty_for_72_hours_escalates_exactly_once(tmp_path: Path) 
     rows, incidents, _ = await _run_empty_scenario(tmp_path, steps)
     assert rows[0].empty_since is None
     assert rows[1].empty_since is not None
-    assert {r.health_state for r in rows[:11]} == {"healthy"}
+    # The first two empty answers are held back, the third is believed.
+    assert [r.health_state for r in rows[:11]] == [
+        "healthy",
+        "suspect",
+        "suspect",
+        *["healthy"] * 8,
+    ]
     assert [r.health_state for r in rows[-2:]] == ["needs_attention", "needs_attention"]
     assert incidents == ["empty_streak"]
 
@@ -1830,7 +1836,7 @@ async def test_returning_records_clear_the_empty_streak(tmp_path: Path) -> None:
         tmp_path, [(0.0, True), (1.0, False), (50.0, True), (51.0, False), (100.0, False)]
     )
     assert rows[2].empty_since is None
-    assert rows[-1].health_state == "healthy"
+    assert rows[-1].health_state == "suspect"
     assert incidents == []
 
 
@@ -1838,7 +1844,12 @@ async def test_recovery_after_empty_streak_incident(tmp_path: Path) -> None:
     rows, incidents, _ = await _run_empty_scenario(
         tmp_path, [(0.0, True), (1.0, False), (2.0, False), (80.0, False), (81.0, True)]
     )
-    assert [r.health_state for r in rows] == [*["healthy"] * 3, "needs_attention", "healthy"]
+    assert [r.health_state for r in rows] == [
+        "healthy",
+        *["suspect"] * 2,
+        "needs_attention",
+        "healthy",
+    ]
     assert rows[-1].empty_since is None
     assert incidents == ["empty_streak"]
 
@@ -1856,7 +1867,7 @@ async def test_pruned_last_healthy_snapshot_is_tolerated(tmp_path: Path) -> None
         tmp_path, [(0.0, True), (1.0, False)], delete_snapshots=True
     )
     assert len(canary.baselines) == 1
-    assert rows[-1].health_state == "healthy"
+    assert rows[-1].health_state == "suspect"
 
 
 class _RecordingRepairService:
@@ -1889,7 +1900,7 @@ async def test_two_empty_checks_far_apart_are_not_a_streak(tmp_path: Path) -> No
     rows, incidents, _ = await _run_empty_scenario(
         tmp_path, [(0.0, True), (1.0, False), (169.0, False)]
     )
-    assert rows[-1].health_state == "healthy"
+    assert rows[-1].health_state == "suspect"
     assert incidents == []
 
 

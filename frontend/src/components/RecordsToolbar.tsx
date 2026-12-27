@@ -31,11 +31,16 @@ export interface RecordsToolbarProps {
   readonly latestRunDiffs: LatestRunDiffs;
   readonly onOpenChanges: () => void;
   readonly hasMoreRecords?: boolean;
+  /** The chosen filter already shows everything, even if other pages are not loaded. */
+  readonly isListComplete?: boolean;
   readonly loadedCount?: number;
   readonly totalCount?: number;
   readonly searchPlaceholder?: string;
   readonly now?: Date;
 }
+
+/** As many records as a phone shows at once. */
+const FEW_RECORDS = 8;
 
 interface FilterOption {
   readonly mode: RecordsFilterMode;
@@ -74,8 +79,14 @@ export function deriveRecordsFilterCounts(
     latestRunDiffs,
   }).length;
 
+  const all = filterRecords(records, {
+    query: "",
+    filter: "all",
+    latestRunDiffs,
+  }).length;
+
   return {
-    all: records.length,
+    all,
     changed,
     gone,
   };
@@ -209,6 +220,7 @@ export function RecordsToolbar({
   latestRunDiffs,
   onOpenChanges,
   hasMoreRecords = false,
+  isListComplete = false,
   loadedCount,
   totalCount,
   searchPlaceholder,
@@ -219,6 +231,14 @@ export function RecordsToolbar({
   const effectiveSearchPlaceholder =
     searchPlaceholder ?? tx("Kayıt ara", "Search records");
   const filterOptions = getFilterOptions(locale);
+  // A filter that would show nothing is not offered, unless unloaded pages may still match it.
+  const shownOptions = filterOptions.filter(
+    (option) =>
+      option.mode === "all" ||
+      option.mode === filter ||
+      counts[option.mode] > 0 ||
+      (hasMoreRecords && (option.mode === "gone" || latestRunDiffs.isFromLatestRun)),
+  );
   const summaryAction = renderSummaryAction(
     latestRunDiffs,
     onOpenChanges,
@@ -233,7 +253,11 @@ export function RecordsToolbar({
     totalCount > loadedCount;
 
   return (
-    <div className="toolbar">
+    <div
+      className="toolbar"
+      // On a phone a list that fits the screen needs no search above it.
+      data-few={counts.all <= FEW_RECORDS && query.length === 0 && !hasMoreRecords ? "true" : undefined}
+    >
       <div className="toolbar-controls">
         <label className="search" htmlFor={searchInputId}>
           <span className="sr-only">{effectiveSearchPlaceholder}</span>
@@ -249,12 +273,13 @@ export function RecordsToolbar({
           />
         </label>
 
+        {shownOptions.length > 1 ? (
         <div
           className="seg"
           role="group"
           aria-label={tx("Kayıt filtresi", "Record filter")}
         >
-          {filterOptions.map((option) => {
+          {shownOptions.map((option) => {
             const isActive = filter === option.mode;
             const count = counts[option.mode];
 
@@ -279,8 +304,9 @@ export function RecordsToolbar({
             );
           })}
         </div>
+        ) : null}
 
-        {hasMoreRecords ? (
+        {hasMoreRecords && !isListComplete ? (
           <span className="toolbar-scope" data-scope="loaded-only">
             {showDetailedScopeCounts
               ? locale === "en"

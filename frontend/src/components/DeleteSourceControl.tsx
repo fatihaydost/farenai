@@ -35,7 +35,22 @@ export function DeleteSourceControl({
 
   if (!confirming) {
     return (
-      <section className="source-danger" aria-label={tx("Kaynağı sil", "Delete source", locale)}>
+      <section
+        className="source-danger setting-row"
+        aria-label={tx("Kaynağı sil", "Delete source", locale)}
+      >
+        <p className="setting-text">
+          <span className="setting-name">
+            {tx("Bu kaynağı bırak", "Stop watching this source", locale)}
+          </span>
+          <span className="setting-hint">
+            {tx(
+              "Kayıtlar ve değişiklik geçmişi de silinir.",
+              "Its records and change history are deleted too.",
+              locale,
+            )}
+          </span>
+        </p>
         <button
           type="button"
           className="btn quiet explore-btn-danger"

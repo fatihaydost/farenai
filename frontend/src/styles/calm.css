@@ -1,0 +1,544 @@
+/* One size for every button, one line for every row; the rest opens when it is asked for. */
+
+.quiet-details > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  min-height: 28px;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--muted);
+  list-style: none;
+  cursor: pointer;
+}
+
+.quiet-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.quiet-details > summary::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin-top: -3px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg);
+}
+
+.quiet-details[open] > summary::after {
+  margin-top: 3px;
+  transform: rotate(225deg);
+}
+
+.quiet-details > summary:hover {
+  color: var(--text);
+}
+
+.quiet-details > summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.quiet-details > p {
+  margin: 4px 0 0;
+}
+
+.quiet-details[open] > .explore-schema-row,
+.quiet-details[open] > .mcp-args-textarea {
+  margin-top: 8px;
+}
+
+/* ---- Rows that open: the whole row answers, its title carries the name. ---- */
+
+.row-opener {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.row-opener::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.row-opener:focus-visible {
+  outline: 0;
+}
+
+.row-opener:focus-visible::after {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+  border-radius: var(--radius-md);
+}
+
+.alerts-panel .alert-card,
+.actions-view .action-card {
+  position: relative;
+}
+
+.alerts-panel .alert-card {
+  gap: 2px;
+  padding-block: 14px;
+}
+
+.alerts-panel .alert-card:not([data-open]):hover,
+.actions-view .action-card:not([data-open]):hover {
+  background-color: var(--row-hover);
+}
+
+.alerts-panel .alert-card:not([data-open]) .alert-body,
+.actions-view .action-card:not([data-open]) .action-card-rationale {
+  display: block;
+  overflow: hidden;
+  max-width: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* What can be pressed lies above the row's own surface. */
+.alert-card :is(.alert-links, .alert-actions),
+.action-card :is(.action-pending-editor, .action-result-block) {
+  position: relative;
+  z-index: 1;
+}
+
+.alert-actions[hidden] {
+  display: none;
+}
+
+.alert-links,
+.alert-actions {
+  margin-top: 10px;
+}
+
+.actions-view .action-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-block: 14px;
+}
+
+.actions-view .action-pending-editor {
+  margin-top: 10px;
+}
+
+/* Where an action is and when it came, as plain words and not as a badge. */
+.actions-view .action-card .action-tool-badge {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: 400 var(--fs-sm) var(--font-sans);
+}
+
+.actions-view .action-card-time .i,
+.actions-view .action-card:not([data-open]) .action-card-rationale {
+  display: none;
+}
+
+/* ---- Summaries ---- */
+
+.brief-summary--short {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.quiet-more {
+  align-self: flex-start;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: 500 var(--fs-sm) var(--font-sans);
+  cursor: pointer;
+}
+
+.quiet-more:hover {
+  color: var(--text);
+}
+
+/* ---- Notices: the icon carries the color, the ground stays calm. ---- */
+
+.state-banner--danger,
+.state-banner--warn,
+.state-banner--info,
+.explore-banner--danger,
+.explore-banner--warn,
+.explore-banner--info,
+.feed-incident-row {
+  border-color: transparent;
+  background-color: var(--surface);
+}
+
+.map-pane :is(.state-banner--danger, .state-banner--warn) {
+  background-color: var(--surface-alt);
+}
+
+/* A notice and its close button share a line. */
+.state-banner[data-banner="run-notice"] {
+  flex-flow: row nowrap;
+  align-items: center;
+}
+
+.state-banner[data-banner="run-notice"] .state-banner-actions {
+  width: auto;
+  margin: 0;
+}
+
+/* ---- Feedback: two marks and, if wanted, a note. ---- */
+
+.feedback-note-open {
+  overflow: hidden;
+  max-width: 180px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: 400 var(--fs-sm) var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.feedback-note-open:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+
+/* ---- Today: a reason is a hint, the record holds the rest. ---- */
+
+.today .today-reason {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.today-row-main {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* ---- Settings ---- */
+
+.skill-card .skill-card-preview,
+.mcp-tool-row .mcp-tool-desc {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.skill-card .skill-card-preview {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+}
+
+.skill-card .skill-card-actions,
+.skill-card .skill-delete-confirm {
+  display: flex;
+  flex-flow: row wrap;
+  gap: 8px;
+}
+
+.skill-card .skill-card-actions .btn {
+  width: auto;
+}
+
+/* A button is filled; only the main one is colored. */
+.btn.btn:not(.primary, .danger, .explore-btn-danger, .radar-btn-danger, .feedback-btn) {
+  border-color: transparent;
+  background-color: var(--surface-alt);
+}
+
+.btn.btn:not(.primary, .danger, .explore-btn-danger, .radar-btn-danger, .feedback-btn):hover:not(:disabled) {
+  background-color: var(--border);
+}
+
+.feedback-controls {
+  flex-flow: row-reverse nowrap;
+  align-items: center;
+  justify-content: flex-start;
+}
+
+.alerts-list,
+.actions-list,
+.today-group-body,
+.today-list {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* ---- One size: 36px with a mouse, 44px under a finger. ---- */
+
+@media (min-width: 721px) and (pointer: fine) {
+  .btn.btn,
+  .btn.quiet.radar-btn-danger,
+  .btn.quiet.explore-btn-danger,
+  .btn.quiet.feedback-note-save,
+  .alerts-panel .alerts-select,
+  .explore-schedule-choice .explore-select {
+    min-height: 36px;
+    height: 36px;
+    padding-inline: 14px;
+  }
+
+  /* Without this the text of the closed select is cut at the bottom in Chromium. */
+  .explore-schedule-choice .explore-select {
+    max-width: 320px;
+    padding-block: 0;
+  }
+
+  .feedback-votes .btn.btn.feedback-btn {
+    width: 32px;
+    height: 32px;
+    min-height: 32px;
+    padding: 0;
+  }
+
+  .seg-btn.seg-btn {
+    min-height: 30px;
+    padding-block: 0;
+  }
+
+  .icon-button {
+    width: 36px;
+    height: 36px;
+  }
+}
+
+@media (max-width: 720px) {
+  .btn.btn {
+    min-height: 44px;
+  }
+
+  .seg-btn.seg-btn,
+  .map-pane .tabs--page.tabs--page > [role="tab"] {
+    min-height: 38px;
+  }
+
+  .feedback-votes .btn.btn.feedback-btn {
+    width: 40px;
+    min-height: 40px;
+    padding: 0;
+  }
+
+  /* Actions of a page head are words beside its title. */
+  .alerts-panel .alerts-head-actions .btn.btn.quiet {
+    background: none;
+  }
+
+  /* A lone second action does not stretch into a second bar. */
+  .explore-actions:not(.explore-actions--sticky) .btn {
+    flex: 1 1 auto;
+    width: auto;
+  }
+
+  .alerts-panel .alerts-list,
+  .actions-view .actions-list {
+    overflow: hidden;
+    gap: 2px;
+    border-radius: var(--radius-pane);
+  }
+
+  .alerts-panel .alert-card,
+  .actions-view .action-card {
+    border-radius: 0;
+  }
+
+  .actions-view .actions-head-controls .icon-button {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+.alerts-read-all .i {
+  display: none;
+}
+
+.xray-card {
+  border-color: transparent;
+}
+
+@media (max-width: 720px) {
+  /* ---- The bar takes over the title ---- */
+
+  .mbar-title {
+    overflow: hidden;
+    flex: 1 1 auto;
+    padding: 0 12px;
+    font-size: var(--fs-lg);
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    animation: title-in 160ms var(--ease-out);
+  }
+
+  .mbar[data-scrolled] {
+    border-bottom: 1px solid var(--hair);
+  }
+
+  /* ---- Source: the first record is on the screen without scrolling ---- */
+
+  .map-stage.map-stage {
+    height: clamp(210px, 30svh, 270px);
+  }
+
+  .map-pane .xray-trigger-btn {
+    flex: 0 0 44px;
+    padding: 0;
+  }
+
+  .map-pane .xray-trigger-btn > span,
+  .map-pane .toolbar .toolbar-summary--muted,
+  .toolbar[data-few] .search {
+    display: none;
+  }
+
+  /* A filter lies below the tabs, so it looks lighter than they do. */
+  .map-pane .toolbar .seg {
+    gap: 6px;
+    padding: 0;
+    background: none;
+  }
+
+  .map-pane .toolbar .seg-btn.seg-btn {
+    min-height: 36px;
+    padding-inline: 12px;
+    border-radius: var(--radius-pill);
+  }
+
+  .map-pane .toolbar .seg-btn.is-active {
+    background-color: var(--surface-alt);
+  }
+
+  /* One line of chips that slides, as its end shows. */
+  .group-chips {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    margin-inline: -20px;
+    padding-inline: 20px;
+    scrollbar-width: none;
+  }
+
+  .group-chip {
+    flex: 0 0 auto;
+  }
+
+  /* ---- Alerts: reading all is a mark beside the title ---- */
+
+  .alerts-panel .alerts-head {
+    flex-wrap: nowrap;
+  }
+
+  .alerts-panel .alerts-head-actions .alerts-read-all.btn.btn {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+  }
+
+  .alerts-read-all .i {
+    display: block;
+    width: 20px;
+    height: 20px;
+  }
+
+  .alerts-read-all > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .actions-view .actions-filter-bar {
+    display: flex;
+    align-self: stretch;
+  }
+
+  .actions-view .actions-filter-bar .seg-btn {
+    flex: 1 1 auto;
+    padding-inline: 6px;
+  }
+
+  /* ---- X-Ray: a page like the others, with tabs that fit ---- */
+
+  .xray-tabs {
+    display: flex;
+    gap: 0;
+    margin: 0 14px 12px;
+    padding: 3px;
+    border: 0;
+    border-radius: var(--radius-lg);
+    background-color: var(--surface-alt);
+  }
+
+  .xray-tabs > [role="tab"] {
+    flex: 1 1 0;
+    justify-content: center;
+    min-height: 38px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-md);
+  }
+
+  .xray-tabs > [role="tab"][aria-selected="true"] {
+    background-color: var(--bg);
+  }
+
+  .xray-tabs > [role="tab"]::after {
+    content: none;
+  }
+
+  .xray-header {
+    border-bottom: 0;
+  }
+
+  .xray-header .xray-close-btn.btn.btn {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border-radius: 50%;
+  }
+
+  .xray-header .xray-close-btn > span,
+  .xray-header-title > .i {
+    display: none;
+  }
+}
+
+@keyframes title-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+/* The whole row is the button, so its words are not underlined like a link. */
+.today-attention .nav-item--source:hover {
+  text-decoration: none;
+}
+
+@media (max-width: 720px) {
+  .settings-main .setting-row > .btn {
+    align-self: flex-start;
+  }
+}
+
+/* The bar floats over the page, so it takes the page colour instead of a white band. */
+.explore-actions--sticky {
+  background-color: var(--bg);
+  border-top: 0;
+}

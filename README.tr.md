@@ -19,15 +19,15 @@
 FarenAI web sayfalarını canlı tablolara çevirir ve sayfada gerçekten bir şey değiştiğinde size haber verir. Bir adres verip neyi izleyeceğini söylersiniz. Bir yapay zekâ ajanı sayfayı bir kez inceler ve onun için küçük bir çıkarıcı (extractor) yazar. Bundan sonraki kontroller sizin bilgisayarınızda, ağ erişimi olmayan bir Docker sandbox'ında, yapay zekâ modeli çağrılmadan çalışır ve maliyeti $0'dır. Bir kayıt eklendiğinde, değiştiğinde ya da kaldırıldığında neyin değiştiğini bağlantılarıyla anlatan kısa bir özet gelir. Site tasarımını değiştirip çıkarıcı bozulursa FarenAI bunu fark eder, çıkarıcıyı kendisi onarır ve farkı size gösterir.
 
 <p align="center">
-  <img src="docs/media/farenai-demo-tr.gif" alt="25 saniyede FarenAI: sayfa ekleyin, ajan okusun, bir kez onaylayın, değişince özet alın, tasarım değişince kendini onarsın" width="800" />
+  <img src="docs/media/farenai-demo-tr.gif" alt="26 saniyede FarenAI: sayfa ekleyin, ajan okusun, bir kez onaylayın, değişince özet alın, tasarım değişince kendini onarsın" width="800" />
 </p>
 
 ## Nasıl çalışır
 
-1. **Sayfayı ekleyin.** Adresi yapıştırıp neyi takip edeceğinizi yazın ya da hazır bir şablonla başlayın (burslar, fiyat ve stok, ürün katalogları, resmî duyurular).
+1. **Sayfayı ekleyin.** Adresi yapıştırıp neyi takip edeceğinizi yazın ya da bir örnekle başlayın (burslar, fiyat ve stok, ürün katalogları, resmî duyurular).
 2. **Ajan sayfayı okur.** Explorer ajanı sayfaya bakar, bir Python çıkarıcı yazar, onu ağsız bir sandbox'ta dener ve size örnek kayıtları gösterir.
 3. **Bir kez onaylarsınız.** Onay, alanları ve kayıt kimliğini kilitler. Ardından iki bağımsız kontrol çıkarıcıyı canlı sayfayla karşılaştırır. Bundan sonra olağan kontroller hiç yapay zekâ çağrısı yapmaz.
-4. **Değişiklikler özete dönüşür.** Kayıtlar değişince Analist ajanı bağlantılı kısa bir özet yazar. Değişmeyen kontroller sessiz kalır. İlgili sayfaları bir **Radar** altında toplarsanız hepsi için tek özet alırsınız.
+4. **Değişiklikler özete dönüşür.** Kayıtlar değişince Analist ajanı bağlantılı kısa bir özet yazar. Değişmeyen kontroller sessiz kalır. İlgili sayfaları bir **grupta** toplarsanız hepsi için tek özet alırsınız.
 5. **Bozulma kendiliğinden onarılır.** Sayfanın düzeni değişirse Health Canary gerçek bir tasarım değişikliğini boş ya da gerçekten kısalmış bir sayfadan ayırır. Model yeni sayfayı bir kez okuyup kayıtları listeler, çıkarma kurallarını bu listeden bir algoritma türetir. Kural çıkmazsa model kod yazar. İkisi de ancak modelin okuduğu kayıtların aynısını verirse canlıya geçer; vermezse karar size kalır. PDF, JSON ve çok sayfalı kaynaklarda onarım, sayfada hâlâ görünen bilinen kayıtlarla denetlenir. Onarım doğrulanana kadar son sağlıklı kayıtlar görünür kalır.
 
 ## Özellikler
@@ -45,36 +45,43 @@ FarenAI web sayfalarını canlı tablolara çevirir ve sayfada gerçekten bir ş
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/tr/05-source.png" alt="İzlenen bir kaynak: durum, Otomatik ($0) modu, zamanlama ve son değişiklik özeti" /></td>
-    <td width="50%"><img src="docs/screenshots/tr/06-radar.png" alt="Radar kaynakları gruplar ve değişiklikleri için tek bir yapay zekâ özeti gösterir" /></td>
+    <td width="50%"><img src="docs/screenshots/tr/01-today.png" alt="Bugün sayfası: bir grupta üç yenilik, bütün kaynaklar sağlıklı" /></td>
+    <td width="50%"><img src="docs/screenshots/tr/05-source.png" alt="İzlenen bir kaynak: solda kayıtlar, sağda bir yeni ve iki değişen kaydı işaretleyen radar" /></td>
   </tr>
   <tr>
-    <td><sub><b>Kaynak sayfası.</b> Durum, $0 otomatik mod, zamanlama ve son değişiklik özeti.</sub></td>
-    <td><sub><b>Radar.</b> İlgili kaynaklar ve değişenler için tek özet.</sub></td>
+    <td><sub><b>Bugün.</b> Gece yarısından beri değişenler, gruplara göre.</sub></td>
+    <td><sub><b>Kaynak.</b> Solda kayıtlar durur, radar yeni ve değişen kayıtları işaretler.</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/tr/04-schema.png" alt="Onay ekranı kilitlenecek alanları listeler, her alanın değişiklik takibi kapatılabilir" /></td>
-    <td><img src="docs/screenshots/tr/08-self-healed.png" alt="Tasarım değişikliğinden sonra çıkarıcı kendiliğinden onarıldı ve doğrulanıyor" /></td>
+    <td><img src="docs/screenshots/tr/06-group.png" alt="Kaynakları için tek yapay zekâ özeti ve haritası olan grup sayfası" /></td>
+    <td><img src="docs/screenshots/tr/04-schema.png" alt="Onay ekranı izlenecek alanları ve kontrol sıklığını gösterir" /></td>
   </tr>
   <tr>
-    <td><sub><b>Onay.</b> Kilitlenecek alanlar ve kayıt kimliği. Bir alanın değişikliklerini izlemek istemiyorsanız etiketine tıklayın.</sub></td>
-    <td><sub><b>Kendini onarma.</b> Tasarım değişince çıkarıcı onarıldı ve yeniden doğrulanıyor.</sub></td>
+    <td><sub><b>Grup.</b> İlgili kaynaklar ve değişenler için tek özet.</sub></td>
+    <td><sub><b>Onay.</b> İzlenecek alanlar ve kontrol sıklığı. Bir alanın değişikliklerini izlemek istemiyorsanız etiketine tıklayın.</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/tr/09-xray-diff.png" alt="Agent X-Ray çıkarıcı sürümlerini ve otomatik onarımın farkını gösterir" /></td>
-    <td><img src="docs/screenshots/tr/07-alerts.png" alt="Değişen kayıtlara bağlantılı web uyarıları" /></td>
+    <td><img src="docs/screenshots/tr/08-self-healed.png" alt="Site yenilenince çıkarıcısı onarılan bir kaynağın X-Ray geçmişi" /></td>
+    <td><img src="docs/screenshots/tr/09-xray-diff.png" alt="X-Ray çıkarıcı sürümlerini ve otomatik onarımın farkını gösterir" /></td>
   </tr>
   <tr>
+    <td><sub><b>Kendini onarma.</b> Site yenilendi, çıkarıcı kendini onardı ve yeniden doğrulanıyor.</sub></td>
     <td><sub><b>X-Ray.</b> Çıkarıcı sürümleri, onarım farkı ve tek tıkla geri alma.</sub></td>
-    <td><sub><b>Uyarılar.</b> Tüm özetler tek gelen kutusunda, değişen kayıtların bağlantılarıyla.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/tr/07-alerts.png" alt="Değişen kayıtlara bağlantı veren açık bir uyarı" /></td>
+    <td><img src="docs/screenshots/tr/11-settings.png" alt="Ayarlar: yapay zekâ sağlayıcıları ve hangi işi hangi modelin yaptığı" /></td>
+  </tr>
+  <tr>
+    <td><sub><b>Uyarılar.</b> Bütün özetler tek yerde, değişen kayıtların bağlantılarıyla.</sub></td>
+    <td><sub><b>Ayarlar.</b> Yapay zekâ sağlayıcıları ve hangi işi hangi modelin yaptığı.</sub></td>
   </tr>
 </table>
 
 <details>
-<summary>Daha fazlası: ayarlar, koyu tema ve mobil</summary>
+<summary>Daha fazlası: açık tema ve telefon</summary>
 <br />
-<img src="docs/screenshots/tr/11-settings.png" alt="Ayarlar: Telegram bildirimleri ve tercih kuralları" width="100%" />
-<img src="docs/screenshots/tr/05-source-dark.png" alt="Koyu temada kaynak sayfası" width="100%" />
+<img src="docs/screenshots/tr/05-source-light.png" alt="Açık temada kaynak sayfası" width="100%" />
 <p align="center"><img src="docs/screenshots/tr/10-mobile.png" alt="Telefonda kaynak sayfası" width="320" /></p>
 </details>
 
@@ -128,21 +135,21 @@ http://127.0.0.1:5173 adresini açıp **Kaynak ekle**'ye tıklayın.
 
 ## Kullanım
 
-**Kaynak ekleyin.** **Kaynak ekle**'ye tıklayın, bir ad ve sayfa adresi girin. İsterseniz neyin takip edileceğini de yazın, örneğin "son başvuru tarihi ve tutarıyla yeni burs ilanları". Sık görülen durumlarda açıklamayı bir başlangıç şablonu doldurur. Sayfa tarayıcı gerektirmiyorsa okuma yöntemini otomatikte bırakın.
+**Kaynak ekleyin.** **Kaynak ekle**'ye tıklayın, bir ad ve sayfa adresi girin. İsterseniz neyin takip edileceğini de yazın, örneğin "son başvuru tarihi ve tutarıyla yeni burs ilanları". Sık görülen durumlarda açıklamayı hazır bir örnek doldurur. Sayfa tarayıcı gerektirmiyorsa okuma yöntemini otomatikte bırakın.
 
-**Önizlemeyi onaylayın.** Birkaç saniye sonra FarenAI bulduğu kayıtları ve kilitleyeceği alanları gösterir. Sıra, puan, oy ya da görüntülenme sayısı gibi neredeyse her ziyarette değişen alanlar uyarı üretmemeli: onaylamadan önce bu alanların **Değişiklik izlenir** etiketine tıklayıp takibi kapatın. Önizleme yanlışsa **Geri bildirimle yeniden dene** ile neyin düzeltileceğini yazın.
+**Önizlemeyi onaylayın.** Birkaç saniye sonra FarenAI bulduğu kayıtları ve kilitleyeceği alanları gösterir. Sıra, puan, oy ya da görüntülenme sayısı gibi neredeyse her ziyarette değişen alanlar uyarı üretmemeli: onaylamadan önce bu alanların **Değişiklik izlenir** etiketine tıklayıp takibi kapatın. Önizleme yanlışsa **Geri bildirimle yeniden dene** ile neyin düzeltileceğini yazın. Sayfanın ne sıklıkla kontrol edileceğini seçip onaylayın; varsayılan saatte birdir. İlk kontrol hemen başlar.
 
-**Doğrulamaya bırakın.** Kaynak *Doğrulama 0/2* ile başlar. Her kontrol, çıkarıcıyı sayfanın bağımsız bir okumasıyla karşılaştırır. İki farklı kayıt kümesi tuttuğunda kaynak **Otomatik ($0)** moda geçer. **Otomatik kontrol**'ü açıp bir aralık seçin ya da istediğiniz an **Şimdi kontrol et**'e basın.
+**Doğrulamaya bırakın.** Kaynak *Doğrulama 0/2* ile başlar. Her kontrol, çıkarıcıyı sayfanın bağımsız bir okumasıyla karşılaştırır. İki farklı kayıt kümesi tuttuğunda kaynak **Otomatik ($0)** moda geçer. Aralığı kaynağın **Kontrol** sekmesinden değiştirebilir, **Otomatik kontrol**'ü kapatabilir ya da istediğiniz an **Şimdi kontrol et**'e basabilirsiniz. Sayfa bir anda boş gelirse kayıtlarınız silinmez: FarenAI buna ancak en az bir saate yayılan üç boş kontrolden sonra inanır. İlgilenmenizi gerektiren kaynak uyarı gönderir ve en çok saatte bir yeniden denenir.
 
-**Özetleri okuyun.** Kayıtlar değişince kaynak sayfasında ve **Uyarılar**'da bir değişiklik özeti çıkar. Öğeleri 👍 ya da 👎 ile değerlendirin. Birkaç kaynağı tek özet ve tek zamanlama altında toplamak için bir **Radar** oluşturun.
+**Özetleri okuyun.** Kayıtlar değişince kaynak sayfasında ve **Uyarılar**'da bir değişiklik özeti çıkar. Öğeleri 👍 ya da 👎 ile değerlendirin. Birkaç kaynağı tek özet ve tek zamanlama altında toplamak için bir grup oluşturun.
 
-**Gürültüyü ayarlayın.** **Ayarlar → Tercihler**'de susturma kuralları (örneğin "Sponsorlu") ve öne çıkarma kuralları ekleyin ya da değerlendirmelerinizi kurala çevirmek için **Geri bildirimden kural çıkar**'a tıklayın. Susturma kuralları eşleşen değişiklikleri yapay zekâ çağrısından önce eler.
+**Gürültüyü ayarlayın.** **Ayarlar → Bildirimler**'de susturma kuralları (örneğin "Sponsorlu") ve öne çıkarma kuralları ekleyin ya da değerlendirmelerinizi kurala çevirmek için **Geri bildirimden kural çıkar**'a tıklayın. Susturma kuralları eşleşen değişiklikleri yapay zekâ çağrısından önce eler.
 
 **Site değiştiğinde.** Bir şey yapmanız gerekmez. Kaynak önce *Onarılıyor*, sonra *Doğrulama* durumunu gösterir ve onarılan çıkarıcı doğrulanınca Otomatik moda döner. Çıkarıcıda neyin değiştiğini görmek, bir düzenlemeyi sandbox'ta denemek ya da eski bir sürüme dönmek için kaynakta **X-Ray**'i açın.
 
 **Kaynağı kaldırın.** Kaynak sayfasının en altındaki **Kaynağı sil**, onaydan sonra kaynağı kayıtları, geçmişi ve sürümleriyle birlikte siler.
 
-**Telegram (isteğe bağlı).** `~/.config/faren/.env` dosyasına `TELEGRAM_BOT_TOKEN` ve `TELEGRAM_CHAT_ID` ekleyip sunucuyu yeniden başlatın. Sonra **Ayarlar → Tercihler**'de bildirimleri açıp bir test mesajı gönderin.
+**Telegram (isteğe bağlı).** `~/.config/faren/.env` dosyasına `TELEGRAM_BOT_TOKEN` ve `TELEGRAM_CHAT_ID` ekleyip sunucuyu yeniden başlatın. Sonra **Ayarlar → Bildirimler**'de bildirimleri açıp bir test mesajı gönderin.
 
 ## Yapılandırma
 

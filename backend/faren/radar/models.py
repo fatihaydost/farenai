@@ -15,6 +15,7 @@ from faren.urls import is_safe_clickable_http_url
 
 MAX_FETCH_BACKOFF_EXP: int = 5
 MIN_SCHEDULE_INTERVAL_S: int = 60
+DEFAULT_APPROVED_SCHEDULE_INTERVAL_S: int = 3600
 MAX_SCHEDULE_INTERVAL_S: int = 86_400
 MAX_ANALYST_ITEMS_FOR_LLM: int = 15
 
@@ -514,6 +515,7 @@ __all__ = [
     "MAX_ANALYST_ITEMS_FOR_LLM",
     "MAX_FETCH_BACKOFF_EXP",
     "MAX_SCHEDULE_INTERVAL_S",
+    "DEFAULT_APPROVED_SCHEDULE_INTERVAL_S",
     "MIN_SCHEDULE_INTERVAL_S",
     "AlertLink",
     "AlertSeverity",

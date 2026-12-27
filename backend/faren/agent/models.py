@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 import unicodedata
 from collections.abc import Sequence
 from typing import Annotated, Any, Literal
@@ -179,6 +180,18 @@ class InspectAction(BaseModel):
         return (start, end)
 
 
+_FIELD_NAME_RE: re.Pattern[str] = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# Letters that Unicode does not split into a base letter and a mark.
+_PLAIN_LETTERS = str.maketrans({"ı": "i", "ß": "ss", "ø": "o", "Ø": "O", "æ": "ae", "Æ": "Ae"})
+
+
+def _ascii_field_name(name: str) -> str:
+    """``sürüm_adı`` -> ``surum_adi``; a name that still breaks the rule is returned unchanged."""
+    decomposed = unicodedata.normalize("NFKD", name.translate(_PLAIN_LETTERS))
+    plain = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+    return plain if _FIELD_NAME_RE.fullmatch(plain) else name
+
+
 class ProposeSpecAction(BaseModel):
     """Propose a candidate SourceSpec; host runs AST, dry-run, and memorization checks in-turn."""
 
@@ -191,6 +204,49 @@ class ProposeSpecAction(BaseModel):
     extractor_code: str = Field(..., min_length=1)
     summary: str = Field(default="", max_length=MAX_SUMMARY_LENGTH)
     promoted_xhr_url: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _plain_field_names(cls, data: Any) -> Any:
+        """Models name fields in the user's language; spell those names in ASCII everywhere."""
+        if not isinstance(data, dict) or not isinstance(data.get("record_schema"), dict):
+            return data
+        schema = data["record_schema"]
+        fields = schema.get("fields")
+        if not isinstance(fields, list):
+            return data
+        names = [
+            field["name"]
+            for field in fields
+            if isinstance(field, dict) and isinstance(field.get("name"), str)
+        ]
+        renamed = {name: _ascii_field_name(name) for name in names}
+        # Two names that would become one stay as they are and fail validation.
+        if all(old == new for old, new in renamed.items()) or len(set(renamed.values())) != len(
+            names
+        ):
+            return data
+
+        def rename(value: Any) -> Any:
+            return renamed.get(value, value) if isinstance(value, str) else value
+
+        result = dict(data)
+        result["record_schema"] = {
+            **schema,
+            "fields": [
+                {**field, "name": rename(field.get("name"))} if isinstance(field, dict) else field
+                for field in fields
+            ],
+        }
+        if isinstance(data.get("record_key"), list):
+            result["record_key"] = [rename(item) for item in data["record_key"]]
+        if isinstance(data.get("extractor_code"), str):
+            code = data["extractor_code"]
+            for old, new in renamed.items():
+                if old != new:
+                    code = re.sub(rf"(?<!\w){re.escape(old)}(?!\w)", new, code)
+            result["extractor_code"] = code
+        return result
 
     @field_validator("extractor_code")
     @classmethod

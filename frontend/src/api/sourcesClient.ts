@@ -2428,16 +2428,29 @@ export async function fetchSourceExploreSession(
   return parsed;
 }
 
+/** Choices made on the approval screen; anything left out keeps the server default. */
+export interface ExploreApproveOptions {
+  readonly untrackedFields?: readonly string[];
+  readonly scheduleEnabled?: boolean;
+  readonly scheduleIntervalS?: number;
+}
+
 export async function approveExploreSession(
   sessionId: string,
   signal?: AbortSignal,
-  untrackedFields?: readonly string[],
+  options: ExploreApproveOptions = {},
 ): Promise<ExploreApproveResponse> {
   const encodedId = encodeSessionId(sessionId);
-  const body =
-    untrackedFields !== undefined && untrackedFields.length > 0
-      ? JSON.stringify({ untracked_fields: [...new Set(untrackedFields)] })
-      : "{}";
+  const { untrackedFields = [], scheduleEnabled, scheduleIntervalS } = options;
+  const body = JSON.stringify({
+    ...(untrackedFields.length > 0
+      ? { untracked_fields: [...new Set(untrackedFields)] }
+      : {}),
+    ...(scheduleEnabled !== undefined ? { schedule_enabled: scheduleEnabled } : {}),
+    ...(scheduleIntervalS !== undefined
+      ? { schedule_interval_s: scheduleIntervalS }
+      : {}),
+  });
   return requestJson(
     `/api/explore-sessions/${encodedId}/approve`,
     buildJsonMutationInit("POST", body, signal),

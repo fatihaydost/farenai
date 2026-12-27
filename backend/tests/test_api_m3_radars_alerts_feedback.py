@@ -663,10 +663,14 @@ async def test_radar_batch_202_conflicts_paused_allowed_skips_and_consolidates_o
             assert start_resp.status_code == 202
             started = RadarBatchStartResponse.model_validate(start_resp.json())
             assert started.radar_id == "rad_main"
-            assert started.accepted_source_ids == ["src_1", "src_2", "src_3"]
+            assert started.accepted_source_ids == [
+                "src_1",
+                "src_2",
+                "src_3",
+                "src_needs_attn",
+            ]
             assert set(started.skipped_source_ids) == {
                 "src_exploring",
-                "src_needs_attn",
                 "src_locked",
             }
             assert batch_service.is_batch_running("rad_main") is True

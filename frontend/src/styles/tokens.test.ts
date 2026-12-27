@@ -25,6 +25,7 @@ interface TestFs {
   publicBrandDir: string;
   indexHtmlPath: string;
   tokensCssPath: string;
+  appCssPath: string;
 }
 
 async function loadTestFs(): Promise<TestFs> {
@@ -48,6 +49,7 @@ async function loadTestFs(): Promise<TestFs> {
     publicBrandDir: path.resolve(frontendRoot, "public/brand"),
     indexHtmlPath: path.resolve(frontendRoot, "index.html"),
     tokensCssPath: path.resolve(stylesDir, "tokens.css"),
+    appCssPath: path.resolve(stylesDir, "app.css"),
   };
 }
 
@@ -176,17 +178,16 @@ const REQUIRED_M0_ALIASES = [
   "--radius-sm",
   "--radius-md",
   "--radius-pill",
+  "--radius-dot",
 ] as const;
 
 describe("Self-hosted fonts and brand assets", () => {
-  it("ships compressed Atkinson Hyperlegible Next woff2 weights 400/600/700, OFL.txt, and zero .ttf files", async () => {
+  it("ships the compressed Google Sans Flex variable woff2 with its OFL text, and zero .ttf files", async () => {
     const { fs, path, publicFontsDir } = await loadTestFs();
     expect(fs.existsSync(publicFontsDir)).toBe(true);
 
     const fontFiles = [
-      "atkinson-hyperlegible-next-400.woff2",
-      "atkinson-hyperlegible-next-600.woff2",
-      "atkinson-hyperlegible-next-700.woff2",
+      "google-sans-flex-400-700.woff2",
     ];
 
     for (const fileName of fontFiles) {
@@ -206,11 +207,14 @@ describe("Self-hosted fonts and brand assets", () => {
       "uncompressed .ttf files must not be left in public/fonts",
     ).toEqual([]);
 
-    const oflPath = path.resolve(publicFontsDir, "OFL.txt");
-    expect(fs.existsSync(oflPath)).toBe(true);
-    const oflText = fs.readFileSync(oflPath, "utf8");
-    expect(oflText).toMatch(/OFL-1\.1|SIL Open Font License/i);
-    expect(oflText).toMatch(/Atkinson Hyperlegible Next/i);
+    for (const family of ["Google Sans Flex"]) {
+      const slug = family.toLowerCase().replaceAll(" ", "-");
+      const oflPath = path.resolve(publicFontsDir, `${slug}-OFL.txt`);
+      expect(fs.existsSync(oflPath), `missing licence for ${family}`).toBe(true);
+      const oflText = fs.readFileSync(oflPath, "utf8");
+      expect(oflText).toMatch(/OFL-1\.1|SIL Open Font License/i);
+      expect(oflText).toContain(family);
+    }
   });
 
   it("ships all five Set A brand SVGs with valid viewBox and zero external references", async () => {
@@ -279,19 +283,35 @@ describe("index.html local-only Turkish shell contract", () => {
 });
 
 describe("tokens.css Set A dual-theme and accessibility contract", () => {
-  it("contains zero external URLs and declares local woff2 @font-face rules for 400, 600, 700", async () => {
+  it("contains zero external URLs and declares local variable woff2 @font-face rule for Google Sans Flex", async () => {
     const { fs, tokensCssPath } = await loadTestFs();
     const css = stripCssComments(fs.readFileSync(tokensCssPath, "utf8"));
 
     expect(findDisallowedExternalUrls(css)).toEqual([]);
 
-    for (const weight of [400, 600, 700]) {
+    for (const [family, min, max] of [
+      ["Google Sans Flex", 400, 700],
+    ] as const) {
       const pattern = new RegExp(
-        `@font-face\\s*\\{[^}]*font-family:\\s*["']Atkinson Hyperlegible Next["'][^}]*url\\(["']\\/fonts\\/atkinson-hyperlegible-next-${weight}\\.woff2["']\\)\\s*format\\(["']woff2["']\\)[^}]*font-weight:\\s*${weight}[^}]*\\}`,
+        `@font-face\\s*\\{[^}]*font-family:\\s*["']${family}["'][^}]*url\\(["']\\/fonts\\/${family.toLowerCase().replaceAll(" ", "-")}-${min}-${max}\\.woff2["']\\)\\s*format\\(["']woff2["']\\)[^}]*font-weight:\\s*${min} ${max}[^}]*\\}`,
         "i",
       );
-      expect(css, `missing @font-face for weight ${weight}`).toMatch(pattern);
+      expect(css, `missing @font-face for ${family}`).toMatch(pattern);
     }
+  });
+
+  it("rounds corners from one small scale, never with a literal", async () => {
+    const { fs, tokensCssPath, appCssPath } = await loadTestFs();
+    const tokens = stripCssComments(fs.readFileSync(tokensCssPath, "utf8"));
+    const root = parseDeclarations(findBlockAfterSelector(tokens, /(?:^|\n)\s*:root\s*\{/) ?? "");
+    expect(
+      ["--radius-sm", "--radius-md", "--radius-lg", "--radius-pill"].map((name) => root.get(name)),
+    ).toEqual(["5px", "8px", "10px", "999px"]);
+    const app = stripCssComments(fs.readFileSync(appCssPath, "utf8"));
+    const literal = (app.match(/border-radius:[^;]+;/g) ?? []).filter(
+      (rule) => !/^border-radius:\s*(?:var\(--radius-[a-z]+\)|0|\s)+;$/.test(rule),
+    );
+    expect(literal).toEqual([]);
   });
 
   it("declares all Set A semantic tokens in :root, [data-theme='dark'], and @media (prefers-color-scheme: dark)", async () => {
@@ -406,8 +426,8 @@ describe("tokens.css Set A dual-theme and accessibility contract", () => {
 
     // Dark theme exact Set A colors (identical across [data-theme="dark"] and prefers-color-scheme)
     for (const darkScope of [darkAttr, darkMedia]) {
-      expect(resolveCssVar("--bg", darkScope, light)).toBe("#0b1110");
-      expect(resolveCssVar("--surface", darkScope, light)).toBe("#171d1c");
+      expect(resolveCssVar("--bg", darkScope, light)).toBe("#141a19");
+      expect(resolveCssVar("--surface", darkScope, light)).toBe("#1b2221");
       expect(resolveCssVar("--primary", darkScope, light)).toBe("#6da499");
       expect(resolveCssVar("--text", darkScope, light)).toBe("#f1f4f3");
       expect(resolveCssVar("--mark", darkScope, light)).toBe("#f8606f");

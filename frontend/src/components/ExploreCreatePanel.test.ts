@@ -1,10 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { setActiveLocale } from "../i18n";
-import {
-  localizeExploreValidationDetail,
-  normalizeSeedUrlInput,
-} from "./ExploreCreatePanel";
+import { normalizeSeedUrlInput } from "../lib/seedUrl";
+import { localizeExploreValidationDetail } from "./ExploreCreatePanel";
 
 describe("normalizeSeedUrlInput", () => {
   it("adds https:// to a bare host with or without a path", () => {

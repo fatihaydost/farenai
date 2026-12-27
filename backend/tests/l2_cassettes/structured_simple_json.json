@@ -1,16 +1,16 @@
 {
   "header": {
     "schema_version": 1,
-    "recorded_at": "2026-12-10T05:44:27.767175Z",
-    "model": "meta/muse-ember-1.1:free",
+    "recorded_at": "2026-12-27T13:19:59.181454Z",
+    "model": "nvidia/nemotron-3.5-super-vl:free",
     "provider": "openrouter",
     "command": "FAREN_RECORD_L2_CASSETTES=1 uv run pytest -m llm_live backend/tests/test_llm_cassettes_l2.py -v -rs"
   },
   "entries": [
     {
-      "request_fingerprint": "1ebc81ddbc55c91dddf42e453463191f86c48023bddddf8c1fa1282f8331227f",
+      "request_fingerprint": "7b8a8b055668cb2b7c84acad1ed35a00b6c814a944aad351308c21ef61660bd0",
       "normalized_request": {
-        "model": "meta/muse-ember-1.1:free",
+        "model": "nvidia/nemotron-3.5-super-vl:free",
         "messages": [
           {
             "role": "system",
@@ -28,17 +28,17 @@
         },
         "extra_body": {
           "reasoning": {
-            "effort": "low"
+            "enabled": false
           }
         }
       },
       "response": {
         "text": "{\"source_id\": \"synthetic-notices-01\", \"item_count\": 2, \"status\": \"ok\", \"top_title\": \"Spring Lab Safety Orientation\"}",
         "finish_reason": "stop",
-        "prompt_tokens": 124,
-        "completion_tokens": 191,
-        "total_tokens": 315,
-        "reasoning_tokens": 147,
+        "prompt_tokens": 129,
+        "completion_tokens": 37,
+        "total_tokens": 166,
+        "reasoning_tokens": 0,
         "provider_error": null
       },
       "error": null

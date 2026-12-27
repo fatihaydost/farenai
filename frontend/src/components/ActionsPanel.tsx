@@ -18,7 +18,6 @@ import {
   ClockIcon,
   PlayIcon,
   RefreshIcon,
-  ShieldCheckIcon,
   XIcon,
 } from "./Icons";
 
@@ -103,6 +102,44 @@ function getActionStatusClass(status: PendingActionStatus): string {
   }
 }
 
+/** One field per value of a flat argument object; anything deeper is left to the JSON view. */
+function ArgumentFields({
+  draft,
+  disabled,
+  onChange,
+}: {
+  readonly draft: string;
+  readonly disabled: boolean;
+  readonly onChange: (next: string) => void;
+}) {
+  let values: Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(draft);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      return null;
+    }
+    values = parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  return Object.entries(values)
+    .filter(([, value]) => typeof value === "string")
+    .map(([name, value]) => (
+      <label key={name} className="xray-field">
+        <span className="xray-label">{name}</span>
+        <input
+          type="text"
+          className="xray-input"
+          value={value as string}
+          disabled={disabled}
+          onChange={(event) =>
+            onChange(JSON.stringify({ ...values, [name]: event.target.value }, null, 2))
+          }
+        />
+      </label>
+    ));
+}
+
 export function ActionsPanel({
   refreshSignal = 0,
   onPendingCountChange,
@@ -131,6 +168,9 @@ export function ActionsPanel({
 
   const onPendingCountChangeRef = useRef(onPendingCountChange);
   onPendingCountChangeRef.current = onPendingCountChange;
+
+  /** `null` until a request is opened or closed by hand. */
+  const [openId, setOpenId] = useState<string | null>(null);
 
   const loadActions = useCallback(
     (mode: ActionFilterMode, signal?: AbortSignal): void => {
@@ -245,9 +285,10 @@ export function ActionsPanel({
       .catch((err: unknown) => {
         const status = err instanceof ApiError ? err.status : null;
         const detail = err instanceof ApiError ? err.detail : null;
-        setError(formatActionErrorMessage(status, detail, localeRef.current));
         setBusyActionId(null);
+        // Reloading clears the previous message, so this one is set after it.
         loadActions(filterModeRef.current);
+        setError(formatActionErrorMessage(status, detail, localeRef.current));
       });
   };
 
@@ -273,9 +314,10 @@ export function ActionsPanel({
       .catch((err: unknown) => {
         const status = err instanceof ApiError ? err.status : null;
         const detail = err instanceof ApiError ? err.detail : null;
-        setError(formatActionErrorMessage(status, detail, localeRef.current));
         setBusyActionId(null);
+        // Reloading clears the previous message, so this one is set after it.
         loadActions(filterModeRef.current);
+        setError(formatActionErrorMessage(status, detail, localeRef.current));
       });
   };
 
@@ -287,11 +329,11 @@ export function ActionsPanel({
       key: "pending",
       label:
         pendingCount > 0
-          ? `${tx("Onay bekleyen", "Pending")} (${formatCount(pendingCount, locale)})`
-          : tx("Onay bekleyen", "Pending"),
+          ? `${tx("Bekleyen", "Pending")} ${formatCount(pendingCount, locale)}`
+          : tx("Bekleyen", "Pending"),
     },
     { key: "all", label: tx("Tümü", "All") },
-    { key: "executed", label: tx("Çalıştırılan", "Executed") },
+    { key: "executed", label: tx("Yapılan", "Done") },
     { key: "rejected", label: tx("Reddedilen", "Rejected") },
   ];
 
@@ -303,11 +345,11 @@ export function ActionsPanel({
     >
       <div className="page-head">
         <div>
-          <h1 id={headingId}>{tx("Eylem Onay Kuyruğu", "Action Approval Queue")}</h1>
+          <h1 id={headingId}>{tx("Onaylar", "Approvals")}</h1>
           <p className="page-sub">
             {tx(
-              "Önerilen MCP araç çağrılarını çalıştırılmadan önce inceleyin, parametrelerini düzenleyin veya reddedin.",
-              "Inspect proposed MCP tool calls, edit arguments, or reject them before anything executes.",
+              "Siz onaylamadan hiçbiri çalışmaz.",
+              "Nothing runs until you approve it.",
             )}
           </p>
         </div>
@@ -315,12 +357,13 @@ export function ActionsPanel({
         <div className="actions-head-controls">
           <button
             type="button"
-            className="btn"
+            className="icon-button"
+            aria-label={tx("Yenile", "Refresh")}
+            title={tx("Yenile", "Refresh")}
             disabled={loading}
             onClick={() => loadActions(filterMode)}
           >
             <RefreshIcon />
-            <span>{tx("Yenile", "Refresh")}</span>
           </button>
           {onClose !== undefined ? (
             <button type="button" className="btn" onClick={onClose}>
@@ -328,19 +371,6 @@ export function ActionsPanel({
             </button>
           ) : null}
         </div>
-      </div>
-
-      <div
-        className="state-banner state-banner--info"
-        data-actions-hitl-banner="true"
-      >
-        <ShieldCheckIcon />
-        <p className="state-banner-text">
-          {tx(
-            "Önerilen dış eylemler asla otomatik çalışmaz; yalnızca siz parametreleri inceleyip onayladıktan sonra yürütülür.",
-            "Proposed external actions never run automatically; they execute only after you inspect arguments and approve.",
-          )}
-        </p>
       </div>
 
       <div className="actions-filter-bar" role="group" aria-label={tx("Durum filtresi", "Status filter")}>
@@ -380,18 +410,18 @@ export function ActionsPanel({
 
       {loading && actions.length === 0 ? (
         <p className="xray-muted">
-          {tx("Eylem kuyruğu yükleniyor…", "Loading action queue…")}
+          {tx("Yükleniyor…", "Loading…")}
         </p>
       ) : actions.length === 0 ? (
-        <div className="xray-card actions-empty" data-actions-empty="true">
-          <p className="xray-muted">
+        <div className="empty-state" data-actions-empty="true">
+          <p className="empty-state-body">
             {filterMode === "pending"
               ? tx(
-                  "Şu anda onay bekleyen dış eylem yok. Etkin bir MCP aracını Ayarlar > MCP Sunucuları bölümünde 'Onay gerektirir' olarak ayarladığınızda yeni değişiklik önerileri burada görünür.",
-                  "No external actions are waiting for approval right now. When an enabled MCP tool is set to 'Requires approval' in Settings > MCP Servers, proposed follow-ups will appear here.",
+                  "Onayınızı bekleyen bir şey yok. Dış araç kullanmak isterseniz Ayarlar > Araç bağlantıları bölümünden ekleyebilirsiniz.",
+                  "Nothing is waiting for your approval. To use outside tools, add one in Settings > Tool connections.",
                 )
               : tx(
-                  "Bu filtre için kayıtlı eylem bulunamadı.",
+                  "Bu filtrede kayıt yok.",
                   "No actions match this filter.",
                 )}
           </p>
@@ -400,6 +430,8 @@ export function ActionsPanel({
         <div className="actions-list" data-actions-list="true">
           {actions.map((action) => {
             const isBusy = busyActionId === action.action_id;
+            // A single request has nothing to be picked from, so it is open from the start.
+            const isOpen = openId === null ? actions.length === 1 : openId === action.action_id;
             const argsId = `action-args-${action.action_id}`;
             const noteId = `action-note-${action.action_id}`;
             const argsDraft =
@@ -414,13 +446,23 @@ export function ActionsPanel({
             return (
               <article
                 key={action.action_id}
-                className="xray-card action-card"
+                className="list-item action-card"
                 data-action-id={action.action_id}
                 data-action-status={action.status}
+                data-open={isOpen ? "true" : undefined}
               >
                 <div className="action-card-head">
                   <div className="action-card-title-group">
-                    <h2 className="action-card-title">{action.title}</h2>
+                    <h2 className="action-card-title">
+                      <button
+                        type="button"
+                        className="row-opener"
+                        aria-expanded={isOpen}
+                        onClick={() => setOpenId(isOpen ? "" : action.action_id)}
+                      >
+                        {action.title}
+                      </button>
+                    </h2>
                     <div className="action-card-meta">
                       <code className="action-tool-badge">
                         {action.server_name_snapshot} · {action.tool_name}
@@ -431,7 +473,7 @@ export function ActionsPanel({
                           {formatTimestampTr(action.created_at, now, locale)}
                         </span>
                       </span>
-                      {action.status === "pending" ? (
+                      {isOpen && action.status === "pending" ? (
                         <span className="xray-muted num">
                           {tx("Son onay:", "Expires:")}{" "}
                           {formatTimestampTr(action.expires_at, now, locale)}
@@ -439,19 +481,29 @@ export function ActionsPanel({
                       ) : null}
                     </div>
                   </div>
-                  <span className={getActionStatusClass(action.status)}>
-                    {getActionStatusLabel(action.status, locale)}
-                  </span>
+                  {filterMode === "all" ? (
+                    <span className={getActionStatusClass(action.status)}>
+                      {getActionStatusLabel(action.status, locale)}
+                    </span>
+                  ) : null}
                 </div>
 
                 {action.rationale ? (
                   <p className="action-card-rationale">{action.rationale}</p>
                 ) : null}
 
-                {action.status === "pending" ? (
+                {isOpen && action.status === "pending" ? (
                   <div className="action-pending-editor">
-                    <div className="xray-field">
-                      <label className="xray-label" htmlFor={argsId}>
+                    <ArgumentFields
+                      draft={argsDraft}
+                      disabled={isBusy}
+                      onChange={(next) =>
+                        setArgsDraftById((prev) => ({ ...prev, [action.action_id]: next }))
+                      }
+                    />
+                    <details className="quiet-details">
+                      <summary>{tx("JSON olarak düzenle", "Edit as JSON")}</summary>
+                      <label className="sr-only" htmlFor={argsId}>
                         {tx(
                           "Araç argümanları (düzenlenebilir JSON)",
                           "Tool arguments (editable JSON)",
@@ -471,7 +523,7 @@ export function ActionsPanel({
                           }))
                         }
                       />
-                    </div>
+                    </details>
 
                     <div className="xray-field">
                       <label className="xray-label" htmlFor={noteId}>
@@ -527,7 +579,7 @@ export function ActionsPanel({
                   </div>
                 ) : null}
 
-                {action.status === "executed" || action.status === "failed" ? (
+                {isOpen && (action.status === "executed" || action.status === "failed") ? (
                   <div className="action-result-block">
                     {action.executed_at ? (
                       <p className="xray-muted num">
@@ -586,7 +638,7 @@ export function ActionsPanel({
                   </div>
                 ) : null}
 
-                {action.status === "rejected" || action.status === "expired" ? (
+                {isOpen && (action.status === "rejected" || action.status === "expired") ? (
                   <div className="action-result-block">
                     {action.decided_at ? (
                       <p className="xray-muted num">

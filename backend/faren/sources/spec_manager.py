@@ -957,6 +957,16 @@ class SpecManager:
             candidate_spec.record_schema,
             candidate_spec.record_key,
         )
+        expected = candidate_spec.expectations
+        if (
+            not validation_errors
+            and len(validated_records) < expected.min_records
+            and not (expected.can_be_empty and not validated_records)
+        ):
+            validation_errors = [
+                f"too_few_records: extracted {len(validated_records)}, "
+                f"at least {expected.min_records} expected"
+            ]
         redacted_errors = [redact_secrets(err, current_secrets) for err in validation_errors]
 
         if redacted_errors:

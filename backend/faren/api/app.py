@@ -155,8 +155,10 @@ from faren.api.dto import (
     WorkspaceUsageResponse,
 )
 from faren.api.explore_router import create_explore_router
+from faren.api.hosted import SessionMiddleware, create_auth_router, mount_interface
 from faren.api.mcp_router import create_mcp_router
 from faren.api.preferences_router import create_preferences_router
+from faren.api.providers_router import create_providers_router, load_paid_models_choice
 from faren.api.radars_router import create_radars_router
 from faren.api.security import (
     LocalhostGuardMiddleware,
@@ -169,6 +171,7 @@ from faren.api.sources_router import create_sources_router
 from faren.api.sse import EventBus, create_sse_router
 from faren.api.telegram_router import create_telegram_router
 from faren.api.templates_router import create_templates_router
+from faren.api.today_router import create_today_router
 from faren.api.xray_router import create_xray_router
 from faren.browser.config import (
     DEFAULT_BROWSER_DOCKER_BIN,
@@ -188,19 +191,23 @@ from faren.fetch.ssrf import (
     format_dev_loopback_allow,
     parse_dev_loopback_origins,
 )
+from faren.hosting import SessionSigner
 from faren.llm.budget_store import SqliteTokenBudgetStore
 from faren.llm.model_config import (
     DEFAULT_SECRETS_ENV_PATH,
     FAREN_SECRETS_PATH_ENV,
     load_openrouter_api_key,
+    set_paid_models_choice,
 )
 from faren.llm.models import RouterConfig
 from faren.llm.openai_transport import OpenAICompatTransport
 from faren.llm.rate_limit import KeyedRpmLimiter
 from faren.llm.redaction import SecretRedactionRegistry, install_log_record_redaction
 from faren.llm.router import LLMRouter
+from faren.notify.incidents import IncidentNotifyingPublisher
 from faren.notify.preferences import PreferenceRuleService
 from faren.notify.telegram import TelegramService, load_telegram_config
+from faren.providers import ProviderKeys, ProviderRepository
 from faren.radar.batch_runner import RadarBatchService
 from faren.radar.scheduler import RadarScheduler
 from faren.sandbox.base import (
@@ -570,12 +577,14 @@ def _build_lifespan_router_config(
     *,
     api_key: str | None,
     self_bind_port: int | None = None,
+    keys: ProviderKeys | None = None,
 ) -> RouterConfig | None:
     """Resolve usable LLMRouter chains with per-role fallback to OpenRouter defaults (M5 C1)."""
     return build_effective_router_config(
         conn,
         api_key=api_key,
         self_bind_port=self_bind_port,
+        keys=keys,
     )
 
 
@@ -662,6 +671,9 @@ def create_app(
     enable_self_healing: bool | None = None,
     mcp_transport: httpx.AsyncBaseTransport | None = None,
     telegram_transport: httpx.AsyncBaseTransport | None = None,
+    session_signer: SessionSigner | None = None,
+    public_origins: Iterable[str] = (),
+    ui_dir: Path | None = None,
 ) -> FastAPI:
     """Create the FarenAI FastAPI app without opening SQLite or touching disk before lifespan."""
     if (
@@ -731,6 +743,10 @@ def create_app(
         )
     if global_daily_token_budget is not None:
         _validate_positive_budget(global_daily_token_budget, label="global_daily_token_budget")
+
+    public_origins = frozenset(public_origins)
+    if session_signer is None and (public_origins or ui_dir is not None):
+        raise ValueError("A public address needs a session_signer")
 
     valid_bind_port = _validate_bind_port(bind_port)
     validated_ports = (
@@ -1030,6 +1046,8 @@ def create_app(
                 if telegram_secrets:
                     redaction_registry.add(telegram_secrets)
 
+                set_paid_models_choice(await db.run(load_paid_models_choice))
+
                 llm_clock = time.monotonic
                 active_llm: Any
                 llm_configured: bool
@@ -1048,11 +1066,18 @@ def create_app(
                     openrouter_api_key = api_key
                     if api_key:
                         redaction_registry.add_one(api_key)
+                    provider_keys = await db.run(
+                        lambda conn: ProviderKeys(
+                            ProviderRepository.load(conn), secret_store, api_key
+                        )
+                    )
+                    redaction_registry.add(provider_keys.values())
                     router_config = await db.run(
                         lambda conn: _build_lifespan_router_config(
                             conn,
                             api_key=api_key,
                             self_bind_port=valid_bind_port,
+                            keys=provider_keys,
                         )
                     )
                     if router_config is None:
@@ -1144,6 +1169,7 @@ def create_app(
                         event_publisher=bus,
                         secrets=analyst_secrets,
                         locale_resolver=AppSettingsRepository.get_ui_locale,
+                        summaries_enabled=AppSettingsRepository.get_summarize_changes,
                         secrets_provider=redaction_registry.snapshot,
                         telegram_notifier=telegram_service,
                     )
@@ -1166,6 +1192,7 @@ def create_app(
                     if self_healing_active
                     else None
                 )
+                source_events = IncidentNotifyingPublisher(bus, db=db, telegram=telegram_service)
                 active_repair_service = (
                     RepairerService(
                         db=db,
@@ -1174,7 +1201,7 @@ def create_app(
                         fetcher=fetcher,
                         llm=active_llm,
                         lock_registry=lock_registry,
-                        event_publisher=bus,
+                        event_publisher=source_events,
                         secrets=target_secrets,
                         secrets_provider=redaction_registry.snapshot,
                     )
@@ -1186,7 +1213,7 @@ def create_app(
                     fetcher=fetcher,
                     snapshot_store=snapshot_store,
                     sandbox_runner=active_sandbox_runner,
-                    event_publisher=bus,
+                    event_publisher=source_events,
                     llm=active_llm,
                     analyst_service=active_analyst_service,
                     health_canary=active_health_canary,
@@ -1543,6 +1570,7 @@ def create_app(
                 fastapi_app.state.redaction_registry = None
                 fastapi_app.state.model_config_lock = None
                 fastapi_app.state.openrouter_api_key = None
+                set_paid_models_choice(None)
                 fastapi_app.state.radar_scheduler = None
                 fastapi_app.state.radar_batch_service = None
                 fastapi_app.state.orchestrator = None
@@ -1633,7 +1661,13 @@ def create_app(
     app.state.shutting_down = False
     app.state.server = None
 
-    app.add_middleware(LocalhostGuardMiddleware, allowed_origin_ports=validated_ports)
+    if session_signer is not None:
+        app.add_middleware(SessionMiddleware, signer=session_signer)
+    app.add_middleware(
+        LocalhostGuardMiddleware,
+        allowed_origin_ports=validated_ports,
+        public_origins=public_origins,
+    )
 
     @app.get("/api/health", response_model=HealthResponse, tags=["system"])
     async def health(request: Request) -> HealthResponse:
@@ -1684,13 +1718,18 @@ def create_app(
     app.include_router(create_sources_router())
     app.include_router(create_xray_router())
     app.include_router(create_radars_router())
+    app.include_router(create_today_router())
     app.include_router(create_settings_router())
+    app.include_router(create_providers_router())
     app.include_router(create_mcp_router())
     app.include_router(create_actions_router())
     app.include_router(create_skills_router())
     app.include_router(create_preferences_router())
     app.include_router(create_telegram_router())
     app.include_router(create_templates_router())
+    app.include_router(create_auth_router(session_signer))
+    if session_signer is not None:
+        mount_interface(app, ui_dir)
 
     return app
 

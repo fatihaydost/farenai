@@ -1292,6 +1292,18 @@
         "additionalProperties": false,
         "description": "Request payload for ``POST /api/explore-sessions/{session_id}/approve`` (accepts ``{}``).\n\n``untracked_fields`` lists proposed schema fields whose value changes should NOT raise\nchange events (for example vote counts or ranks). It is applied before the schema is locked.",
         "properties": {
+          "schedule_enabled": {
+            "default": true,
+            "title": "Schedule Enabled",
+            "type": "boolean"
+          },
+          "schedule_interval_s": {
+            "default": 3600,
+            "maximum": 86400.0,
+            "minimum": 60.0,
+            "title": "Schedule Interval S",
+            "type": "integer"
+          },
           "untracked_fields": {
             "anyOf": [
               {
@@ -1646,6 +1658,21 @@
             "minLength": 1,
             "title": "Name",
             "type": "string"
+          },
+          "secret_header_refs": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "maxProperties": 4,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret Header Refs"
           },
           "seed_url": {
             "minLength": 1,
@@ -3538,6 +3565,21 @@
         "title": "ModelConfigsListResponse",
         "type": "object"
       },
+      "ModelPolicyRequest": {
+        "additionalProperties": false,
+        "description": "Request payload for ``PUT /api/model-policy``.",
+        "properties": {
+          "free_only": {
+            "title": "Free Only",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "free_only"
+        ],
+        "title": "ModelPolicyRequest",
+        "type": "object"
+      },
       "ModelTargetDTO": {
         "additionalProperties": false,
         "description": "Editable model target preserving ``extra_body`` and structured-output settings (M5 C1).",
@@ -4262,6 +4304,11 @@
         "additionalProperties": false,
         "description": "Workspace preferences returned by ``GET /api/preferences``.",
         "properties": {
+          "summarize_changes": {
+            "description": "Whether a model writes the change summaries; off means $0 templates.",
+            "title": "Summarize Changes",
+            "type": "boolean"
+          },
           "ui_locale": {
             "enum": [
               "tr",
@@ -4272,27 +4319,43 @@
           }
         },
         "required": [
-          "ui_locale"
+          "ui_locale",
+          "summarize_changes"
         ],
         "title": "PreferencesDTO",
         "type": "object"
       },
       "PreferencesUpdateRequest": {
         "additionalProperties": false,
-        "description": "Request payload for ``PUT /api/preferences``.",
+        "description": "Request payload for ``PUT /api/preferences``; a setting left out keeps its value.",
         "properties": {
-          "ui_locale": {
-            "enum": [
-              "tr",
-              "en"
+          "summarize_changes": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Ui Locale",
-            "type": "string"
+            "title": "Summarize Changes"
+          },
+          "ui_locale": {
+            "anyOf": [
+              {
+                "enum": [
+                  "tr",
+                  "en"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ui Locale"
           }
         },
-        "required": [
-          "ui_locale"
-        ],
         "title": "PreferencesUpdateRequest",
         "type": "object"
       },
@@ -4501,6 +4564,461 @@
           "created_at"
         ],
         "title": "ProbationVerificationDTO",
+        "type": "object"
+      },
+      "ProviderCheckRequest": {
+        "additionalProperties": false,
+        "description": "Try a connection; ``provider_id`` lets the stored key stand in for an empty one.",
+        "properties": {
+          "api_key": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key"
+          },
+          "base_url": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Url"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "preset": {
+            "enum": [
+              "openrouter",
+              "anthropic",
+              "openai",
+              "local",
+              "custom"
+            ],
+            "title": "Preset",
+            "type": "string"
+          },
+          "provider_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Id"
+          }
+        },
+        "required": [
+          "preset"
+        ],
+        "title": "ProviderCheckRequest",
+        "type": "object"
+      },
+      "ProviderCheckResponse": {
+        "additionalProperties": false,
+        "description": "Result of a connection check, which costs no tokens.",
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "free_count": {
+            "default": 0,
+            "title": "Free Count",
+            "type": "integer"
+          },
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency Ms"
+          },
+          "model_count": {
+            "default": 0,
+            "title": "Model Count",
+            "type": "integer"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "key",
+                  "address",
+                  "timeout",
+                  "answer"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "ProviderCheckResponse",
+        "type": "object"
+      },
+      "ProviderDTO": {
+        "additionalProperties": false,
+        "description": "A connected model provider; the key itself never leaves the server.",
+        "properties": {
+          "base_url": {
+            "title": "Base Url",
+            "type": "string"
+          },
+          "key_source": {
+            "enum": [
+              "stored",
+              "file",
+              "none"
+            ],
+            "title": "Key Source",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "preset": {
+            "enum": [
+              "openrouter",
+              "anthropic",
+              "openai",
+              "local",
+              "custom"
+            ],
+            "title": "Preset",
+            "type": "string"
+          },
+          "provider_id": {
+            "title": "Provider Id",
+            "type": "string"
+          },
+          "used_by_roles": {
+            "items": {
+              "enum": [
+                "explorer",
+                "repairer",
+                "analyst",
+                "canary"
+              ],
+              "type": "string"
+            },
+            "title": "Used By Roles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "provider_id",
+          "preset",
+          "name",
+          "base_url",
+          "key_source",
+          "used_by_roles"
+        ],
+        "title": "ProviderDTO",
+        "type": "object"
+      },
+      "ProviderModel": {
+        "additionalProperties": false,
+        "description": "A model a provider offers, with the call settings that suit it.",
+        "properties": {
+          "completion_usd_per_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completion Usd Per M"
+          },
+          "context_length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Length"
+          },
+          "extra_body": {
+            "additionalProperties": true,
+            "title": "Extra Body",
+            "type": "object"
+          },
+          "is_free": {
+            "default": false,
+            "title": "Is Free",
+            "type": "boolean"
+          },
+          "max_tokens": {
+            "default": 8192,
+            "title": "Max Tokens",
+            "type": "integer"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "prompt_usd_per_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Usd Per M"
+          },
+          "response_format_mode": {
+            "default": "json_object",
+            "enum": [
+              "json_object",
+              "json_schema",
+              "prompt_fenced"
+            ],
+            "title": "Response Format Mode",
+            "type": "string"
+          },
+          "timeout_s": {
+            "default": 60.0,
+            "title": "Timeout S",
+            "type": "number"
+          }
+        },
+        "required": [
+          "model",
+          "name"
+        ],
+        "title": "ProviderModel",
+        "type": "object"
+      },
+      "ProviderModelsResponse": {
+        "additionalProperties": false,
+        "description": "Models one provider offers, free ones first.",
+        "properties": {
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderModel"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "provider_id": {
+            "title": "Provider Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider_id",
+          "models"
+        ],
+        "title": "ProviderModelsResponse",
+        "type": "object"
+      },
+      "ProviderPresetDTO": {
+        "additionalProperties": false,
+        "description": "A kind of provider that can be connected, with where to get a key for it.",
+        "properties": {
+          "default_base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Base Url"
+          },
+          "key_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Url"
+          },
+          "preset": {
+            "enum": [
+              "openrouter",
+              "anthropic",
+              "openai",
+              "local",
+              "custom"
+            ],
+            "title": "Preset",
+            "type": "string"
+          }
+        },
+        "required": [
+          "preset",
+          "default_base_url",
+          "key_url"
+        ],
+        "title": "ProviderPresetDTO",
+        "type": "object"
+      },
+      "ProviderSaveRequest": {
+        "additionalProperties": false,
+        "description": "Connect a provider, or change one; an empty ``api_key`` keeps the stored key.",
+        "properties": {
+          "api_key": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key"
+          },
+          "base_url": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Url"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "preset": {
+            "enum": [
+              "openrouter",
+              "anthropic",
+              "openai",
+              "local",
+              "custom"
+            ],
+            "title": "Preset",
+            "type": "string"
+          }
+        },
+        "required": [
+          "preset"
+        ],
+        "title": "ProviderSaveRequest",
+        "type": "object"
+      },
+      "ProviderSaveResponse": {
+        "additionalProperties": false,
+        "description": "A saved provider; ``restart_required`` when FarenAI started without any model.",
+        "properties": {
+          "provider": {
+            "$ref": "#/components/schemas/ProviderDTO"
+          },
+          "restart_required": {
+            "title": "Restart Required",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "provider",
+          "restart_required"
+        ],
+        "title": "ProviderSaveResponse",
+        "type": "object"
+      },
+      "ProvidersListResponse": {
+        "additionalProperties": false,
+        "description": "Connected providers, the kinds that can be connected, and the free-only switch.",
+        "properties": {
+          "free_only": {
+            "title": "Free Only",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderDTO"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "presets": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderPresetDTO"
+            },
+            "title": "Presets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "presets",
+          "free_only"
+        ],
+        "title": "ProvidersListResponse",
         "type": "object"
       },
       "RadarBatchRunRequest": {
@@ -4919,6 +5437,33 @@
               }
             ],
             "title": "Fetch Tier"
+          },
+          "secret_header_refs": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "maxProperties": 4,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret Header Refs"
+          },
+          "seed_url": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seed Url"
           }
         },
         "title": "ReExploreRequest",
@@ -8447,6 +8992,183 @@
         "title": "TemplateListResponse",
         "type": "object"
       },
+      "TodayItemDTO": {
+        "additionalProperties": false,
+        "description": "One record that arrived or changed since the start of the reader's day.",
+        "properties": {
+          "kind": {
+            "enum": [
+              "new",
+              "changed"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "published": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The record's own date, when it has one.",
+            "title": "Published"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Sentence from an already written AI summary.",
+            "title": "Reason"
+          },
+          "record_key": {
+            "title": "Record Key",
+            "type": "string"
+          },
+          "seen_at": {
+            "format": "date-time",
+            "title": "Seen At",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "record_key",
+          "kind",
+          "title",
+          "url",
+          "seen_at",
+          "published",
+          "reason"
+        ],
+        "title": "TodayItemDTO",
+        "type": "object"
+      },
+      "TodayLatestDTO": {
+        "additionalProperties": false,
+        "description": "Newest dated record of a source with nothing to report today.",
+        "properties": {
+          "published": {
+            "format": "date",
+            "title": "Published",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "title",
+          "url",
+          "published"
+        ],
+        "title": "TodayLatestDTO",
+        "type": "object"
+      },
+      "TodayResponse": {
+        "additionalProperties": false,
+        "description": "Response payload for ``GET /api/today``.",
+        "properties": {
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/TodaySourceDTO"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "since",
+          "sources"
+        ],
+        "title": "TodayResponse",
+        "type": "object"
+      },
+      "TodaySourceDTO": {
+        "additionalProperties": false,
+        "description": "What one source found today; counts cover items beyond the returned ones.",
+        "properties": {
+          "changed_count": {
+            "minimum": 0.0,
+            "title": "Changed Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TodayItemDTO"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "latest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TodayLatestDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "new_count": {
+            "minimum": 0.0,
+            "title": "New Count",
+            "type": "integer"
+          },
+          "source_id": {
+            "title": "Source Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_id",
+          "new_count",
+          "changed_count",
+          "items",
+          "latest"
+        ],
+        "title": "TodaySourceDTO",
+        "type": "object"
+      },
       "UrlTemplatePagination": {
         "additionalProperties": false,
         "description": "Pagination strategy expanding an absolute URL template with ``{page}``.",
@@ -9259,7 +9981,10 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/ExploreApproveRequest",
-                "default": {}
+                "default": {
+                  "schedule_enabled": true,
+                  "schedule_interval_s": 3600
+                }
               }
             }
           }
@@ -9930,6 +10655,53 @@
       }
     },
     "/api/model-configs/{role}": {
+      "delete": {
+        "description": "Go back to the built-in free models for one role.",
+        "operationId": "reset_role_models_api_model_configs__role__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "role",
+            "required": true,
+            "schema": {
+              "enum": [
+                "explorer",
+                "repairer",
+                "analyst",
+                "canary"
+              ],
+              "title": "Role",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleModelConfigDTO"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reset Role Models",
+        "tags": [
+          "settings"
+        ]
+      },
       "put": {
         "operationId": "update_role_model_configs_api_model_configs__role__put",
         "parameters": [
@@ -9982,6 +10754,47 @@
           }
         },
         "summary": "Update Role Model Configs",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/model-policy": {
+      "put": {
+        "operationId": "update_model_policy_api_model_policy_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelPolicyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProvidersListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Model Policy",
         "tags": [
           "settings"
         ]
@@ -10323,6 +11136,241 @@
           }
         },
         "summary": "Update Preferences",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/providers": {
+      "get": {
+        "operationId": "list_providers_api_providers_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProvidersListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Providers",
+        "tags": [
+          "settings"
+        ]
+      },
+      "post": {
+        "operationId": "create_provider_api_providers_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderSaveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderSaveResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Provider",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/providers/check": {
+      "post": {
+        "operationId": "check_provider_api_providers_check_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderCheckRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderCheckResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Check Provider",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/providers/{provider_id}": {
+      "delete": {
+        "operationId": "delete_provider_api_providers__provider_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider_id",
+            "required": true,
+            "schema": {
+              "title": "Provider Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProvidersListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Provider",
+        "tags": [
+          "settings"
+        ]
+      },
+      "put": {
+        "operationId": "update_provider_api_providers__provider_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider_id",
+            "required": true,
+            "schema": {
+              "title": "Provider Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderSaveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderSaveResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Provider",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/providers/{provider_id}/models": {
+      "get": {
+        "operationId": "list_provider_models_api_providers__provider_id__models_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider_id",
+            "required": true,
+            "schema": {
+              "title": "Provider Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderModelsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Provider Models",
         "tags": [
           "settings"
         ]
@@ -12575,6 +13623,60 @@
         "tags": [
           "templates"
         ]
+      }
+    },
+    "/api/today": {
+      "get": {
+        "operationId": "get_today_api_today_get",
+        "parameters": [
+          {
+            "description": "Start of the reader's day, in UTC.",
+            "in": "query",
+            "name": "since",
+            "required": true,
+            "schema": {
+              "description": "Start of the reader's day, in UTC.",
+              "format": "date-time",
+              "title": "Since",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The reader's calendar day.",
+            "in": "query",
+            "name": "today",
+            "required": true,
+            "schema": {
+              "description": "The reader's calendar day.",
+              "format": "date",
+              "title": "Today",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TodayResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Today"
       }
     },
     "/api/usage": {

@@ -13,10 +13,18 @@ from types import FrameType
 from typing import Any
 
 import uvicorn
+from fastapi import FastAPI
 
 from faren.api.app import create_app
 from faren.api.security import ALLOWED_LOOPBACK_HOSTS
 from faren.api.sse import EventBus
+from faren.hosting import (
+    SALT_FILENAME,
+    HostingConfigError,
+    HostingSettings,
+    SessionSigner,
+    load_or_create_salt,
+)
 from faren.storage.db import resolve_default_db_path
 from faren.storage.instance_lock import (
     INSTANCE_LOCK_FILENAME,
@@ -238,6 +246,20 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"SSE heartbeat interval in seconds (default: {DEFAULT_HEARTBEAT_INTERVAL_S}).",
     )
 
+    serve_parser = subparsers.add_parser(
+        "serve",
+        help="Run a self-hosted FarenAI behind a password.",
+        description=(
+            "Serve the API and the built interface from one address. Needs FAREN_PASSWORD and "
+            "FAREN_PUBLIC_URL. Meant for the Compose setup in deploy/."
+        ),
+    )
+    serve_parser.add_argument(
+        "--bind",
+        default="0.0.0.0",
+        help="Address to listen on (default: 0.0.0.0, inside the container).",
+    )
+
     sandbox_parser = subparsers.add_parser(
         "sandbox",
         help="Manage FarenAI's hardened Docker sandbox image.",
@@ -356,6 +378,45 @@ def _run_browser_build(args: argparse.Namespace) -> None:
         print(f"Persisted Image ID: {persist_path}")
 
 
+def _run_serve(args: argparse.Namespace) -> None:
+    """Handle ``faren serve``: the only mode that listens beyond loopback, always signed in."""
+    db_path: Path = args.db_path if args.db_path is not None else resolve_default_db_path()
+    try:
+        settings = HostingSettings.from_env()
+        salt = load_or_create_salt(db_path.expanduser().resolve().parent / SALT_FILENAME)
+    except (HostingConfigError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc
+    run_dir = settings.run_dir
+    app = create_app(
+        db_path=db_path,
+        heartbeat_interval_s=args.heartbeat_interval,
+        bind_port=args.port,
+        enable_scheduler=True,
+        sandbox_run_base_dir=run_dir / "sandbox" if run_dir is not None else None,
+        browser_run_base_dir=run_dir / "browser" if run_dir is not None else None,
+        session_signer=SessionSigner(settings.password, salt),
+        public_origins=settings.public_origins,
+        ui_dir=settings.ui_dir,
+    )
+    _run_server(app, host=args.bind, port=args.port)
+
+
+def _run_server(app: FastAPI, *, host: str, port: int) -> None:
+    config = uvicorn.Config(
+        app,
+        host=host,
+        port=port,
+        timeout_graceful_shutdown=DEFAULT_GRACEFUL_SHUTDOWN_TIMEOUT_S,
+    )
+    server = _FarenUvicornServer(config)
+    try:
+        server.run()
+    except InstanceLockError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     """Parse CLI arguments and launch the server, demo launcher, sandbox or browser CLI."""
     args = parse_args(argv)
@@ -412,24 +473,17 @@ def main(argv: Sequence[str] | None = None) -> None:
             _run_browser_build(args)
             return
 
+    if getattr(args, "command", None) == "serve":
+        _run_serve(args)
+        return
+
     app = create_app(
         db_path=args.db_path,
         heartbeat_interval_s=args.heartbeat_interval,
         bind_port=args.port,
         enable_scheduler=True,
     )
-    config = uvicorn.Config(
-        app,
-        host=args.host,
-        port=args.port,
-        timeout_graceful_shutdown=DEFAULT_GRACEFUL_SHUTDOWN_TIMEOUT_S,
-    )
-    server = _FarenUvicornServer(config)
-    try:
-        server.run()
-    except InstanceLockError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        raise SystemExit(1) from exc
+    _run_server(app, host=args.host, port=args.port)
 
 
 __all__ = [

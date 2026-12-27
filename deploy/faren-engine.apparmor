@@ -1,0 +1,8 @@
+# Ubuntu 23.10 and later refuse user namespaces to programs without a profile. The rootless
+# engine needs them. Applies only to the container that names this profile.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile faren-engine flags=(unconfined) {
+  userns,
+}

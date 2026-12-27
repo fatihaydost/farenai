@@ -10,24 +10,29 @@ import {
   formatCount,
   formatFieldValue,
   formatTimestampTr,
+  isSafeHttpUrl,
   sanitizeSingleLine,
 } from "../lib/format";
 import {
   DEFAULT_SUSPECT_ESCALATION_THRESHOLD,
   deriveTableColumns,
+  formatBriefProvenance,
   getFieldLabel,
   getIncidentReason,
   getRecordTitle,
   groupEventsByRun,
   parseBulkSummaryCounts,
   parseManualRebaselineCounts,
+  type BriefDTO,
   type ChangeEventDTO,
   type DerivedTableColumns,
   type FieldDef,
   type RecordDTO,
   type RunEventGroup,
   type SourceDetailDTO,
+  keyRepeatsTitle,
 } from "../lib/recordView";
+import { BriefSummary } from "./BriefCard";
 import { FeedbackControls } from "./FeedbackControls";
 import {
   AlertOctagonIcon,
@@ -57,6 +62,8 @@ export interface ChangeFeedProps {
     sourceId: string,
     recordKey: string,
   ) => void | Promise<unknown>;
+  /** Change summaries; each one is told with the check it was written for. */
+  readonly briefs?: readonly BriefDTO[];
   readonly now?: Date;
 }
 
@@ -334,6 +341,7 @@ function renderRecordEvent(
   schemaFieldMap: ReadonlyMap<string, FieldDef>,
   recordsByKey: ReadonlyMap<string, RecordDTO>,
   feedbackContext: ChangeFeedFeedbackContext | null,
+  reason: string | null,
   locale: Locale,
   now?: Date,
 ): ReactNode {
@@ -348,7 +356,12 @@ function renderRecordEvent(
       ? event.record_key
       : null;
   const recordKey = rawRecordKey !== null ? rawRecordKey.trim() : null;
-  const showRecordKey = recordKey !== null && recordKey !== title;
+  // A web address or a key that starts with the title says nothing new; other keys tell records apart.
+  const showRecordKey =
+    recordKey !== null && !keyRepeatsTitle(recordKey, title) && !isSafeHttpUrl(recordKey);
+  const link = event.kind !== "gone" && recordKey !== null && isSafeHttpUrl(recordKey)
+    ? recordKey
+    : null;
 
   let kindGlyph: ReactNode;
   let kindLabel: string;
@@ -400,9 +413,18 @@ function renderRecordEvent(
             {event.kind === "gone" ? (
               <s className="feed-title feed-title--gone">{title}</s>
             ) : (
-              <strong className="feed-title">{title}</strong>
+              <strong className="feed-title">
+                {link !== null ? (
+                  <a href={link} target="_blank" rel="noopener noreferrer">
+                    {title}
+                  </a>
+                ) : (
+                  title
+                )}
+              </strong>
             )}
           </div>
+          {reason !== null ? <p className="feed-reason">{reason}</p> : null}
 
           {event.kind === "new" && (showRecordKey || newEventFields !== null) ? (
             <div className="feed-meta">
@@ -434,27 +456,27 @@ function renderRecordEvent(
               </span>
             </div>
           ) : null}
-
-          {feedbackContext !== null && rawRecordKey !== null ? (
-            <div className="feed-item-feedback">
-              <FeedbackControls
-                sourceId={event.source_id}
-                recordKey={rawRecordKey}
-                radarId={feedbackContext.sourceRadarId}
-                eventId={event.event_id}
-                briefId={null}
-                feedback={
-                  feedbackContext.feedbackByKey[
-                    makeFeedbackKey(event.source_id, rawRecordKey)
-                  ] ?? null
-                }
-                busy={feedbackContext.feedbackBusy}
-                onSubmit={feedbackContext.onSubmitFeedback}
-                onDelete={feedbackContext.onDeleteFeedback}
-              />
-            </div>
-          ) : null}
         </div>
+
+        {feedbackContext !== null && rawRecordKey !== null ? (
+          <div className="feed-item-feedback">
+            <FeedbackControls
+              sourceId={event.source_id}
+              recordKey={rawRecordKey}
+              radarId={feedbackContext.sourceRadarId}
+              eventId={event.event_id}
+              briefId={null}
+              feedback={
+                feedbackContext.feedbackByKey[
+                  makeFeedbackKey(event.source_id, rawRecordKey)
+                ] ?? null
+              }
+              busy={feedbackContext.feedbackBusy}
+              onSubmit={feedbackContext.onSubmitFeedback}
+              onDelete={feedbackContext.onDeleteFeedback}
+            />
+          </div>
+        ) : null}
 
         <time className="feed-time num" dateTime={event.created_at}>
           {formatTimestampTr(event.created_at, now, locale)}
@@ -480,7 +502,7 @@ function renderBulkSummaryEvent(
     if (counts.changedCount > 0) {
       parts.push(`${formatCount(counts.changedCount, locale)} updated`);
     }
-    summaryLine = `${parts.join(", ")}. Reported as a single change.`;
+    summaryLine = `${parts.join(", ")}.`;
   } else {
     const parts = [
       `${formatCount(counts.goneCount, locale)} kayıt kaldırıldı`,
@@ -489,7 +511,7 @@ function renderBulkSummaryEvent(
     if (counts.changedCount > 0) {
       parts.push(`${formatCount(counts.changedCount, locale)} kayıt değişti`);
     }
-    summaryLine = `${parts.join(", ")}. Tek değişiklik olarak bildirildi.`;
+    summaryLine = `${parts.join(", ")}.`;
   }
 
   return (
@@ -507,7 +529,7 @@ function renderBulkSummaryEvent(
 
         <div className="feed-body">
           <strong className="feed-title">
-            {tx("Dönem listesi yenilendi", "List refreshed", locale)}
+            {tx("Liste baştan yenilendi", "The list turned over", locale)}
           </strong>
           <p className="feed-detail num">{summaryLine}</p>
           <time className="feed-time num" dateTime={event.created_at}>
@@ -728,6 +750,36 @@ function renderLoadMoreControl(
   );
 }
 
+/**
+ * The summary written for one check. A host-made one only restates the counts listed below it,
+ * so it is left out.
+ */
+function renderGroupBrief(brief: BriefDTO | undefined, locale: Locale): ReactNode {
+  if (brief === undefined) {
+    return null;
+  }
+  if (brief.status === "pending") {
+    return (
+      <p className="feed-brief-pending" role="status">
+        {tx("Kısa özet hazırlanıyor…", "Writing a short summary…", locale)}
+      </p>
+    );
+  }
+  if (formatBriefProvenance(brief, locale).tone !== "llm") {
+    return null;
+  }
+  const headline = brief.headline.trim();
+  const summary = brief.summary.trim();
+  return (
+    <div className="feed-brief" data-brief-id={brief.brief_id}>
+      {headline.length > 0 ? <p className="feed-brief-headline">{headline}</p> : null}
+      {summary.length > 0 ? (
+        <BriefSummary text={summary} className="feed-brief-summary" />
+      ) : null}
+    </div>
+  );
+}
+
 export function ChangeFeed({
   detail,
   events,
@@ -741,6 +793,7 @@ export function ChangeFeed({
   feedbackBusy = false,
   onSubmitFeedback,
   onDeleteFeedback,
+  briefs = [],
   now,
 }: ChangeFeedProps) {
   const { locale } = useLocale();
@@ -867,6 +920,12 @@ export function ChangeFeed({
   }
 
   const groups = groupEventsByRun(events);
+  const briefsByRun = new Map<string, BriefDTO>();
+  for (const brief of briefs) {
+    if (brief.run_id !== null && brief.run_id !== undefined && !briefsByRun.has(brief.run_id)) {
+      briefsByRun.set(brief.run_id, brief);
+    }
+  }
 
   return (
     <section
@@ -887,6 +946,7 @@ export function ChangeFeed({
               {getGroupMetaLabel(group, locale)}
             </span>
           </h3>
+          {renderGroupBrief(briefsByRun.get(group.runId), locale)}
 
           <ul className="feed-list">
             {group.events.map((event) => {
@@ -900,6 +960,10 @@ export function ChangeFeed({
                     schemaFieldMap,
                     recordsByKey,
                     feedbackContext,
+                    briefsByRun
+                      .get(group.runId)
+                      ?.items.find((item) => item.record_key === event.record_key)
+                      ?.reason.trim() || null,
                     locale,
                     now,
                   );

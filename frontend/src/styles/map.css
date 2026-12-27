@@ -1,0 +1,1335 @@
+/* A radar page works like a map: the drawing fills the page, the list lies over it in a panel.
+ * Side by side when there is room; otherwise the list slides over the radar while it scrolls.
+ */
+
+.map-stage {
+  --stage-fill: radial-gradient(
+    circle at 50% 50%,
+    var(--stage-lit) 0,
+    var(--stage-bg) 68%
+  );
+  overflow: hidden;
+  background-color: var(--stage-bg);
+  background-image: var(--stage-fill);
+}
+
+/* Turned by hand with the mouse; a finger turns it sideways and scrolls the page up and down. */
+.map-stage {
+  cursor: grab;
+  touch-action: pan-y;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.map-stage.is-pointing {
+  cursor: pointer;
+}
+
+.map-stage.is-dragging,
+.map-stage.is-dragging * {
+  cursor: grabbing;
+}
+
+.map-reset {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pane);
+  background-color: var(--surface);
+  box-shadow: 0 0 0 1px var(--pane-edge), var(--pane-shadow);
+  color: var(--muted);
+  cursor: pointer;
+  transition: opacity 160ms ease, transform 160ms var(--ease-out);
+}
+
+@starting-style {
+  .map-reset {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
+
+.map-reset:active {
+  transform: scale(0.97);
+}
+
+.map-reset:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .map-reset:hover {
+    color: var(--text);
+  }
+}
+
+.map-pane {
+  container: page / inline-size;
+  background-color: var(--bg);
+}
+
+.shell--map .content {
+  padding: 0;
+}
+
+/* ---- What is written on the radar ---- */
+
+.stage-ring {
+  position: absolute;
+  top: 0;
+  left: 0;
+  color: var(--stage-muted);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.stage-ring.is-off {
+  visibility: hidden;
+}
+
+.stage-tip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: max-content;
+  max-width: 280px;
+  padding: 9px 12px 10px;
+  border-radius: var(--radius-lg);
+  background-color: var(--stage-text);
+  color: var(--stage-bg);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.stage-tip strong {
+  font-weight: 500;
+  text-wrap: pretty;
+}
+
+.stage-tip span:empty {
+  display: none;
+}
+
+.stage-tip span {
+  opacity: 0.72;
+}
+
+.stage-tip.is-on {
+  opacity: 1;
+}
+
+/* The newest record, or whatever changed, stands on a pin. */
+.stage-label--pole {
+  max-width: 230px;
+  font-size: var(--fs-sm);
+}
+
+.stage-label--pole b {
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+.stage-label--pole.is-quiet {
+  white-space: normal;
+}
+
+.stage-label--pole.is-quiet b {
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  color: var(--stage-muted);
+}
+
+.stage-label--pole.is-quiet span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  max-width: 230px;
+  font-size: var(--fs-md);
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.node-label {
+  text-shadow: 0 0 4px var(--stage-bg), 0 0 9px var(--stage-bg), 0 0 14px var(--stage-bg);
+}
+
+.node-label strong {
+  font-size: var(--fs-md);
+  font-weight: 500;
+}
+
+/* A name stands on a soft patch of ground, so neither the grid nor a record runs through it. */
+.node-label::before,
+.stage-label--pole::before {
+  content: "";
+  position: absolute;
+  inset: -3px -7px;
+  z-index: -1;
+  border-radius: var(--radius-lg);
+  background-color: color-mix(in srgb, var(--stage-lit) 60%, var(--stage-bg));
+  filter: blur(6px);
+}
+
+/* The pole at the label's edge stays in sight. */
+.stage-label--pole::before {
+  inset: 0 -7px 0 7px;
+}
+
+.stage-label--pole.is-flipped::before {
+  inset: 0 7px 0 -7px;
+}
+
+/* ---- Panel ---- */
+
+.pane-head {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  margin: 0;
+  padding: 20px 20px 16px;
+}
+
+.pane-head h1 {
+  margin: 0;
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+
+.pane-head .meta {
+  flex-direction: row;
+  align-items: center;
+  gap: 2px 14px;
+  margin-top: 4px;
+  font-size: var(--fs-sm);
+}
+
+.pane-head .meta {
+  flex-wrap: nowrap;
+}
+
+.pane-head .meta-item {
+  flex: 0 0 auto;
+}
+
+/* The address gives way first; its site is at the start. */
+.pane-head .meta-item:has(> a) {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.pane-head .meta a {
+  display: block;
+  min-height: 0;
+  overflow: hidden;
+  margin: 0;
+  line-height: 28px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.pane-head .meta-item + .meta-item::before {
+  content: none;
+}
+
+/* Working as it should needs no sign; only trouble does. The words stay for screen readers. */
+.pane-head .meta-item:has(> .st.ok),
+.pane-head .meta-item:has(> .grad--probation, > .grad--scripted) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.pane-lead {
+  margin: 14px 0 0;
+  font-size: var(--fs-lg);
+  font-weight: 500;
+  line-height: 1.4;
+  text-wrap: pretty;
+}
+
+.pane-head .band-signal {
+  margin: 10px 0 0;
+  padding: 0;
+  border: 0;
+  font-size: var(--fs-md);
+  text-wrap: pretty;
+}
+
+.pane-head .band-signal strong {
+  font-weight: 500;
+}
+
+.pane-head .page-head-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.pane-head .btn.primary,
+.pane-head .btn.quiet {
+  flex: 0 1 auto;
+  width: auto;
+  min-height: 38px;
+  padding: 0 14px;
+  border-color: transparent;
+  background-color: var(--band-hair);
+  color: var(--text);
+}
+
+.pane-head .btn.primary:hover:not(:disabled),
+.pane-head .btn.quiet:hover:not(:disabled) {
+  background-color: var(--band-press);
+  opacity: 1;
+}
+
+.map-pane > .state-banners {
+  margin: 0;
+  padding: 0 20px 16px;
+}
+
+/* A plain note does not need a box; warnings keep theirs. */
+.map-pane .state-banner--info {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+.map-pane .state-banner--info > .i {
+  display: none;
+}
+
+.map-pane .state-banner .num {
+  font-variant-numeric: normal;
+}
+
+.map-pane .state-banner--info strong {
+  font-weight: 500;
+}
+
+.map-pane .tabs--page {
+  gap: 22px;
+  margin: 0;
+  padding: 0 20px;
+  background-color: var(--bg);
+}
+
+.map-pane .tab {
+  flex: 0 0 auto;
+  min-height: 44px;
+}
+
+.map-pane .tab[aria-selected="true"] {
+  border-bottom-color: var(--text);
+}
+
+.map-pane #tab-settings .tab-count {
+  display: none;
+}
+
+.map-pane .tabpanel {
+  padding: 14px 20px 28px;
+}
+
+.map-pane .toolbar {
+  margin-bottom: 6px;
+}
+
+.map-pane .toolbar-controls {
+  flex-flow: row wrap;
+  gap: 8px;
+}
+
+.map-pane .search {
+  flex: 1 1 0;
+  min-width: 140px;
+  width: auto;
+  min-height: 38px;
+  box-shadow: none;
+  background-color: var(--band-hair);
+}
+
+.map-pane .search-input {
+  min-height: 38px;
+}
+
+.map-pane .search .i {
+  color: var(--muted);
+}
+
+.map-pane .seg {
+  flex: 0 0 auto;
+  width: auto;
+  padding: 2px;
+  background-color: var(--band-hair);
+}
+
+.map-pane .seg-btn {
+  min-height: 34px;
+  padding: 0 11px;
+  border-radius: var(--radius-md);
+}
+
+.map-pane .seg-btn.is-active {
+  background-color: var(--bg);
+}
+
+/* How much of the list is loaded matters once somebody searches in it. */
+.map-pane .toolbar-scope {
+  flex-basis: 100%;
+}
+
+/* The sentence above and the first heading of the list already say it. */
+.map-pane .toolbar-summary[data-summary-mode="latest-run"],
+.map-pane .toolbar:not(:has(.search-input:not(:placeholder-shown))) .toolbar-scope,
+.map-pane .records-note:not([data-all-new]) {
+  display: none;
+}
+
+/* ---- Records in the panel ---- */
+
+.map-pane .cards {
+  margin: 0 -10px;
+}
+
+.map-pane .cards-head {
+  position: sticky;
+  top: var(--tabs-height, 45px);
+  z-index: 1;
+  padding: 16px 10px 6px;
+  background-color: var(--bg);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+
+.map-pane .card.card {
+  gap: 4px;
+  min-height: 0;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  box-shadow: none;
+}
+
+.map-pane .card-head {
+  align-items: baseline;
+  gap: 16px;
+}
+
+.map-pane .card.card .row-title {
+  font-size: var(--fs-md);
+  font-weight: 400;
+  line-height: 1.4;
+  text-wrap: pretty;
+}
+
+.map-pane .card--new .row-title,
+.map-pane .card--changed .row-title {
+  font-weight: 500;
+}
+
+.card-day {
+  flex-shrink: 0;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+
+/* The whole row is the link, so its arrow has nothing left to say. */
+.map-pane .card .icon-link {
+  position: static;
+  width: 0;
+  min-width: 0;
+  min-height: 0;
+  margin-left: -16px;
+  overflow: hidden;
+}
+
+.map-pane .card .icon-link:focus-visible {
+  outline: none;
+}
+
+.map-pane .card:has(.icon-link:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.map-pane .card[data-lit],
+.map-pane .card:active {
+  background-color: var(--row-hover);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .map-pane .card:has(.icon-link):hover {
+    background-color: var(--row-hover);
+  }
+}
+
+.map-pane .card.card .card-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+}
+
+.map-pane .card.card .card-field {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
+  text-align: left;
+}
+
+.map-pane .card-field-label,
+.map-pane .card-field-value {
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+
+.map-pane .table-footer .btn {
+  width: 100%;
+}
+
+/* ---- Changes in the panel ---- */
+
+:is(.map-pane, .side-body) .feed-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 12px;
+}
+
+:is(.map-pane, .side-body) .feed-body {
+  grid-row: 2;
+  grid-column: 1 / -1;
+}
+
+:is(.map-pane, .side-body) .feed-item-feedback {
+  grid-row: 1;
+  grid-column: 2;
+  margin: 0;
+}
+
+:is(.map-pane, .side-body) .feed-kind {
+  align-self: center;
+}
+
+:is(.map-pane, .side-body) .btn.quiet.feedback-btn {
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  background-color: transparent;
+}
+
+:is(.map-pane, .side-body) .btn.quiet.feedback-btn:hover:not(:disabled) {
+  background-color: var(--band-hair);
+}
+
+:is(.map-pane, .side-body) .feed-title {
+  font-size: var(--fs-md);
+  font-weight: 500;
+}
+
+/* ---- Group panel ---- */
+
+.map-pane .radar-title-row {
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+}
+
+/* A running group is the normal case; only a paused one is marked. */
+.map-pane .radar-status--active {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.map-pane .radar-description {
+  margin: 6px 0 0;
+  font-size: var(--fs-md);
+  color: var(--muted);
+  text-wrap: pretty;
+}
+
+.map-pane .radar-actions {
+  flex-flow: row wrap;
+  width: auto;
+  margin-top: 16px;
+}
+
+.map-pane .radar-section,
+.map-pane .radar-edit-card {
+  padding: 12px 20px;
+}
+
+.map-pane .radar-edit-card {
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+
+.map-pane .radar-section {
+  gap: 4px;
+}
+
+.map-pane .radar-section-title {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+
+.map-pane .radar-empty-note {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: var(--fs-md);
+  color: var(--muted);
+}
+
+.map-pane .radar-danger {
+  align-items: flex-start;
+  gap: 12px;
+  padding-bottom: 24px;
+}
+
+.map-pane .btn.quiet.radar-btn-danger {
+  min-height: 38px;
+  margin-left: -14px;
+  padding: 0 14px;
+  border-color: transparent;
+  background-color: transparent;
+}
+
+.map-pane .btn.quiet.radar-btn-danger:hover:not(:disabled) {
+  background-color: var(--band-danger-press);
+}
+
+.group-head {
+  margin-top: 6px;
+}
+
+.group-headline {
+  margin: 0;
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+.group-headline.is-news {
+  color: var(--accent-text);
+}
+
+.group-head > p {
+  margin: 3px 0 0;
+  color: var(--muted);
+}
+
+.group-trouble,
+.group-part ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.group-trouble {
+  margin-top: 12px;
+}
+
+.group-trouble button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background-color: var(--banner-warn-bg);
+  color: var(--text);
+  font: 500 var(--fs-md) / 1.35 var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+
+.group-trouble li + li {
+  margin-top: 4px;
+}
+
+.group-trouble .i {
+  flex: 0 0 auto;
+  color: var(--warning);
+}
+
+.group-trouble small {
+  margin-left: auto;
+  color: var(--warning);
+  font-size: var(--fs-sm);
+}
+
+.map-pane .group-feed {
+  gap: 20px;
+}
+
+.group-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.group-chip {
+  min-height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background-color: var(--band-hair);
+  color: var(--muted);
+  font: 400 var(--fs-sm) var(--font-sans);
+  cursor: pointer;
+}
+
+.group-chip:hover,
+.group-chip[data-lit] {
+  color: var(--text);
+}
+
+.group-chip.is-on {
+  background-color: var(--nav-selected);
+  color: var(--text);
+}
+
+.group-select {
+  width: 100%;
+  min-height: 38px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background-color: var(--band-hair);
+  color: var(--text);
+  font: 400 var(--fs-md) var(--font-sans);
+}
+
+.group-select option {
+  background-color: var(--surface);
+}
+
+.group-part {
+  margin-top: 18px;
+}
+
+.group-part h3 {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+
+.group-part h3 button {
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.group-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 1px 18px;
+  margin: 0 -10px;
+  padding: 9px 10px;
+  border-radius: var(--radius-md);
+}
+
+/* The line belongs between two rows; a lit row shows its own shape instead. */
+.group-row + .group-row {
+  background-image: linear-gradient(var(--hair), var(--hair));
+  background-position: 10px 0;
+  background-size: calc(100% - 20px) 1px;
+  background-repeat: no-repeat;
+}
+
+.group-row[data-lit],
+.group-row:hover {
+  background-color: var(--row-hover);
+}
+
+.group-row-main {
+  line-height: 1.4;
+  text-wrap: pretty;
+}
+
+.group-row-main a {
+  color: inherit;
+  text-decoration-color: transparent;
+}
+
+.group-row-main a:hover {
+  text-decoration-color: currentColor;
+}
+
+.group-row-news {
+  margin-left: 8px;
+  color: var(--accent-text);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.group-row time {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+
+.group-row-source {
+  grid-column: 1;
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: 400 var(--fs-sm) / 1.45 var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+
+.group-row-source:hover,
+.group-part h3 button:hover {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.group-more {
+  min-height: 34px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--primary);
+  font: 500 var(--fs-md) var(--font-sans);
+  cursor: pointer;
+}
+
+.group-more:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* ---- More actions ---- */
+
+.more-menu {
+  position: relative;
+}
+
+.more-items {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 12;
+  min-width: 170px;
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background-color: var(--surface);
+  box-shadow: var(--shadow-pop);
+}
+
+.more-items button {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--text);
+  font: 400 var(--fs-md) var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.more-items button:hover:not(:disabled) {
+  background-color: var(--row-hover);
+}
+
+.more-items button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.more-items .is-danger {
+  color: var(--danger);
+}
+
+/* ---- Side by side ---- */
+
+@media (min-width: 1160px) {
+  .shell--map .main {
+    position: relative;
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .shell--map .topbar {
+    display: none;
+  }
+
+  .shell--map[data-sidebar="closed"] .topbar {
+    display: flex;
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 8;
+    width: auto;
+    height: 48px;
+    min-height: 0;
+    padding: 0 0 0 12px;
+    background: none;
+  }
+
+  .shell--map .topbar > :not(.icon-button) {
+    display: none;
+  }
+
+  .shell--map .content,
+  .shell--map .page,
+  .shell--map .radar-workspace,
+  .map {
+    height: 100%;
+  }
+
+  .map {
+    position: relative;
+    display: grid;
+    grid-template-columns: clamp(340px, var(--list-share, 36%), calc(100% - 420px)) minmax(0, 1fr);
+    overflow: clip;
+  }
+
+  .map[data-side="closed"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .map-side:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    border-left: 1px solid var(--hair);
+  }
+
+  .side-head {
+    display: flex;
+    flex: 0 0 48px;
+    align-items: center;
+    padding: 0 52px 0 10px;
+    border-bottom: 1px solid var(--hair);
+  }
+
+  /* The border itself stays thin; the grip around it is wide enough to catch. */
+  .split-line {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: clamp(340px, var(--list-share, 36%), calc(100% - 420px));
+    z-index: 6;
+    width: 11px;
+    margin-left: -5px;
+    cursor: col-resize;
+    touch-action: none;
+  }
+
+  .split-line::after {
+    content: "";
+    position: absolute;
+    inset: 0 4px;
+    background-color: var(--primary);
+    opacity: 0;
+    transition: opacity 120ms ease;
+  }
+
+  .split-line:hover::after,
+  .split-line:focus-visible::after,
+  .map[data-dragging] .split-line::after {
+    opacity: 1;
+  }
+
+  .split-line:focus-visible {
+    outline: none;
+  }
+
+  .map[data-dragging] {
+    cursor: col-resize;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  /* The drawing must not take the pointer while the line is on its way. */
+  .map[data-dragging] :is(.map-pane, .map-side) {
+    pointer-events: none;
+  }
+
+  /* The same icon as in the menu, mirrored: it closes the other side. */
+  .side-toggle > .i {
+    transform: scaleX(-1);
+  }
+
+  .side-body .source-danger .btn {
+    width: auto;
+  }
+
+  .side-toggle {
+    position: absolute;
+    top: 7px;
+    right: 10px;
+    z-index: 7;
+  }
+
+  .map-stage:not([hidden]) {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+  .side-body:not([hidden]) {
+    container: page / inline-size;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 20px 24px 32px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+
+  .side-body--xray:not([hidden]) {
+    display: flex;
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .map-pane {
+    min-width: 0;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+
+  /* A long line is hard to follow; the list keeps a reading width in the middle of its pane. */
+  .map-pane > :not(.pane-head),
+  .pane-head > :not(h1, .radar-title-row, .page-head-actions, .radar-actions) {
+    width: 100%;
+    margin-inline: auto;
+  }
+
+  .map-pane > :not(.pane-head) {
+    max-width: 720px;
+    padding-inline: 28px;
+  }
+
+  .pane-head > :not(h1, .radar-title-row, .page-head-actions, .radar-actions) {
+    max-width: 664px;
+  }
+
+  /* Its own container, so the list keeps its row form on very wide windows too. */
+  .map-pane > .tabpanel {
+    container: page / inline-size;
+  }
+
+  /* Head of the pane: name and buttons in one line, the rest below it. */
+  .pane-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    padding: 0 28px 14px;
+  }
+
+  .pane-head > * {
+    grid-column: 1 / -1;
+  }
+
+  .pane-head > :is(h1, .radar-title-row),
+  .pane-head > :is(.page-head-actions, .radar-actions) {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    grid-row: 1;
+    align-self: stretch;
+    height: 48px;
+    margin: 0 -28px 14px;
+    border-bottom: 1px solid var(--hair);
+    background-color: var(--bg);
+  }
+
+  .pane-head > :is(h1, .radar-title-row) {
+    grid-column: 1;
+    margin-right: 0;
+    padding-left: 28px;
+    overflow: hidden;
+    font-size: var(--fs-lg);
+    font-weight: 500;
+    line-height: 47px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .pane-head > :is(.page-head-actions, .radar-actions) {
+    display: flex;
+    flex-flow: row nowrap;
+    gap: 6px;
+    grid-column: 2;
+    width: auto;
+    align-items: center;
+    margin-left: 0;
+    padding: 0 16px 0 12px;
+  }
+
+  .shell--map[data-sidebar="closed"] .pane-head > :is(h1, .radar-title-row) {
+    padding-left: 56px;
+  }
+
+  .map[data-side="closed"] .pane-head > :is(.page-head-actions, .radar-actions) {
+    padding-right: 56px;
+  }
+
+  .pane-head > .radar-title-row > h1 {
+    overflow: hidden;
+    font: inherit;
+    text-overflow: ellipsis;
+  }
+
+  .pane-head .btn.primary,
+  .pane-head .btn.quiet {
+    min-height: 32px;
+    padding: 0 12px;
+    white-space: nowrap;
+  }
+
+  .shell--map .content .page > .state-banners {
+    position: absolute;
+    right: 24px;
+    bottom: 24px;
+    z-index: 9;
+    width: 380px;
+  }
+}
+
+/* The head belongs to the name: its buttons are icons, named by their tooltip. */
+@media (min-width: 1160px) {
+  .pane-head > :is(.page-head-actions, .radar-actions) .btn > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .pane-head > :is(.page-head-actions, .radar-actions) .btn.btn {
+    width: 34px;
+    padding: 0;
+  }
+}
+
+/* Tabs of the right pane. */
+.side-tabs {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.side-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--muted);
+  font: 500 var(--fs-md) / 1 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.side-tab .i {
+  width: 16px;
+  height: 16px;
+}
+
+.side-tab:hover {
+  color: var(--text);
+}
+
+.side-tab[aria-selected="true"] {
+  background-color: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--hair);
+  color: var(--text);
+}
+
+.side-name {
+  padding-left: 10px;
+  color: var(--muted);
+}
+
+.map-side[hidden],
+.map-stage[hidden],
+.side-body[hidden] {
+  display: none;
+}
+
+.xray-inline,
+.xray-inline .xray-drawer {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  width: 100%;
+  max-width: none;
+  min-height: 0;
+  height: auto;
+  box-shadow: none;
+  border: 0;
+  animation: none;
+  background: none;
+}
+
+.xray-inline .xray-header {
+  display: none;
+}
+
+/* ---- One above the other ---- */
+
+@media (max-width: 1159.98px) {
+  .map {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .map-side {
+    display: contents;
+  }
+
+  .map-stage {
+    order: -1;
+  }
+
+  .shell--map .topbar {
+    display: none;
+  }
+
+  /* The list lies over the lower edge. */
+  .map-reset {
+    bottom: 32px;
+  }
+
+  .map-stage {
+    position: sticky;
+    top: 0;
+    height: clamp(270px, 40svh, 460px);
+  }
+
+  .map-pane {
+    position: relative;
+    z-index: 1;
+    min-height: 60svh;
+    margin-top: -18px;
+    border-radius: var(--radius-pane) var(--radius-pane) 0 0;
+    box-shadow: 0 -1px 0 var(--pane-edge), var(--pane-shadow);
+  }
+}
+
+@media (max-width: 720px) {
+  .map-stage {
+    top: 60px;
+  }
+
+  .map-pane {
+    --tabs-height: 107px;
+  }
+
+  .map-pane .search,
+  .map-pane .search-input,
+  .pane-head .btn.primary,
+  .pane-head .btn.quiet {
+    min-height: 44px;
+  }
+
+  .map-pane .seg-btn {
+    min-height: 40px;
+  }
+
+  .map-pane .radar-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 48px;
+  }
+
+  /* The group's name stands right above it. */
+  .group-headline {
+    font-size: var(--fs-lg);
+  }
+
+  .map-pane .radar-actions .more-menu .btn {
+    width: 100%;
+    padding: 0;
+  }
+
+  .group-chip,
+  .group-more,
+  .more-items button {
+    min-height: 44px;
+  }
+
+  .group-row-source {
+    min-height: 32px;
+  }
+
+  .map-pane .btn.quiet.feedback-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .map-pane .card.card {
+    padding-block: 12px;
+  }
+}
+
+/* ---- Today ---- */
+
+/* The band has no lower edge: the disc sinks into the page. */
+.stage--strip .stage-scene {
+  -webkit-mask-image: linear-gradient(black 55%, transparent);
+  mask-image: linear-gradient(black 55%, transparent);
+}
+
+.page-head--band.stage--strip {
+  background: none;
+}

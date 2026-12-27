@@ -777,7 +777,7 @@ async def test_prompt_injection_delimiter_escape_url_stripping_and_radar_framing
         assert user_msg.count(UNTRUSTED_START) == 1
         assert user_msg.count(UNTRUSTED_END) == 1
         before_untrusted, _rest = user_msg.split(UNTRUSTED_START, 1)
-        assert "Burs Radarı" in before_untrusted
+        assert "Group: Burs Radarı" in before_untrusted
         assert "Lisansüstü burslar" in before_untrusted
         assert "[ESCAPED_DELIMITER]" in before_untrusted
         assert secret_tok not in user_msg

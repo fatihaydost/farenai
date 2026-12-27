@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import unicodedata
+from datetime import date
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
@@ -11,7 +12,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validat
 from faren.actions.models import McpTransport
 from faren.browser.config import BrowserSandboxMode
 from faren.llm.models import MIN_MAX_TOKENS, ResponseFormatMode, RoleName
+from faren.providers import ProviderModel, ProviderPreset
 from faren.radar.models import (
+    DEFAULT_APPROVED_SCHEDULE_INTERVAL_S,
     MAX_SCHEDULE_INTERVAL_S,
     MIN_SCHEDULE_INTERVAL_S,
     AlertSeverity,
@@ -72,6 +75,7 @@ ExtractorKind = Literal["builtin", "code"]
 CanaryDiffStatus = Literal["matched", "mismatch", "missing"]
 EditableProviderKind = Literal["openrouter", "openai_compat"]
 ModelConfigSourceKind = Literal["database", "default"]
+ProviderKeySource = Literal["stored", "file", "none"]
 
 
 def _require_non_blank(value: str, field_name: str) -> str:
@@ -690,6 +694,7 @@ class ExploreStartRequest(BaseModel):
     seed_url: str = Field(..., min_length=1)
     goal: str | None = Field(default=None, max_length=500)
     fetch_tier: FetchTier | None = None
+    secret_header_refs: dict[str, str] | None = Field(default=None, max_length=4)
 
     @field_validator("name", "seed_url")
     @classmethod
@@ -716,6 +721,13 @@ class ExploreApproveRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     untracked_fields: list[str] | None = Field(default=None, max_length=64)
+    schedule_enabled: bool = True
+    schedule_interval_s: int = Field(
+        default=DEFAULT_APPROVED_SCHEDULE_INTERVAL_S,
+        ge=MIN_SCHEDULE_INTERVAL_S,
+        le=MAX_SCHEDULE_INTERVAL_S,
+        strict=True,
+    )
 
     @field_validator("untracked_fields")
     @classmethod
@@ -767,6 +779,8 @@ class ReExploreRequest(BaseModel):
     feedback_note: str | None = Field(default=None, max_length=500)
     confirm_schema_reset: bool = False
     fetch_tier: FetchTier | None = None
+    seed_url: str | None = Field(default=None, min_length=1)
+    secret_header_refs: dict[str, str] | None = Field(default=None, max_length=4)
 
 
 class ReplayRequest(BaseModel):
@@ -1762,20 +1776,169 @@ class ModelConfigRoleUpdateResponse(BaseModel):
     reloaded: bool
 
 
+class ProviderDTO(BaseModel):
+    """A connected model provider; the key itself never leaves the server."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    provider_id: str
+    preset: ProviderPreset
+    name: str
+    base_url: str
+    key_source: ProviderKeySource
+    used_by_roles: list[RoleName]
+
+
+class ProviderPresetDTO(BaseModel):
+    """A kind of provider that can be connected, with where to get a key for it."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    preset: ProviderPreset
+    default_base_url: str | None
+    key_url: str | None
+
+
+class ProvidersListResponse(BaseModel):
+    """Connected providers, the kinds that can be connected, and the free-only switch."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    items: list[ProviderDTO]
+    presets: list[ProviderPresetDTO]
+    free_only: bool
+
+
+class ProviderSaveRequest(BaseModel):
+    """Connect a provider, or change one; an empty ``api_key`` keeps the stored key."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    preset: ProviderPreset
+    name: str | None = Field(default=None, max_length=80)
+    base_url: str | None = Field(default=None, max_length=500)
+    api_key: str | None = Field(default=None, max_length=4000)
+
+
+class ProviderCheckRequest(ProviderSaveRequest):
+    """Try a connection; ``provider_id`` lets the stored key stand in for an empty one."""
+
+    provider_id: str | None = Field(default=None, max_length=64)
+
+
+class ProviderCheckResponse(BaseModel):
+    """Result of a connection check, which costs no tokens."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    ok: bool
+    latency_ms: int | None = None
+    model_count: int = 0
+    free_count: int = 0
+    reason: Literal["key", "address", "timeout", "answer"] | None = None
+    detail: str | None = None
+
+
+class ProviderSaveResponse(BaseModel):
+    """A saved provider; ``restart_required`` when FarenAI started without any model."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    provider: ProviderDTO
+    restart_required: bool
+
+
+class ProviderModelsResponse(BaseModel):
+    """Models one provider offers, free ones first."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    provider_id: str
+    models: list[ProviderModel]
+
+
+class ModelPolicyRequest(BaseModel):
+    """Request payload for ``PUT /api/model-policy``."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    free_only: bool
+
+
 class PreferencesDTO(BaseModel):
     """Workspace preferences returned by ``GET /api/preferences``."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     ui_locale: AppLocale
+    summarize_changes: bool = Field(
+        ..., description="Whether a model writes the change summaries; off means $0 templates."
+    )
 
 
 class PreferencesUpdateRequest(BaseModel):
-    """Request payload for ``PUT /api/preferences``."""
+    """Request payload for ``PUT /api/preferences``; a setting left out keeps its value."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    ui_locale: AppLocale
+    ui_locale: AppLocale | None = None
+    summarize_changes: bool | None = None
+
+    @model_validator(mode="after")
+    def _require_a_setting(self) -> PreferencesUpdateRequest:
+        if self.ui_locale is None and self.summarize_changes is None:
+            raise ValueError("at least one preference is required")
+        return self
+
+
+# ---------------------------------------------------------------------------
+# Today page
+# ---------------------------------------------------------------------------
+
+
+class TodayItemDTO(BaseModel):
+    """One record that arrived or changed since the start of the reader's day."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    record_key: str
+    kind: Literal["new", "changed"]
+    title: str
+    url: str | None
+    seen_at: UtcDatetime
+    published: date | None = Field(..., description="The record's own date, when it has one.")
+    reason: str | None = Field(..., description="Sentence from an already written AI summary.")
+
+
+class TodayLatestDTO(BaseModel):
+    """Newest dated record of a source with nothing to report today."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    title: str
+    url: str | None
+    published: date
+
+
+class TodaySourceDTO(BaseModel):
+    """What one source found today; counts cover items beyond the returned ones."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    source_id: str
+    new_count: int = Field(..., ge=0)
+    changed_count: int = Field(..., ge=0)
+    items: list[TodayItemDTO]
+    latest: TodayLatestDTO | None
+
+
+class TodayResponse(BaseModel):
+    """Response payload for ``GET /api/today``."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    since: UtcDatetime
+    sources: list[TodaySourceDTO]
 
 
 # ---------------------------------------------------------------------------
@@ -2309,6 +2472,16 @@ __all__ = [
     "DailyTokenUsagePointDTO",
     "DryRunResultDTO",
     "EditableProviderKind",
+    "ModelPolicyRequest",
+    "ProviderCheckRequest",
+    "ProviderCheckResponse",
+    "ProviderDTO",
+    "ProviderKeySource",
+    "ProviderModelsResponse",
+    "ProviderPresetDTO",
+    "ProviderSaveRequest",
+    "ProviderSaveResponse",
+    "ProvidersListResponse",
     "ExploreApproveRequest",
     "ExploreApproveResponse",
     "ExploreCandidateSpecSummaryDTO",

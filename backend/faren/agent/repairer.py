@@ -91,6 +91,7 @@ from faren.sandbox.base import (
     SandboxRunner,
     SnapshotReader,
 )
+from faren.sources.incident_alerts import insert_incident_alert_in_tx
 from faren.sources.locks import SourceLockRegistry
 from faren.sources.models import ExtractorCode, SnapshotBundle, SourceSpec
 from faren.sources.patch import (
@@ -2809,6 +2810,7 @@ class RepairerService:
                         created_at=now,
                     )
                     ChangeEventRepository.insert_many(conn, [incident])
+                    insert_incident_alert_in_tx(conn, incident)
                 settled_event = self._persist_event_in_tx(
                     conn,
                     make_health_changed_event(
@@ -3010,6 +3012,7 @@ class RepairerService:
                         created_at=now,
                     )
                     ChangeEventRepository.insert_many(conn, [incident])
+                    insert_incident_alert_in_tx(conn, incident)
                 tx_events: list[SSEEvent] = []
                 if failed_attempt is not None:
                     comp_evt = self._make_repair_lifecycle_event(
@@ -3152,6 +3155,8 @@ class RepairerService:
                         "graduation_state": "probation",
                         "probation_verified_runs": verified_runs,
                         "health_state": "probation",
+                        # Read the page with the repaired extractor now, not an interval later.
+                        **({"next_run_at": finished_at} if latest_source.schedule_enabled else {}),
                         "updated_at": max(
                             finished_at, latest_source.created_at, latest_source.updated_at
                         ),
@@ -3332,6 +3337,7 @@ class RepairerService:
                         created_at=finished_at,
                     )
                     ChangeEventRepository.insert_many(conn, [incident])
+                    insert_incident_alert_in_tx(conn, incident)
                 fail_events.append(
                     self._persist_event_in_tx(
                         conn,

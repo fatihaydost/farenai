@@ -1,26 +1,11 @@
 @import "tailwindcss";
 
-/* Self-hosted Atkinson Hyperlegible Next (OFL-1.1), EN+TR glyphs + tabular figures */
+/* Self-hosted variable font (OFL-1.1), EN+TR glyphs. One family; its optical size axis draws
+   titles tighter and small text more open. */
 @font-face {
-  font-family: "Atkinson Hyperlegible Next";
-  src: url("/fonts/atkinson-hyperlegible-next-400.woff2") format("woff2");
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "Atkinson Hyperlegible Next";
-  src: url("/fonts/atkinson-hyperlegible-next-600.woff2") format("woff2");
-  font-weight: 600;
-  font-style: normal;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "Atkinson Hyperlegible Next";
-  src: url("/fonts/atkinson-hyperlegible-next-700.woff2") format("woff2");
-  font-weight: 700;
+  font-family: "Google Sans Flex";
+  src: url("/fonts/google-sans-flex-400-700.woff2") format("woff2");
+  font-weight: 400 700;
   font-style: normal;
   font-display: swap;
 }
@@ -154,37 +139,62 @@
   --sidebar: color-mix(in srgb, var(--bi-background) 45%, var(--bi-surface-alt));
   /* M8 hybrid redesign: radar band, card depth, sidebar selection */
   --nav-selected: var(--bi-surface);
-  --band-bg: var(--bi-primary-900);
-  --band-bg-deep: #163a34;
-  --band-text: #ffffff;
-  --band-muted: #d4e4e0;
-  --band-faint: #a9c7c0;
-  --band-hair: rgba(255, 255, 255, 0.16);
-  --band-press: rgba(255, 255, 255, 0.08);
-  --band-danger-press: rgba(254, 132, 110, 0.12);
-  --band-dot: var(--bi-primary-300);
-  --band-echo: var(--bi-brand-2);
-  --band-echo-text: #ff9aa5;
+  --band-bg: var(--bg);
+  --band-bg-deep: var(--bg);
+  --band-text: var(--text);
+  --band-muted: var(--muted);
+  --band-faint: var(--faint);
+  --band-hair: color-mix(in srgb, var(--text) 8%, transparent);
+  --band-press: color-mix(in srgb, var(--text) 13%, transparent);
+  --band-danger-press: color-mix(in srgb, var(--danger) 12%, transparent);
+  --band-dot: var(--bi-primary-600);
+  --band-echo: var(--mark);
+  --band-echo-text: var(--accent-text);
+  /* Radar stage: the source page opening. The ground is lit off-centre and sinks at the edges. */
+  --stage-bg: var(--bg);
+  --stage-lit: #ffffff;
+  --stage-edge: #edf0ef;
+  --stage-dot: #6da499;
+  --stage-dot-lit: #1d4b43;
+  --stage-echo: #e0304e;
+  --stage-alert: #ad6e0a;
+  --stage-text: #171d1c;
+  --stage-muted: #505755;
+  --pane-edge: color-mix(in srgb, var(--bi-neutral-950) 8%, transparent);
+  --pane-shadow: 0 1px 2px color-mix(in srgb, var(--bi-neutral-950) 6%, transparent), 0 12px 32px color-mix(in srgb, var(--bi-neutral-950) 8%, transparent);
+  --row-hover: color-mix(in srgb, var(--text) 5%, transparent);
   --shadow-pop: 0 10px 30px color-mix(in srgb, var(--bi-neutral-950) 14%, transparent);
   --status-ok-bg: var(--bi-success-50);
   --banner-warn-bg: var(--bi-warning-50);
   --banner-warn-border: var(--bi-warning-200);
   --banner-danger-bg: var(--bi-danger-50);
   --banner-danger-border: var(--bi-danger-200);
-  --banner-info-bg: var(--bi-info-50);
-  --banner-info-border: var(--bi-info-200);
+  --banner-info-bg: var(--bi-primary-50);
+  --banner-info-border: var(--bi-primary-100);
   --drawer-backdrop: color-mix(in srgb, var(--bi-neutral-950) 48%, transparent);
   --drawer-shadow: -12px 0 32px color-mix(in srgb, var(--bi-neutral-950) 16%, transparent);
 
   /* Typography & Radii */
-  --font-display: "Atkinson Hyperlegible Next", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-text: "Atkinson Hyperlegible Next", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-text: "Google Sans Flex", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-display: var(--font-text);
   --font-sans: var(--font-text);
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-  --radius-sm: 0.25rem;
-  --radius-md: 0.5rem;
-  --radius-lg: 0.75rem;
-  --radius-pill: 9999px;
+  /* The type scale. Nothing on a page uses a size outside it. */
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-md: 14px;
+  --fs-lg: 16px;
+  --fs-xl: 22px;
+  --fs-2xl: 32px;
+  /* One small curve for controls, a slightly larger one for panels; switches and badges are full. */
+  --radius-sm: 5px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-pane: 16px;
+  --radius-pill: 999px;
+  --radius-dot: 50%;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-panel: cubic-bezier(0.32, 0.72, 0, 1);
 
   /* M0 Compatibility Aliases (mapped to Set A semantic tokens) */
   --color-bg: var(--bg);
@@ -205,10 +215,10 @@
 /* Set A (Offset) — Offset Night (explicit dark hook for tests / future M5 toggle) */
 [data-theme="dark"] {
   color-scheme: dark;
-  --bi-background: #0b1110;
-  --bi-surface: #171d1c;
-  --bi-surface-alt: #262d2b;
-  --bi-border: #3c4341;
+  --bi-background: #141a19;
+  --bi-surface: #1b2221;
+  --bi-surface-alt: #2a3331;
+  --bi-border: #3a4442;
   --bi-text: #f1f4f3;
   --bi-text-muted: #9ea3a1;
   --bi-primary: #6da499;
@@ -226,7 +236,7 @@
   --surface: var(--bi-surface);
   --surface-alt: var(--bi-surface-alt);
   --border: var(--bi-border);
-  --hair: var(--bi-neutral-800);
+  --hair: #28302e;
   --text: var(--bi-text);
   --muted: var(--bi-text-muted);
   --faint: var(--bi-neutral-400);
@@ -244,27 +254,39 @@
   --danger: var(--bi-danger);
   --info: var(--bi-info);
   --nav-active: var(--bi-surface);
-  --sidebar: color-mix(in srgb, var(--bi-background) 55%, var(--bi-surface));
+  --sidebar: #101514;
   --nav-selected: var(--bi-surface-alt);
-  --band-bg: #12302b;
-  --band-bg-deep: #0e2420;
-  --band-text: #f1f4f3;
-  --band-muted: #b9cdc8;
-  --band-faint: #93b0a9;
-  --band-hair: rgba(255, 255, 255, 0.12);
-  --band-press: rgba(255, 255, 255, 0.07);
-  --band-danger-press: rgba(254, 132, 110, 0.12);
+  --band-bg: var(--bg);
+  --band-bg-deep: var(--bg);
+  --band-text: var(--text);
+  --band-muted: var(--muted);
+  --band-faint: var(--faint);
+  --band-hair: color-mix(in srgb, var(--text) 10%, transparent);
+  --band-press: color-mix(in srgb, var(--text) 16%, transparent);
+  --band-danger-press: color-mix(in srgb, var(--danger) 14%, transparent);
   --band-dot: var(--bi-primary-400);
-  --band-echo: var(--bi-accent-500);
-  --band-echo-text: #ff9aa5;
+  --band-echo: var(--mark);
+  --band-echo-text: var(--accent-text);
+  --stage-bg: var(--bg);
+  --stage-lit: #1a2825;
+  --stage-edge: #101514;
+  --stage-dot: #6da499;
+  --stage-dot-lit: #b3ecdf;
+  --stage-echo: #ff5c72;
+  --stage-alert: #f3bd7f;
+  --stage-text: #f1f4f3;
+  --stage-muted: #9ea3a1;
+  --pane-edge: color-mix(in srgb, var(--text) 9%, transparent);
+  --pane-shadow: 0 16px 48px rgba(0, 0, 0, 0.36);
+  --row-hover: color-mix(in srgb, var(--text) 6%, transparent);
   --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.5);
   --status-ok-bg: var(--bi-success-950);
   --banner-warn-bg: var(--bi-warning-950);
   --banner-warn-border: var(--bi-warning-800);
   --banner-danger-bg: var(--bi-danger-950);
   --banner-danger-border: var(--bi-danger-800);
-  --banner-info-bg: var(--bi-info-950);
-  --banner-info-border: var(--bi-info-800);
+  --banner-info-bg: var(--bi-primary-950);
+  --banner-info-border: var(--bi-primary-950);
 
   --color-bg: var(--bg);
   --color-surface: var(--surface);
@@ -285,10 +307,10 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bi-background: #0b1110;
-    --bi-surface: #171d1c;
-    --bi-surface-alt: #262d2b;
-    --bi-border: #3c4341;
+    --bi-background: #141a19;
+    --bi-surface: #1b2221;
+    --bi-surface-alt: #2a3331;
+    --bi-border: #3a4442;
     --bi-text: #f1f4f3;
     --bi-text-muted: #9ea3a1;
     --bi-primary: #6da499;
@@ -306,7 +328,7 @@
     --surface: var(--bi-surface);
     --surface-alt: var(--bi-surface-alt);
     --border: var(--bi-border);
-    --hair: var(--bi-neutral-800);
+    --hair: #28302e;
     --text: var(--bi-text);
     --muted: var(--bi-text-muted);
     --faint: var(--bi-neutral-400);
@@ -324,27 +346,39 @@
     --danger: var(--bi-danger);
     --info: var(--bi-info);
     --nav-active: var(--bi-surface);
-    --sidebar: color-mix(in srgb, var(--bi-background) 55%, var(--bi-surface));
+    --sidebar: #101514;
     --nav-selected: var(--bi-surface-alt);
-    --band-bg: #12302b;
-    --band-bg-deep: #0e2420;
-    --band-text: #f1f4f3;
-    --band-muted: #b9cdc8;
-    --band-faint: #93b0a9;
-    --band-hair: rgba(255, 255, 255, 0.12);
-    --band-press: rgba(255, 255, 255, 0.07);
-    --band-danger-press: rgba(254, 132, 110, 0.12);
+    --band-bg: var(--bg);
+    --band-bg-deep: var(--bg);
+    --band-text: var(--text);
+    --band-muted: var(--muted);
+    --band-faint: var(--faint);
+    --band-hair: color-mix(in srgb, var(--text) 10%, transparent);
+    --band-press: color-mix(in srgb, var(--text) 16%, transparent);
+    --band-danger-press: color-mix(in srgb, var(--danger) 14%, transparent);
     --band-dot: var(--bi-primary-400);
-    --band-echo: var(--bi-accent-500);
-    --band-echo-text: #ff9aa5;
+    --band-echo: var(--mark);
+    --band-echo-text: var(--accent-text);
+    --stage-bg: var(--bg);
+    --stage-lit: #1a2825;
+    --stage-edge: #101514;
+    --stage-dot: #6da499;
+    --stage-dot-lit: #b3ecdf;
+    --stage-echo: #ff5c72;
+    --stage-alert: #f3bd7f;
+    --stage-text: #f1f4f3;
+    --stage-muted: #9ea3a1;
+    --pane-edge: color-mix(in srgb, var(--text) 9%, transparent);
+    --pane-shadow: 0 16px 48px rgba(0, 0, 0, 0.36);
+    --row-hover: color-mix(in srgb, var(--text) 6%, transparent);
     --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.5);
     --status-ok-bg: var(--bi-success-950);
     --banner-warn-bg: var(--bi-warning-950);
     --banner-warn-border: var(--bi-warning-800);
     --banner-danger-bg: var(--bi-danger-950);
     --banner-danger-border: var(--bi-danger-800);
-    --banner-info-bg: var(--bi-info-950);
-    --banner-info-border: var(--bi-info-800);
+    --banner-info-bg: var(--bi-primary-950);
+    --banner-info-border: var(--bi-primary-950);
 
     --color-bg: var(--bg);
     --color-surface: var(--surface);
@@ -379,7 +413,8 @@
     background-color: var(--bg);
     color: var(--text);
     font-family: var(--font-sans);
-    font-size: 15px;
+    font-size: var(--fs-md);
+    font-optical-sizing: auto;
     line-height: 1.5;
     -webkit-font-smoothing: antialiased;
   }
@@ -389,7 +424,6 @@
     font-family: var(--font-mono);
   }
 
-  time,
   .num,
   .tabular-nums {
     font-variant-numeric: tabular-nums;
@@ -400,6 +434,11 @@
     text-decoration: underline;
     text-underline-offset: 3px;
     text-decoration-thickness: 1px;
+    text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  }
+
+  a:hover {
+    text-decoration-color: currentColor;
   }
 
   :focus-visible {
@@ -435,5 +474,16 @@
       transition-duration: 0.01ms !important;
       scroll-behavior: auto !important;
     }
+  }
+}
+
+/* Read at arm's length and touched with a finger: one step up. */
+@media (max-width: 720px) {
+  :root {
+    --fs-xs: 13px;
+    --fs-sm: 14px;
+    --fs-md: 16px;
+    --fs-lg: 17px;
+    --fs-2xl: 28px;
   }
 }

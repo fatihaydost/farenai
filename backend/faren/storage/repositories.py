@@ -78,6 +78,7 @@ PendingActionStatus = Literal[
 ]
 
 UI_LOCALE_SETTING_KEY: str = "ui_locale"
+SUMMARIZE_CHANGES_SETTING_KEY: str = "summarize_changes"
 DEFAULT_UI_LOCALE: AppLocale = "tr"
 RUN_EVENT_PAYLOAD_MAX_BYTES: int = 16_384
 AUDIT_LOG_DETAIL_MAX_BYTES: int = 8_192
@@ -797,6 +798,7 @@ class ExploreSessionRow(BaseModel):
     target_schema: RecordSchema | None = None
     target_record_key: list[str] | None = None
     candidate_spec: SourceSpec | None = None
+    secret_header_refs: dict[str, str] = Field(default_factory=dict)
     preview_records: list[dict[str, Any]] | None = None
     preview_record_count: int = Field(default=0, ge=0)
     turns_used: int = Field(default=0, ge=0)
@@ -1263,6 +1265,11 @@ def _row_to_explore_session(row: sqlite3.Row) -> ExploreSessionRow:
             if preview_raw is not None
             else None
         ),
+        secret_header_refs=(
+            cast(dict[str, str], json.loads(str(row["secret_header_refs_json"])))
+            if row["secret_header_refs_json"] is not None
+            else {}
+        ),
         preview_record_count=int(row["preview_record_count"]),
         turns_used=int(row["turns_used"]),
         total_tokens=int(row["total_tokens"]),
@@ -1502,8 +1509,8 @@ class SourceRepository:
     ) -> list[SourceRow]:
         """Return scheduled sources due at or before ``now`` in deterministic order.
 
-        Excludes ``schedule_enabled = 0``, ``exploring`` sources, ``needs_attention``,
-        ``confirmed_drift``, and ``repairing`` sources (keeping ``probation`` eligible),
+        Excludes ``schedule_enabled = 0``, ``exploring``, ``confirmed_drift``, and ``repairing``
+        sources. ``needs_attention`` stays eligible: a site often fixes itself.
         future ``next_run_at``, and sources attached to a paused Radar.
         """
         _validate_positive_limit(limit)
@@ -1514,7 +1521,7 @@ class SourceRepository:
             FROM sources
             WHERE schedule_enabled = 1
               AND graduation_state IN ('probation', 'scripted')
-              AND health_state NOT IN ('needs_attention', 'confirmed_drift', 'repairing')
+              AND health_state NOT IN ('confirmed_drift', 'repairing')
               AND (next_run_at IS NULL OR next_run_at <= ?)
               AND (
                   radar_id IS NULL
@@ -1551,7 +1558,7 @@ class SourceRepository:
             WHERE source_id = ?
               AND schedule_enabled = 1
               AND graduation_state IN ('probation', 'scripted')
-              AND health_state NOT IN ('needs_attention', 'confirmed_drift', 'repairing')
+              AND health_state NOT IN ('confirmed_drift', 'repairing')
               AND (
                   radar_id IS NULL
                   OR EXISTS (
@@ -2822,8 +2829,9 @@ class ExploreSessionRepository:
                 trace_json,
                 created_at,
                 updated_at,
-                finished_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                finished_at,
+                secret_header_refs_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 session.session_id,
@@ -2868,6 +2876,7 @@ class ExploreSessionRepository:
                     if session.finished_at is not None
                     else None
                 ),
+                _dumps_json(session.secret_header_refs) if session.secret_header_refs else None,
             ),
         )
         return session
@@ -2882,13 +2891,19 @@ class ExploreSessionRepository:
                    target_record_key_json, candidate_spec_json, preview_records_json,
                    preview_record_count, turns_used, total_tokens, duration_ms,
                    explorer_model, failure_reason, trace_json, created_at, updated_at,
-                   finished_at
+                   finished_at, secret_header_refs_json
             FROM explore_sessions
             WHERE session_id = ?
             """,
             (session_id,),
         ).fetchone()
         return _row_to_explore_session(row) if row is not None else None
+
+    @staticmethod
+    def latest_secret_header_refs(conn: sqlite3.Connection, source_id: str) -> dict[str, str]:
+        """Return the saved sign-in used by the newest session of ``source_id``."""
+        latest = ExploreSessionRepository.latest_for_source(conn, source_id)
+        return dict(latest.secret_header_refs) if latest is not None else {}
 
     @staticmethod
     def latest_goal(conn: sqlite3.Connection, source_id: str) -> str | None:
@@ -2923,7 +2938,7 @@ class ExploreSessionRepository:
                        target_record_key_json, candidate_spec_json, preview_records_json,
                        preview_record_count, turns_used, total_tokens, duration_ms,
                        explorer_model, failure_reason, trace_json, created_at, updated_at,
-                       finished_at
+                       finished_at, secret_header_refs_json
                 FROM explore_sessions
                 WHERE source_id = ?
                 ORDER BY created_at DESC, session_id DESC
@@ -2939,7 +2954,7 @@ class ExploreSessionRepository:
                        target_record_key_json, candidate_spec_json, preview_records_json,
                        preview_record_count, turns_used, total_tokens, duration_ms,
                        explorer_model, failure_reason, trace_json, created_at, updated_at,
-                       finished_at
+                       finished_at, secret_header_refs_json
                 FROM explore_sessions
                 WHERE source_id = ? AND state = ?
                 ORDER BY created_at DESC, session_id DESC
@@ -3796,6 +3811,23 @@ class AlertRepository:
             (alert_id,),
         ).fetchone()
         return _row_to_alert(row) if row is not None else None
+
+    @staticmethod
+    def latest_incident(
+        conn: sqlite3.Connection, source_id: str, *, run_id: str | None
+    ) -> AlertRow | None:
+        """Return the newest "needs attention" alert (one without a brief) of this run."""
+        row = conn.execute(
+            """
+            SELECT alert_id
+            FROM alerts
+            WHERE source_id = ? AND brief_id IS NULL AND run_id IS ?
+            ORDER BY created_at DESC, alert_id DESC
+            LIMIT 1
+            """,
+            (source_id, run_id),
+        ).fetchone()
+        return AlertRepository.get(conn, str(row["alert_id"])) if row is not None else None
 
     @staticmethod
     def list_page(
@@ -5137,6 +5169,24 @@ class AppSettingsRepository:
             raise ValueError(f"Unsupported ui_locale {locale!r}; expected 'tr' or 'en'")
         AppSettingsRepository.set(conn, UI_LOCALE_SETTING_KEY, locale, updated_at=updated_at)
         return locale
+
+    @staticmethod
+    def get_summarize_changes(conn: sqlite3.Connection) -> bool:
+        """Return whether the Analyst may call a model for change summaries (default: yes)."""
+        return AppSettingsRepository.get(conn, SUMMARIZE_CHANGES_SETTING_KEY) != "off"
+
+    @staticmethod
+    def set_summarize_changes(
+        conn: sqlite3.Connection,
+        enabled: bool,
+        *,
+        updated_at: datetime | None = None,
+    ) -> bool:
+        """Persist whether change summaries may use a model."""
+        AppSettingsRepository.set(
+            conn, SUMMARIZE_CHANGES_SETTING_KEY, "on" if enabled else "off", updated_at=updated_at
+        )
+        return enabled
 
 
 class McpServerNameConflictError(Exception):
