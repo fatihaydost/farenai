@@ -1503,8 +1503,8 @@ class SourceRepository:
     ) -> list[SourceRow]:
         """Return scheduled sources due at or before ``now`` in deterministic order.
 
-        Excludes ``schedule_enabled = 0``, ``exploring`` sources, ``needs_attention``,
-        ``confirmed_drift``, and ``repairing`` sources (keeping ``probation`` eligible),
+        Excludes ``schedule_enabled = 0``, ``exploring``, ``confirmed_drift``, and ``repairing``
+        sources. ``needs_attention`` stays eligible: a site often fixes itself.
         future ``next_run_at``, and sources attached to a paused Radar.
         """
         _validate_positive_limit(limit)
@@ -1515,7 +1515,7 @@ class SourceRepository:
             FROM sources
             WHERE schedule_enabled = 1
               AND graduation_state IN ('probation', 'scripted')
-              AND health_state NOT IN ('needs_attention', 'confirmed_drift', 'repairing')
+              AND health_state NOT IN ('confirmed_drift', 'repairing')
               AND (next_run_at IS NULL OR next_run_at <= ?)
               AND (
                   radar_id IS NULL
@@ -1552,7 +1552,7 @@ class SourceRepository:
             WHERE source_id = ?
               AND schedule_enabled = 1
               AND graduation_state IN ('probation', 'scripted')
-              AND health_state NOT IN ('needs_attention', 'confirmed_drift', 'repairing')
+              AND health_state NOT IN ('confirmed_drift', 'repairing')
               AND (
                   radar_id IS NULL
                   OR EXISTS (

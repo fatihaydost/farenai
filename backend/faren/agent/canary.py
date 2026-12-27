@@ -175,6 +175,19 @@ _DAY_MONTH_YEAR_RE: re.Pattern[str] = re.compile(
 )
 
 
+_YEARLESS_MONTH_DAY_RE: re.Pattern[str] = re.compile(
+    rf"(?<![^\W\d_])({_MONTH_ALTERNATION})\.?\s{{1,4}}(\d{{1,2}})(?!\d)"
+    r"(?P<year>(?:\s{0,2},)?\s{0,4}\d{4}(?!\d))?",
+)
+_YEARLESS_DAY_MONTH_RE: re.Pattern[str] = re.compile(
+    rf"(?<!\d)(\d{{1,2}})\s{{1,4}}({_MONTH_ALTERNATION})(?![^\W\d_])"
+    r"(?P<year>\.?(?:\s{0,2},)?\s{0,4}\d{4}(?!\d))?",
+)
+# A page "shows dates without a year" once this many day-month pairs stand alone.
+_MIN_YEARLESS_DAYS: int = 3
+_YEARLESS_VALUE_RE: re.Pattern[str] = re.compile(r"--(\d{2})-(\d{2})")
+
+
 def _reject_bool_and_non_finite(value: Any) -> Any:
     if isinstance(value, bool):
         raise ValueError("Boolean value is not allowed for numeric field")
@@ -578,6 +591,49 @@ def _parse_date_candidates_from_value(value: Any) -> frozenset[date]:
     return matches[0]
 
 
+def _yearless_pairs(text: str) -> list[tuple[tuple[int, int], bool]]:
+    """Return every ``((month, day), stands_without_a_year)`` pair named in ``text``."""
+    folded = _fold_for_date_matching(text)
+    pairs: list[tuple[tuple[int, int], bool]] = []
+    for pattern, month_group, day_group in (
+        (_YEARLESS_MONTH_DAY_RE, 1, 2),
+        (_YEARLESS_DAY_MONTH_RE, 2, 1),
+    ):
+        for match in pattern.finditer(folded):
+            month = _MONTH_MAP.get(match.group(month_group))
+            day = int(match.group(day_group))
+            # 2024 is a leap year, so 29 February stays valid.
+            if month is not None and _safe_make_date(2024, month, day) is not None:
+                pairs.append(((month, day), match.group("year") is None))
+    return pairs
+
+
+def _extract_yearless_days(text: str) -> frozenset[tuple[int, int]]:
+    """Return the page's day-month pairs, or nothing when its dates carry a year.
+
+    "Ara 24" next to a title that starts with "2027" reads like a full date in plain text, so on
+    a page whose dates stand without a year every pair counts, also one followed by four digits.
+    """
+    pairs = _yearless_pairs(text)
+    if len({pair for pair, alone in pairs if alone}) < _MIN_YEARLESS_DAYS:
+        return frozenset()
+    return frozenset(pair for pair, _alone in pairs)
+
+
+def _month_day_of_value(value: Any) -> tuple[int, int] | None:
+    """Return the single day-month a value names, with or without a year."""
+    if isinstance(value, str) and (match := _YEARLESS_VALUE_RE.fullmatch(value.strip())):
+        return int(match.group(1)), int(match.group(2))
+    dates = _parse_date_candidates_from_value(value)
+    if len(dates) == 1:
+        found = next(iter(dates))
+        return found.month, found.day
+    if dates or not isinstance(value, str):
+        return None
+    pairs = {pair for pair, _alone in _yearless_pairs(value)}
+    return next(iter(pairs)) if len(pairs) == 1 else None
+
+
 def _parse_bool_value(value: Any) -> bool | None:
     if isinstance(value, bool):
         return value
@@ -601,6 +657,7 @@ class _DomGroundingIndex:
     resolved_href_path_queries: frozenset[tuple[str, str]]
     numeric_tokens: frozenset[float]
     date_tokens: frozenset[date]
+    yearless_days: frozenset[tuple[int, int]] = frozenset()
 
 
 def _build_dom_grounding_index(
@@ -630,7 +687,9 @@ def _build_dom_grounding_index(
             numeric_tokens.update(_extract_numeric_tokens_from_text(attr))
 
     date_tokens: set[date] = set()
+    yearless_days: frozenset[tuple[int, int]] = frozenset()
     if need_dates:
+        yearless_days = _extract_yearless_days(cleaned_dom.plain_text)
         date_tokens.update(_extract_dates_from_text(cleaned_dom.plain_text))
         for attr in cleaned_dom.attribute_values:
             date_tokens.update(_extract_dates_from_text(attr))
@@ -643,6 +702,7 @@ def _build_dom_grounding_index(
         resolved_href_path_queries=frozenset(href_path_queries),
         numeric_tokens=frozenset(numeric_tokens),
         date_tokens=frozenset(date_tokens),
+        yearless_days=yearless_days,
     )
 
 
@@ -706,7 +766,9 @@ def _is_field_grounded(
 
     if field_def.type == "date":
         date_candidates = _parse_date_candidates_from_value(value)
-        return bool(date_candidates and (date_candidates & index.date_tokens))
+        if date_candidates & index.date_tokens:
+            return True
+        return _month_day_of_value(value) in index.yearless_days
 
     if field_def.type == "url":
         if not isinstance(value, str) or _has_url_whitespace_or_control(raw_str):
@@ -806,6 +868,11 @@ def ground_canary_records(
                 record_valid = False
                 break
 
+            if field_def.type == "date" and index.yearless_days:
+                # The page never names the year, so a year here is the model's own guess.
+                month_day = _month_day_of_value(kept_val)
+                if month_day in index.yearless_days:
+                    kept_val = f"--{month_day[0]:02d}-{month_day[1]:02d}"
             cleaned_record[field_name] = kept_val
             non_bool_grounded += 1
 
@@ -856,6 +923,8 @@ def _values_match_tolerantly(
         return any(math.isclose(a, b, rel_tol=1e-6, abs_tol=1e-9) for a in cand_a for b in cand_b)
 
     if field_def.type == "date":
+        if isinstance(canary_val, str) and _YEARLESS_VALUE_RE.fullmatch(canary_val):
+            return _month_day_of_value(canary_val) == _month_day_of_value(extractor_val)
         dates_a = _parse_date_candidates_from_value(canary_val)
         dates_b = _parse_date_candidates_from_value(extractor_val)
         if dates_a and dates_b:
@@ -1930,6 +1999,27 @@ class CanaryVerifier:
                 reader,
                 max_chars=MAX_INITIAL_DOM_CHARS,
             )
+            fields_by_name = schema.field_map()
+
+            def _records_missing_from(dom: CleanedDomResult) -> bool:
+                return _extractor_keys_are_ungrounded(
+                    extractor_records,
+                    record_key=record_key_list,
+                    fields_by_name=fields_by_name,
+                    cleaned_dom=dom,
+                    base_url=primary_doc.url,
+                )
+
+            # The main-block heuristic can land on a menu; then read the whole page instead.
+            if await asyncio.to_thread(_records_missing_from, cleaned_dom):
+                whole_page = await asyncio.to_thread(
+                    load_and_clean_primary_document,
+                    reader,
+                    max_chars=MAX_INITIAL_DOM_CHARS,
+                    whole_page=True,
+                )
+                if not await asyncio.to_thread(_records_missing_from, whole_page):
+                    cleaned_dom = whole_page
 
         xhr_context: str | None = None
         if primary_doc.captured_xhr:

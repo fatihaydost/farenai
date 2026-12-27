@@ -685,8 +685,12 @@ def clean_html_for_agent(
     *,
     base_url: str,
     max_chars: int = MAX_INITIAL_DOM_CHARS,
+    whole_page: bool = False,
 ) -> CleanedDomResult:
-    """Clean raw snapshot HTML, select the primary subtree, and extract grounding metadata."""
+    """Clean raw snapshot HTML, select the primary subtree, and extract grounding metadata.
+
+    ``whole_page`` keeps the full ``<body>`` instead of the guessed main block.
+    """
     if isinstance(max_chars, bool) or not isinstance(max_chars, int) or max_chars < 1:
         raise ValueError(f"max_chars must be an integer >= 1, got {max_chars!r}")
     if not isinstance(html_text, str):
@@ -705,7 +709,7 @@ def clean_html_for_agent(
 
     soup = BeautifulSoup(html_text, "lxml")
     _strip_noise_tags_and_comments(soup)
-    primary = select_primary_content_subtree(soup)
+    primary = (soup.body or soup) if whole_page else select_primary_content_subtree(soup)
     _strip_non_semantic_attrs(primary)
 
     plain_text = _normalized_text(primary)
@@ -1076,6 +1080,7 @@ def load_and_clean_primary_document(
     reader: SnapshotReader,
     *,
     max_chars: int = MAX_INITIAL_DOM_CHARS,
+    whole_page: bool = False,
 ) -> CleanedDomResult:
     """Read, decode, and clean the primary snapshot document (blocking; call via ``to_thread``)."""
     primary_doc = reader.bundle.documents[0]
@@ -1093,6 +1098,7 @@ def load_and_clean_primary_document(
         raw_html,
         base_url=primary_doc.url,
         max_chars=max_chars,
+        whole_page=whole_page,
     )
 
 

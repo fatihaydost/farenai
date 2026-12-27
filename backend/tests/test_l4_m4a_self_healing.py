@@ -1178,8 +1178,11 @@ async def test_l4_fixture_v1_to_v3_redesign_self_heals_to_probation_then_healthy
 @pytest.mark.fixture
 async def test_l4_fixture_v1_to_v3_empty_empty_ok_applies_gone_diff_and_caches_zero_llm(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """v1 -> v3_empty: Canary empty_ok -> gone diff (notify_on_gone) -> healthy -> 0-LLM repeat."""
+    # This test is about what a believed empty page does; holding it back has its own tests.
+    monkeypatch.setattr("faren.sources.orchestrator.is_empty_confirmed", lambda **_: True)
     notify_id = "src_m4a_empty_notify"
     quiet_id = "src_m4a_empty_quiet"
     db_path = tmp_path / "faren.db"

@@ -985,6 +985,7 @@ async def test_list_due_for_schedule_filters_and_orders_deterministically(tmp_pa
             due = SourceRepository.list_due_for_schedule(conn, now=now)
             assert [s.source_id for s in due] == [
                 "src-null-next",
+                "src-needs-attention",
                 "src-probation-active-radar",
                 "src-tie-a",
                 "src-tie-b",
@@ -996,8 +997,8 @@ async def test_list_due_for_schedule_filters_and_orders_deterministically(tmp_pa
             due_tz = SourceRepository.list_due_for_schedule(conn, now=now_plus3, limit=3)
             assert [s.source_id for s in due_tz] == [
                 "src-null-next",
+                "src-needs-attention",
                 "src-probation-active-radar",
-                "src-tie-a",
             ]
 
             # Invalid now / limit rejected cleanly.
@@ -1284,7 +1285,6 @@ async def test_claim_scheduled_run_race_guards_and_validation_edge_cases(tmp_pat
             for blocked_id in (
                 "src-disabled",
                 "src-exploring",
-                "src-needs-attention",
                 "src-paused-radar",
             ):
                 assert (

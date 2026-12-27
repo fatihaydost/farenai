@@ -606,8 +606,11 @@ async def test_exhausted_incident_short_circuits_directly_to_needs_attention(
 
 async def test_empty_ok_and_count_ok_apply_gone_diff_and_cache_zero_llm(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """C1 + C2: empty_ok applies gone diff respecting notify_on_gone & caches; count_ok recovers."""
+    # This test is about what a believed empty page does; holding it back has its own tests.
+    monkeypatch.setattr("faren.sources.orchestrator.is_empty_confirmed", lambda **_: True)
     db = Database(tmp_path / "canary_ok.db")
     await db.initialize()
     try:

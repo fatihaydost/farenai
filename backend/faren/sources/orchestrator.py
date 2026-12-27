@@ -62,13 +62,19 @@ from faren.records.diff import DiffOutcome, compute_record_diff
 from faren.records.models import Expectations, Record, RecordSchema, validate_record_batch
 from faren.records.quarantine import AnomalyKind, evaluate_run_anomaly
 from faren.sandbox.base import SandboxRequest, SandboxRunner, SandboxStatus, SnapshotReader
-from faren.sources.empty_streak import seen_empty_enough, should_escalate_empty_streak
+from faren.sources.empty_streak import (
+    MIN_EMPTY_CHECKS,
+    is_empty_confirmed,
+    seen_empty_enough,
+    should_escalate_empty_streak,
+)
 from faren.sources.health import (
     DEFAULT_SUSPECT_ESCALATION_THRESHOLD,
     HealthTransition,
     M1RunOutcome,
     compute_next_health,
 )
+from faren.sources.incident_alerts import insert_incident_alert_in_tx
 from faren.sources.locks import SourceLockRegistry
 from faren.sources.models import FetchPlan, FetchTier, SnapshotBundle, SourceSpec
 from faren.sources.probation import (
@@ -567,6 +573,9 @@ def _collect_llm_secrets(llm: Any, extra_secrets: Sequence[str]) -> tuple[str, .
     return tuple(dict.fromkeys(collected))
 
 
+NEEDS_ATTENTION_RETRY_INTERVAL_S: int = 3600
+
+
 def _compute_post_run_schedule_outcome(
     source: SourceRow,
     *,
@@ -574,6 +583,10 @@ def _compute_post_run_schedule_outcome(
     finished_at: datetime,
 ) -> tuple[int, datetime | None]:
     """Compute post-run ``(consecutive_fetch_errors, next_run_at)`` per C1.2 / n1."""
+    interval_s = source.schedule_interval_s
+    if run_status == "needs_attention":
+        # Keep looking, so the source recovers by itself, but do not hammer a broken page.
+        interval_s = max(interval_s, NEEDS_ATTENTION_RETRY_INTERVAL_S)
     if run_status == "fetch_error":
         next_fetch_errors = source.consecutive_fetch_errors + 1
         backoff_errors = next_fetch_errors
@@ -587,7 +600,7 @@ def _compute_post_run_schedule_outcome(
     next_run_at = (
         compute_next_run_at(
             finished_at,
-            interval_s=source.schedule_interval_s,
+            interval_s=interval_s,
             consecutive_fetch_errors=backoff_errors,
         )
         if source.schedule_enabled
@@ -2049,6 +2062,7 @@ class SourceRunOrchestrator:
                 created_at=finished_at,
             )
             ChangeEventRepository.insert_many(conn, [incident])
+            insert_incident_alert_in_tx(conn, incident)
             declined_event = self._persist_event_in_tx(
                 conn,
                 make_health_changed_event(
@@ -2601,6 +2615,7 @@ class SourceRunOrchestrator:
                             created_at=finished_at,
                         )
                         ChangeEventRepository.insert_many(conn, [escalation_event])
+                        insert_incident_alert_in_tx(conn, escalation_event)
 
                     next_fetch_errors, next_run_at = _compute_post_run_schedule_outcome(
                         current_source,
@@ -3053,7 +3068,38 @@ class SourceRunOrchestrator:
                 run_status: RunStatus
                 next_empty_since = current_source.empty_since
                 confirmed_empty = False
-                if (
+                holds_empty = (
+                    decision.kind == "low_record_suspect"
+                    and health_canary_result is not None
+                    and health_canary_result.outcome == "empty_ok"
+                    and any(record.status == "active" for record in previous_records)
+                    and not is_empty_confirmed(
+                        empty_since=current_source.empty_since,
+                        held_checks=current_source.consecutive_suspect_runs,
+                        now=finished_at,
+                    )
+                )
+                if holds_empty:
+                    effective_apply_diff = False
+                    confirmed_empty = True
+                    if next_empty_since is None:
+                        next_empty_since = finished_at
+                    transition = compute_next_health(
+                        current_source.health_state,
+                        (
+                            current_source.consecutive_suspect_runs
+                            if current_source.empty_since is not None
+                            else 0
+                        ),
+                        outcome="empty_held",
+                        suspect_escalation_threshold=self._suspect_escalation_threshold,
+                    )
+                    run_status = "quarantined"
+                    events_to_persist = []
+                    effective_error_message = (
+                        f"empty_held: the page showed no records; {len(previous_records)} kept"
+                    )
+                elif (
                     decision.kind == "low_record_suspect"
                     and health_canary_result is not None
                     and health_canary_result.outcome in ("empty_ok", "count_ok")
@@ -3067,7 +3113,10 @@ class SourceRunOrchestrator:
                             next_empty_since = finished_at
                         if should_escalate_empty_streak(
                             empty_since=next_empty_since, now=finished_at
-                        ) and seen_empty_enough(recent_counts):
+                        ) and (
+                            seen_empty_enough(recent_counts)
+                            or current_source.consecutive_suspect_runs + 1 >= MIN_EMPTY_CHECKS
+                        ):
                             outcome = "empty_streak"
                     transition = compute_next_health(
                         current_source.health_state,
@@ -3222,6 +3271,8 @@ class SourceRunOrchestrator:
                     RecordRepository.upsert_many(conn, current_source.source_id, diff.next_records)
                 if events_to_persist:
                     ChangeEventRepository.insert_many(conn, events_to_persist)
+                    for event in events_to_persist:
+                        insert_incident_alert_in_tx(conn, event)
 
                 next_graduation_state: GraduationState = current_source.graduation_state
                 next_probation_verified_runs: int = current_source.probation_verified_runs

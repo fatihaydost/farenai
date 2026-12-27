@@ -7,6 +7,8 @@ from datetime import datetime, timedelta
 
 EMPTY_STREAK_WINDOW: timedelta = timedelta(hours=72)
 MIN_EMPTY_CHECKS: int = 3
+# One empty answer is often a hiccup of the site, so the records are not dropped right away.
+EMPTY_CONFIRM_WINDOW: timedelta = timedelta(hours=1)
 
 
 def should_escalate_empty_streak(
@@ -19,6 +21,20 @@ def should_escalate_empty_streak(
     return empty_since is not None and now - empty_since >= window
 
 
+def is_empty_confirmed(
+    *,
+    empty_since: datetime | None,
+    held_checks: int,
+    now: datetime,
+) -> bool:
+    """With the current empty check, is the page empty often and long enough to believe it?"""
+    return (
+        empty_since is not None
+        and held_checks + 1 >= MIN_EMPTY_CHECKS
+        and now - empty_since >= EMPTY_CONFIRM_WINDOW
+    )
+
+
 def seen_empty_enough(recent_counts: Sequence[int]) -> bool:
     """With the current empty check, were the last ``MIN_EMPTY_CHECKS`` checks all empty?
 
@@ -29,8 +45,10 @@ def seen_empty_enough(recent_counts: Sequence[int]) -> bool:
 
 
 __all__ = [
+    "EMPTY_CONFIRM_WINDOW",
     "EMPTY_STREAK_WINDOW",
     "MIN_EMPTY_CHECKS",
+    "is_empty_confirmed",
     "seen_empty_enough",
     "should_escalate_empty_streak",
 ]

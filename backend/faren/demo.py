@@ -396,6 +396,7 @@ async def serve_demo(
         heartbeat_interval_s=valid_heartbeat,
         bind_port=valid_port,
         fetch_policy=fetch_policy,
+        enable_scheduler=True,
     )
     fixture_app = create_fixture_app(initial_mode="v1")
     fixture_shutdown_event = asyncio.Event()

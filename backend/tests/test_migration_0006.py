@@ -204,8 +204,8 @@ def test_migration_0006_preserves_existing_sources_and_enforces_single_running_p
         assert loaded_att2 is not None
         assert loaded_att2.run_id is None
 
-        # Scheduler eligibility: excludes confirmed_drift, repairing, needs_attention;
-        # keeps healthy, suspect, and post-repair probation due!
+        # Scheduler eligibility: excludes confirmed_drift and repairing;
+        # keeps healthy, suspect, needs_attention, and post-repair probation due!
         for sid, hstate in (
             ("src-healthy", "healthy"),
             ("src-suspect", "suspect"),
@@ -219,8 +219,14 @@ def test_migration_0006_preserves_existing_sources_and_enforces_single_running_p
 
         due = SourceRepository.list_due_for_schedule(conn, now=_TS1, limit=20)
         due_ids = {s.source_id for s in due}
-        assert {"src-legacy", "src-healthy", "src-suspect", "src-probation"} == due_ids
-        assert {"src-drift", "src-repairing", "src-attention"}.isdisjoint(due_ids)
+        assert {
+            "src-legacy",
+            "src-healthy",
+            "src-suspect",
+            "src-probation",
+            "src-attention",
+        } == due_ids
+        assert {"src-drift", "src-repairing"}.isdisjoint(due_ids)
 
         assert (
             SourceRepository.claim_scheduled_run(
