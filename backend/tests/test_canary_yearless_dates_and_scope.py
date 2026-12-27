@@ -189,3 +189,21 @@ def test_line_breaks_copied_from_a_table_cell_do_not_fail_grounding() -> None:
         schema=schema,
     )
     assert len(grounded) == 1
+
+
+@pytest.mark.parametrize(
+    ("url", "grounded"),
+    [("https://example.edu.tr/list", 1), ("https://example.edu.tr/other", 0)],
+)
+def test_the_address_of_the_page_itself_counts_as_grounded(url: str, grounded: int) -> None:
+    schema = RecordSchema(
+        fields=[
+            FieldDef(name="title", type="str", required=True),
+            FieldDef(name="page", type="url", required=True),
+        ]
+    )
+    base = "https://example.edu.tr/list"
+    dom = clean_html_for_agent("<p>Duyuru</p>", base_url=base)
+    records = [{"title": "Duyuru", "page": url}]
+    result = ground_canary_records(records, cleaned_dom=dom, schema=schema, base_url=base)
+    assert len(result) == grounded

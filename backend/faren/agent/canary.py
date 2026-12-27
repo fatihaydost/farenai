@@ -796,6 +796,9 @@ def _is_field_grounded(
             canon = _canonicalize_url(raw_str)
             if canon is not None and canon in index.canonical_resolved_hrefs:
                 return True
+            # The page's own address is known without being linked on the page.
+            if canon is not None and base_url is not None and canon == _canonicalize_url(base_url):
+                return True
             return norm_val in index.plain_text_norm
 
         # Relative URL: when base_url is provided and resolves cleanly, enforce origin match!

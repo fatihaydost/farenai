@@ -193,6 +193,11 @@ def _validate_note(value: str | None, *, field_name: str) -> str | None:
         raise ExploreValidationError(str(exc)) from exc
 
 
+def _site_name(url: str) -> str:
+    """The name the UI suggests for an address: its host without ``www.``."""
+    return (urlsplit(url).hostname or url).removeprefix("www.")
+
+
 def _validate_seed_url_sync(seed_url: str, *, fetch_policy: FetchPolicy) -> str:
     """Synchronously validate URL syntax, scheme, authority, and literal-IP SSRF without DNS.
 
@@ -1615,6 +1620,12 @@ class ExploreService:
                         source.model_copy(
                             update={
                                 "seed_url": clean_url,
+                                # A name taken from the mistyped site moves along with it.
+                                **(
+                                    {"name": _site_name(clean_url)}
+                                    if source.name == _site_name(source.seed_url)
+                                    else {}
+                                ),
                                 "updated_at": _effective_ts(
                                     now, source.created_at, source.updated_at
                                 ),

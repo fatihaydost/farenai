@@ -224,16 +224,18 @@ async def test_an_unusable_sign_in_is_refused_before_anything_is_stored(
 async def test_a_wrong_address_can_be_corrected_until_approval(
     db: Database, tmp_path: Path
 ) -> None:
-    fixed = "https://example.org/calls"
+    fixed = "https://www.example.edu/calls"
     service, fetcher = _service(
         db, tmp_path, [_gives_up(), *_succeeds()], _TieredFetcher(browser=False)
     )
-    source, session = await service.start_new_source_explore(name="Grants", seed_url=_URL)
+    source, session = await service.start_new_source_explore(name="example.org", seed_url=_URL)
     await service.wait_for_session(session.session_id, timeout_s=5.0)
 
     retry = await service.start_reexplore(source.source_id, seed_url=fixed)
     await service.wait_for_session(retry.session_id, timeout_s=5.0)
-    assert (await _source(db, source.source_id)).seed_url == fixed
+    corrected = await _source(db, source.source_id)
+    # The name was the suggestion for the old site, so it follows the address.
+    assert (corrected.seed_url, corrected.name) == (fixed, "example.edu")
     assert fetcher.calls[-1].seed_urls == [fixed]
 
     await service.approve_session(retry.session_id)
