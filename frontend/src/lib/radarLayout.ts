@@ -158,3 +158,26 @@ export function layoutLabels(
   const placements = winner?.done ?? [];
   return { placements, clashes: placements.filter((item) => item.clashes).length };
 }
+
+/**
+ * Keys of the labels that can be read together, the most important first. Either of two
+ * overlapping labels may carry the clash, so every pair is compared.
+ */
+export function pickReadable(
+  placements: readonly LabelPlacement[],
+  ranked: readonly string[],
+): ReadonlySet<string> {
+  const byKey = new Map(placements.map((placement) => [placement.key, placement]));
+  const taken: Box[] = [];
+  const shown = new Set<string>();
+  for (const key of ranked) {
+    const box = byKey.get(key)?.box;
+    // An empty box means that no spot inside the stage was free.
+    if (box === undefined || box[2] <= 0 || taken.some((other) => boxesOverlap(other, box))) {
+      continue;
+    }
+    taken.push(box);
+    shown.add(key);
+  }
+  return shown;
+}

@@ -12,6 +12,7 @@
 import {
   boxesOverlap,
   layoutLabels,
+  pickReadable,
   type Box,
   type LabelItem,
   type LabelLayout,
@@ -745,12 +746,15 @@ export function createRadarScene(
       setShort(next, true);
       layout = arrange();
     }
+    // Still too tight: the least important labels step back, their poles stay.
+    const ranked = [...poles].sort((a, b) => b.mark.weight - a.mark.weight);
+    const shown = pickReadable(
+      layout.placements,
+      ranked.map((body) => body.mark.key),
+    );
     const byKey = new Map<string, LabelPlacement>(
       layout.placements.map((placement) => [placement.key, placement]),
     );
-    const taken: Box[] = [];
-    // Still too tight: the least important labels step back, their poles stay.
-    const ranked = [...poles].sort((a, b) => b.mark.weight - a.mark.weight);
     for (const body of ranked) {
       const placement = byKey.get(body.mark.key);
       if (placement === undefined) {
@@ -758,13 +762,7 @@ export function createRadarScene(
       }
       body.top = placement.lift;
       body.flip = placement.flip;
-      // An empty box means that no spot inside the stage was free.
-      body.hidden =
-        placement.box[2] <= 0 ||
-        (placement.clashes && taken.some((box) => boxesOverlap(box, placement.box)));
-      if (!body.hidden) {
-        taken.push(placement.box);
-      }
+      body.hidden = !shown.has(body.mark.key);
       body.label?.classList.toggle("is-flipped", placement.flip);
     }
   }

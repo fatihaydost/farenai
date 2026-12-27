@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   boxesOverlap,
   layoutLabels,
+  pickReadable,
   type Box,
   type LabelItem,
 } from "./radarLayout";
@@ -56,5 +57,27 @@ describe("layoutLabels", () => {
   it("reports labels it cannot place instead of hiding the problem", () => {
     const layout = layoutLabels([item("wide", 100, 300)], { ...bounds, width: 150 });
     expect(layout.clashes).toBe(1);
+  });
+});
+
+describe("pickReadable", () => {
+  const at = (key: string, left: number, clashes: boolean) => ({
+    key,
+    lift: 0.2,
+    flip: false,
+    clashes,
+    pole: [0, 0, 0, 0] as Box,
+    box: [left, 10, left + 100, 50] as Box,
+  });
+
+  it("never shows two overlapping labels, whichever of them carries the clash", () => {
+    const placements = [at("a", 10, false), at("b", 60, true), at("c", 300, false)];
+    expect([...pickReadable(placements, ["b", "a", "c"])]).toEqual(["b", "c"]);
+    expect([...pickReadable(placements, ["a", "b", "c"])]).toEqual(["a", "c"]);
+  });
+
+  it("leaves out a label without a place", () => {
+    const nowhere = { ...at("a", 0, true), box: [0, 0, 0, 0] as Box };
+    expect(pickReadable([nowhere], ["a"]).size).toBe(0);
   });
 });

@@ -519,7 +519,8 @@
 
   /* ---- Source and group ---- */
 
-  .map-pane {
+  .map-pane,
+  .map-pane .cards-head {
     background-color: var(--surface);
   }
 
