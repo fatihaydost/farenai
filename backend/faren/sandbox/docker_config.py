@@ -20,6 +20,9 @@ from faren.sandbox.image_builder import (
 )
 
 FAREN_DOCKER_BIN_ENV: str = "FAREN_DOCKER_BIN"
+FAREN_SANDBOX_RLIMITS_ENV: str = "FAREN_SANDBOX_RLIMITS"
+# RLIMIT_NPROC counts every process of the UID, so it has to leave room for the browser container.
+RLIMIT_NPROC: int = 512
 SANDBOX_LABEL_KEY: str = "faren.sandbox"
 SANDBOX_LABEL_VALUE: str = "1"
 SANDBOX_INSTANCE_LABEL_KEY: str = "faren.sandbox.instance"
@@ -114,6 +117,9 @@ class DockerSandboxConfig(BaseModel):
     tmpfs_size: str = DEFAULT_DOCKER_TMPFS_SIZE
     max_stdio_bytes: int = Field(default=DEFAULT_STDIO_CAPTURE_BYTES, ge=1)
     docker_bin: str = DEFAULT_DOCKER_BIN
+    # A rootless engine without cgroups ignores --memory and --pids-limit. Process limits then
+    # stand in for them: per process instead of per container, but enforced by the kernel.
+    use_rlimits: bool = False
 
     @field_validator("run_base_dir", mode="before")
     @classmethod
@@ -249,7 +255,15 @@ class DockerSandboxConfig(BaseModel):
             expected_image_id=resolved_expected_image_id,
             run_base_dir=run_base_dir,
             docker_bin=resolved_docker_bin,
+            use_rlimits=source_env.get(FAREN_SANDBOX_RLIMITS_ENV, "").strip() == "1",
         )
+
+
+def _docker_size_bytes(value: str) -> int:
+    unit = value[-1].lower()
+    if unit.isdigit():
+        return int(value)
+    return int(value[:-1]) * {"b": 1, "k": 1024, "m": 1024**2, "g": 1024**3}[unit]
 
 
 def _validate_run_dir_for_mount(run_dir: Path) -> Path:
@@ -295,6 +309,16 @@ def build_docker_argv(
             f"config.expected_image_id {config.expected_image_id!r}"
         )
 
+    rlimits: list[str] = []
+    if config.use_rlimits:
+        data_bytes = _docker_size_bytes(config.memory)
+        rlimits = [
+            "--ulimit",
+            f"data={data_bytes}:{data_bytes}",
+            "--ulimit",
+            f"nproc={RLIMIT_NPROC}:{RLIMIT_NPROC}",
+        ]
+
     return [
         config.docker_bin,
         "run",
@@ -320,6 +344,7 @@ def build_docker_argv(
         f"--pids-limit={config.pids_limit}",
         "--ulimit",
         f"fsize={config.fsize_bytes}:{config.fsize_bytes}",
+        *rlimits,
         "-v",
         f"{validated_run_dir / 'in'}:/in:ro",
         "-v",
@@ -342,6 +367,7 @@ __all__ = [
     "DEFAULT_SANDBOX_IMAGE_REF",
     "DEFAULT_STDIO_CAPTURE_BYTES",
     "FAREN_DOCKER_BIN_ENV",
+    "FAREN_SANDBOX_RLIMITS_ENV",
     "SANDBOX_INSTANCE_LABEL_KEY",
     "SANDBOX_LABEL_KEY",
     "SANDBOX_LABEL_VALUE",

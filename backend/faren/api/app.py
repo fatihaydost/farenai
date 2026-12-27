@@ -155,6 +155,7 @@ from faren.api.dto import (
     WorkspaceUsageResponse,
 )
 from faren.api.explore_router import create_explore_router
+from faren.api.hosted import SessionMiddleware, create_auth_router, mount_interface
 from faren.api.mcp_router import create_mcp_router
 from faren.api.preferences_router import create_preferences_router
 from faren.api.providers_router import create_providers_router, load_paid_models_choice
@@ -190,6 +191,7 @@ from faren.fetch.ssrf import (
     format_dev_loopback_allow,
     parse_dev_loopback_origins,
 )
+from faren.hosting import SessionSigner
 from faren.llm.budget_store import SqliteTokenBudgetStore
 from faren.llm.model_config import (
     DEFAULT_SECRETS_ENV_PATH,
@@ -668,6 +670,9 @@ def create_app(
     enable_self_healing: bool | None = None,
     mcp_transport: httpx.AsyncBaseTransport | None = None,
     telegram_transport: httpx.AsyncBaseTransport | None = None,
+    session_signer: SessionSigner | None = None,
+    public_origins: Iterable[str] = (),
+    ui_dir: Path | None = None,
 ) -> FastAPI:
     """Create the FarenAI FastAPI app without opening SQLite or touching disk before lifespan."""
     if (
@@ -737,6 +742,10 @@ def create_app(
         )
     if global_daily_token_budget is not None:
         _validate_positive_budget(global_daily_token_budget, label="global_daily_token_budget")
+
+    public_origins = frozenset(public_origins)
+    if session_signer is None and (public_origins or ui_dir is not None):
+        raise ValueError("A public address needs a session_signer")
 
     valid_bind_port = _validate_bind_port(bind_port)
     validated_ports = (
@@ -1650,7 +1659,13 @@ def create_app(
     app.state.shutting_down = False
     app.state.server = None
 
-    app.add_middleware(LocalhostGuardMiddleware, allowed_origin_ports=validated_ports)
+    if session_signer is not None:
+        app.add_middleware(SessionMiddleware, signer=session_signer)
+    app.add_middleware(
+        LocalhostGuardMiddleware,
+        allowed_origin_ports=validated_ports,
+        public_origins=public_origins,
+    )
 
     @app.get("/api/health", response_model=HealthResponse, tags=["system"])
     async def health(request: Request) -> HealthResponse:
@@ -1710,6 +1725,9 @@ def create_app(
     app.include_router(create_preferences_router())
     app.include_router(create_telegram_router())
     app.include_router(create_templates_router())
+    app.include_router(create_auth_router(session_signer))
+    if session_signer is not None:
+        mount_interface(app, ui_dir)
 
     return app
 

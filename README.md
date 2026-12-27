@@ -126,6 +126,17 @@ Open http://127.0.0.1:5173 and click **Add source**.
 > [!TIP]
 > Want to try it without touching real websites? `uv run faren demo` starts the API together with a small local test site (http://127.0.0.1:8765/announcements) whose layout you can change on demand. Use it to watch a real change and a self-repair happen within a minute. The demo prints the commands for switching the test site between versions.
 
+### Run it on a server
+
+Checks stop when your computer is off. To keep them running, install FarenAI on a Linux server with Docker:
+
+```bash
+git clone https://github.com/fatihaydost/farenai.git
+farenai/deploy/install.sh
+```
+
+It asks for a password in the browser and keeps its own rootless Docker engine, separate from the server's. See [docs/self-hosting.md](docs/self-hosting.md).
+
 ## Using FarenAI
 
 **Add a source.** Click **Add source**, enter a name and the page URL, and optionally describe what to track, for example "new scholarship calls with deadline and amount". Pick a starter template to fill the description for common cases. Leave the reading method on automatic unless the page needs a browser.

@@ -44,6 +44,7 @@ import { LanguageSetting } from "./LanguageSetting";
 import { McpServersTab } from "./McpServersTab";
 import { PreferencesTab } from "./PreferencesTab";
 import { Reveal } from "./Reveal";
+import { SignOutSetting } from "./SignOutSetting";
 import { SkillsTab } from "./SkillsTab";
 import { ThemeSetting } from "./ThemeSetting";
 
@@ -487,6 +488,7 @@ export function SettingsView({
             {renderPanelHead("general")}
             <LanguageSetting onLocaleChange={onLocaleChange} />
             <ThemeSetting />
+            <SignOutSetting />
           </>
         ) : null}
       </div>

@@ -1,0 +1,33 @@
+/* Password screen of a self-hosted server */
+.sign-in {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: 24px;
+  background-color: var(--bg);
+  color: var(--text);
+}
+
+.sign-in-form {
+  display: grid;
+  width: min(100%, 320px);
+}
+
+.sign-in-form h1 {
+  margin: 28px 0 20px;
+  font-size: var(--fs-xl);
+  font-weight: 600;
+}
+
+.sign-in-form [role="alert"] {
+  min-height: 20px;
+  margin: 8px 0 12px;
+  color: var(--danger);
+  font-size: var(--fs-sm);
+}
+
+.sign-in-form img {
+  justify-self: start;
+  width: auto;
+  height: 32px;
+}

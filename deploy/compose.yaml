@@ -1,0 +1,88 @@
+# FarenAI on a server. Run ./install.sh, or see docs/self-hosting.md.
+#
+# The generated extractors run in containers. They get an engine of their own (`engine`), which
+# runs without root, so FarenAI never touches the server's Docker or its other containers.
+name: farenai
+
+x-app: &app
+  image: farenai:local
+  build:
+    context: ..
+    dockerfile: deploy/Dockerfile
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  volumes:
+    - data:/srv/faren/data
+    - run:/srv/faren/run
+
+services:
+  # Creates the volumes with the right owner.
+  init:
+    <<: *app
+    command: ["true"]
+    network_mode: none
+
+  engine:
+    image: docker:29-dind-rootless@sha256:e56c5ebc87cf108b571f65b11955793eeeda593c7ef40565e368a222c28f9ad9
+    command: ["dockerd", "--host=unix:///srv/faren/run/docker.sock"]
+    restart: unless-stopped
+    depends_on:
+      init: { condition: service_completed_successfully }
+    security_opt:
+      - seccomp=unconfined
+      - apparmor=${FAREN_APPARMOR:-unconfined}
+      - systempaths=unconfined
+    devices: ["/dev/net/tun"]
+    # The engine cannot limit single containers without root; this limits all of them together.
+    mem_limit: ${FAREN_ENGINE_MEMORY:-2g}
+    memswap_limit: ${FAREN_ENGINE_MEMORY:-2g}
+    cpus: ${FAREN_ENGINE_CPUS:-2}
+    pids_limit: 1000
+    volumes:
+      - engine:/home/rootless/.local/share/docker
+      - run:/srv/faren/run
+    networks: [engine]
+    healthcheck:
+      test: ["CMD", "docker", "-H", "unix:///srv/faren/run/docker.sock", "info"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+  # Builds the extractor and browser images. Slow on the first start, a few seconds afterwards.
+  images:
+    <<: *app
+    command: ["sh", "-c", "faren sandbox build && faren browser build"]
+    networks: [engine] # The build client asks the registry for its own token.
+    depends_on:
+      engine: { condition: service_healthy }
+
+  app:
+    <<: *app
+    restart: unless-stopped
+    depends_on:
+      engine: { condition: service_healthy }
+      images: { condition: service_completed_successfully }
+    environment:
+      FAREN_PASSWORD: ${FAREN_PASSWORD:?run ./install.sh first}
+      FAREN_PUBLIC_URL: ${FAREN_PUBLIC_URL:?run ./install.sh first}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-} # Or add a key in Settings.
+    ports: ["127.0.0.1:${FAREN_PORT:-8420}:8000"]
+    mem_limit: 1g
+    pids_limit: 200
+    networks: [app]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/healthz', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+
+volumes:
+  data:
+  run:
+  engine:
+
+networks:
+  app:
+  engine:

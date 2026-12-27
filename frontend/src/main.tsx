@@ -5,7 +5,9 @@ import "./styles/tokens.css";
 import "./styles/app.css";
 import "./styles/map.css";
 import "./styles/shell.css";
+import "./styles/sign-in.css";
 import { App } from "./App";
+import { AuthGate } from "./components/AuthGate";
 import { detectInitialLocale, setActiveLocale } from "./i18n";
 import { applyTheme, readStoredTheme } from "./lib/theme";
 
@@ -19,6 +21,8 @@ if (rootElement === null) {
 
 createRoot(rootElement).render(
   <StrictMode>
-    <App startView="today" />
+    <AuthGate>
+      <App startView="today" />
+    </AuthGate>
   </StrictMode>,
 );
