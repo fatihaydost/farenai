@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -140,7 +141,7 @@ def _load(conn: sqlite3.Connection) -> SourceFindings:
 
 
 @pytest.fixture
-async def db(tmp_path: Path):
+async def db(tmp_path: Path) -> AsyncIterator[Database]:
     database = Database(tmp_path / "today.db")
     await database.initialize()
     await database.run(_seed_source)

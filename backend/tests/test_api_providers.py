@@ -76,7 +76,7 @@ async def setup(
         db_path=tmp_path / "p.db",
         master_key_path=tmp_path / "master.key",
         bind_port=8000,
-        sandbox_runner=_Sandbox(),  # type: ignore[arg-type]
+        sandbox_runner=_Sandbox(),
         llm=router,
     )
     async with app.router.lifespan_context(app):
