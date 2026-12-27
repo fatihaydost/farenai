@@ -1130,6 +1130,11 @@ describe("ScheduleBar", () => {
   });
 });
 
+const pickAction = (name: string): void => {
+  fireEvent.click(screen.getByRole("button", { name: "Diğer işlemler" }));
+  fireEvent.click(screen.getByRole("button", { name }));
+};
+
 describe("RadarWorkspace", () => {
   it("validates and submits Create Group form with member source checkboxes", async () => {
     const onCreate = vi.fn().mockResolvedValue(makeRadarDetail());
@@ -1231,19 +1236,8 @@ describe("RadarWorkspace", () => {
     expect(onTriggerRun).toHaveBeenCalledWith("rad_burs");
 
     // Pause toggle
-    fireEvent.click(screen.getByRole("button", { name: "Duraklat" }));
+    pickAction("Duraklat");
     expect(onUpdate).toHaveBeenCalledWith("rad_burs", { status: "paused" });
-
-    // Member source click (scoped to Bağlı Kaynaklar section)
-    const membersRegion = screen.getByRole("region", {
-      name: "Bağlı Kaynaklar",
-    });
-    fireEvent.click(
-      within(membersRegion).getByRole("button", {
-        name: /TÜBİTAK Destek Çağrıları/,
-      }),
-    );
-    expect(onSelectSource).toHaveBeenCalledWith("src_tubitak");
 
     // Recent BriefCard rendered with multi-source chip click and FeedbackControls
     const briefsRegion = screen.getByRole("region", {
@@ -1262,7 +1256,7 @@ describe("RadarWorkspace", () => {
     expect(onSelectSource).toHaveBeenLastCalledWith("src_burs");
 
     // Inline Edit flow
-    fireEvent.click(screen.getByRole("button", { name: "Düzenle" }));
+    pickAction("Düzenle");
     fireEvent.change(screen.getByLabelText("Grup adı"), {
       target: { value: "Güncel Burs Radarı" },
     });
@@ -1279,7 +1273,7 @@ describe("RadarWorkspace", () => {
     });
 
     // Two-step D3 Delete confirmation
-    fireEvent.click(screen.getByRole("button", { name: "Sil" }));
+    pickAction("Sil");
     expect(onDelete).not.toHaveBeenCalled();
 
     const confirmRegion = screen.getByRole("region", {
@@ -1297,7 +1291,7 @@ describe("RadarWorkspace", () => {
     ).not.toBeInTheDocument();
 
     // Confirm step 2 calls onDelete
-    fireEvent.click(screen.getByRole("button", { name: "Sil" }));
+    pickAction("Sil");
     fireEvent.click(screen.getByRole("button", { name: "Grubu sil" }));
     await waitFor(() => {
       expect(onDelete).toHaveBeenCalledWith("rad_burs");
@@ -1329,13 +1323,13 @@ describe("RadarWorkspace", () => {
     expect(
       screen.getByRole("button", { name: "Kontrol sürüyor…" }),
     ).toBeDisabled();
+    expect(screen.getByText(/Bu gruba henüz kaynak bağlanmadı/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Diğer işlemler" }));
     expect(screen.getByRole("button", { name: "Devam et" })).toBeDisabled();
-    expect(
-      screen.getByText(/Bu grup için henüz değişiklik özeti yok.*\$0/),
-    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Diğer işlemler" }));
 
     // Opening inline edit while batch_running disables Kaydet with calm notice
-    fireEvent.click(screen.getByRole("button", { name: "Düzenle" }));
+    pickAction("Düzenle");
     expect(screen.getByRole("button", { name: "Kaydet" })).toBeDisabled();
     expect(
       screen.getByText("Toplu kontrol sürerken grup ayarları değiştirilemez."),
@@ -1364,7 +1358,7 @@ describe("RadarWorkspace", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Devam et" }));
+    pickAction("Devam et");
     expect(onUpdate).toHaveBeenCalledWith("rad_burs", { status: "active" });
   });
 
@@ -1410,7 +1404,7 @@ describe("RadarWorkspace", () => {
     );
 
     // Open edit mode on Radar A and start an in-flight update (also tests double-submit guard)
-    fireEvent.click(screen.getByRole("button", { name: "Düzenle" }));
+    pickAction("Düzenle");
     fireEvent.change(screen.getByLabelText("Grup adı"), {
       target: { value: "Grup A Yeni" },
     });
@@ -1437,10 +1431,12 @@ describe("RadarWorkspace", () => {
     // Edit form is immediately closed on Radar B, and enabled=false shows Duraklatıldı + Devam et
     expect(screen.queryByLabelText("Grup adı")).not.toBeInTheDocument();
     expect(screen.getByText("Duraklatıldı")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Diğer işlemler" }));
     expect(screen.getByRole("button", { name: "Devam et" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Diğer işlemler" }));
 
     // Open edit mode on Radar B, then resolve Radar A's stale in-flight update
-    fireEvent.click(screen.getByRole("button", { name: "Düzenle" }));
+    pickAction("Düzenle");
     expect(screen.getByLabelText("Grup adı")).toHaveValue("Group B");
 
     resolveRadarAUpdate(radarA);
@@ -1450,7 +1446,7 @@ describe("RadarWorkspace", () => {
     expect(screen.getByLabelText("Grup adı")).toHaveValue("Group B");
 
     // Open delete confirm on Radar B and switch back to Radar A -> delete confirm resets synchronously
-    fireEvent.click(screen.getByRole("button", { name: "Sil" }));
+    pickAction("Sil");
     expect(
       screen.getByRole("region", { name: "Grup silme onayı" }),
     ).toBeInTheDocument();

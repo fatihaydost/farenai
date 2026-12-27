@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { fetchSourceChangeEvents, type SourceSummaryDTO } from "../api/sourcesClient";
+import type { NewsKind } from "../lib/groupRecords";
 import { showsLatestDiffs } from "../lib/radarMarks";
 import { deriveLatestRunDiffs, parseBulkSummaryCounts } from "../lib/recordView";
 
@@ -11,6 +12,8 @@ const MAX_READ = 60;
 export interface SourceFinding {
   readonly added: number;
   readonly changed: number;
+  /** Which records, as far as the change log names them one by one. */
+  readonly keys?: Readonly<Record<string, NewsKind>>;
 }
 
 const NOTHING: SourceFinding = { added: 0, changed: 0 };
@@ -27,7 +30,15 @@ async function readSource(
     return { added: counts.newCount, changed: counts.changedCount };
   }
   return showsLatestDiffs(diffs)
-    ? { added: diffs.summary.newCount, changed: diffs.summary.changedCount }
+    ? {
+        added: diffs.summary.newCount,
+        changed: diffs.summary.changedCount,
+        keys: Object.fromEntries(
+          Object.entries(diffs.byRecordKey).flatMap(([key, { kind }]) =>
+            kind === "new" || kind === "changed" ? [[key, kind] as const] : [],
+          ),
+        ),
+      }
     : NOTHING;
 }
 

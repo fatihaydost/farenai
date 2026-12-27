@@ -3733,6 +3733,7 @@ describe("App M3 Radars, Analyst Briefs, Web Alerts, Schedule & Feedback integra
         screen.getByRole("heading", { level: 1, name: "Burs Radarı" }),
       ).toBeInTheDocument();
     });
+    fireEvent.click(screen.getByRole("button", { name: "Diğer işlemler" }));
     fireEvent.click(screen.getByRole("button", { name: "Sil" }));
     expect(
       screen.getByText(/Bağlı kaynaklar ve kayıtlar korunur/),
@@ -3829,6 +3830,7 @@ describe("App M3 Radars, Analyst Briefs, Web Alerts, Schedule & Feedback integra
       ).toBeInTheDocument();
     });
 
+    fireEvent.click(screen.getByRole("button", { name: "Diğer işlemler" }));
     fireEvent.click(screen.getByRole("button", { name: "Sil" }));
     fireEvent.click(screen.getByRole("button", { name: "Grubu sil" }));
 

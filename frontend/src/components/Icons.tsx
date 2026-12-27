@@ -384,6 +384,14 @@ export function ResetViewIcon(props: IconProps) {
   );
 }
 
+export function TrashIcon(props: IconProps) {
+  return (
+    <IconSvg {...props} strokeWidth={1.6}>
+      <path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5M10.5 11v5M13.5 11v5" />
+    </IconSvg>
+  );
+}
+
 export function PencilIcon(props: IconProps) {
   return (
     <IconSvg {...props} strokeWidth={1.6}>
@@ -406,6 +414,14 @@ export function GaugeIcon(props: IconProps) {
     <IconSvg {...props} strokeWidth={1.6}>
       <path d="M5 19.5a9 9 0 1 1 14 0" />
       <path d="M12 13.5l3.5-4.5" />
+    </IconSvg>
+  );
+}
+
+export function MoreIcon(props: IconProps) {
+  return (
+    <IconSvg {...props} strokeWidth={2.4}>
+      <path d="M5.5 12h.01M12 12h.01M18.5 12h.01" />
     </IconSvg>
   );
 }

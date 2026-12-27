@@ -550,30 +550,19 @@ describe("M3 views in English", () => {
     );
 
     expect(screen.getByText("Active")).toBeInTheDocument();
-    const signal = document.querySelector(".band-signal");
-    expect(signal).toHaveTextContent(/^Watching 2 sources, .+ 3 unread alerts\.$/);
-    expect(document.querySelector('[data-band-stat="sources"]')).toHaveTextContent(/^2$/);
-    expect(document.querySelector('[data-band-stat="unread"]')).toHaveTextContent(/^3$/);
+    expect(screen.getByRole("heading", { level: 2, name: "Latest records" })).toBeInTheDocument();
+    expect(document.querySelector(".group-head")).toHaveTextContent(/Nothing new\. .+3 unread alerts\./);
+    expect(document.querySelector(".group-trouble")).toHaveTextContent("Needs attention");
     expect(screen.getByRole("button", { name: "Check now" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Pause" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
     expect(
-      screen.getByRole("heading", { name: "Linked sources" }),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Healthy")).toBeInTheDocument();
-    expect(screen.getByText("Needs attention")).toBeInTheDocument();
-    expect(screen.getByText("No AI ($0)")).toBeInTheDocument();
-    expect(screen.getByText("Verifying 1/2")).toBeInTheDocument();
-    expect(screen.getByText("Every 30 minutes")).toBeInTheDocument();
-    expect(screen.getByText("Every 1 hour")).toBeInTheDocument();
-    expect(screen.getByText("14 records")).toBeInTheDocument();
-    expect(screen.getByText("1 record")).toBeInTheDocument();
-    expect(
-      screen.getByRole("heading", { name: "Group summaries" }),
+      screen.getByRole("region", { name: "Group summaries" }),
     ).toBeInTheDocument();
     expect(screen.getAllByText("Group summary").length).toBeGreaterThan(0);
     assertNoTurkishCopy(container);
 
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(screen.getByRole("button", { name: "Pause" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     const editRegion = screen.getByRole("region", { name: "Edit grup" });
     expect(within(editRegion).getByLabelText("Group name")).toHaveValue(
@@ -585,6 +574,7 @@ describe("M3 views in English", () => {
     ).toBeInTheDocument();
     assertNoTurkishCopy(container);
 
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     const confirmRegion = screen.getByRole("region", {
       name: "Confirm group deletion",
@@ -621,15 +611,11 @@ describe("M3 views in English", () => {
     expect(screen.getByText("Paused")).toBeInTheDocument();
     expect(document.querySelector(".band-signal")).toHaveTextContent(/^No linked sources yet\./);
     expect(screen.getByRole("button", { name: "Checking…" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     expect(screen.getByRole("button", { name: "Resume" })).toBeDisabled();
     expect(
       screen.getByText(
-        "No sources are linked to this group yet. Use Edit to add existing sources.",
-      ),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "No change summaries for this group yet. The AI model isn't called unless a linked source changes ($0).",
+        "No sources are linked to this group yet. Use Edit under More actions to add existing sources.",
       ),
     ).toBeInTheDocument();
     assertNoTurkishCopy(container);
