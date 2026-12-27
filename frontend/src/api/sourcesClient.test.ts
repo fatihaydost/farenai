@@ -1283,10 +1283,16 @@ describe("M2c sourcesClient extensions (D5, m3, m12)", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
     await expect(
-      approveExploreSession("exp_1", undefined, ["score", "rank", "score"]),
+      approveExploreSession("exp_1", undefined, {
+        untrackedFields: ["score", "rank", "score"],
+        scheduleIntervalS: 900,
+      }),
     ).rejects.toThrow();
     const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
-    expect(JSON.parse(String(init.body))).toEqual({ untracked_fields: ["score", "rank"] });
+    expect(JSON.parse(String(init.body))).toEqual({
+      untracked_fields: ["score", "rank"],
+      schedule_interval_s: 900,
+    });
   });
   it("rejectExploreSession sends POST /api/explore-sessions/{id}/reject with JSON payload and parses nullable next_session", async () => {
     const controller = new AbortController();

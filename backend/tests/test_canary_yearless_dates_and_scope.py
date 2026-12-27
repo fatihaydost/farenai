@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from faren.agent import CanaryVerifier, clean_html_for_agent, ground_canary_records
-from faren.agent.canary import _values_match_tolerantly
+from faren.agent.canary import CanaryExtractionResponse, _values_match_tolerantly
 from faren.llm.fake import FakeLLM
 from faren.llm.models import ModelTarget, RouterConfig
 from faren.llm.router import LLMRouter, RawLLMOutcome
@@ -170,3 +170,20 @@ async def test_canary_reads_the_whole_page_when_the_main_block_misses_the_record
     )
     assert "Duyuru başlığı 1" in str(fake.invocations[0].messages)
     assert result.outcome == "verified", result.detail
+
+
+def test_line_breaks_copied_from_a_table_cell_do_not_fail_grounding() -> None:
+    html = "<table><tr><td>e-YDS</td><td>07.01.2026 14:00<br/>15.01.2026 23:59</td></tr></table>"
+    schema = RecordSchema(
+        fields=[
+            FieldDef(name="exam", type="str", required=True),
+            FieldDef(name="dates", type="str", required=True),
+        ]
+    )
+    answer = CanaryExtractionResponse(
+        records=[{"exam": "e-YDS", "dates": "07.01.2026 14:00<br/>15.01.2026 23:59"}]
+    )
+    grounded = ground_canary_records(
+        answer.records, cleaned_dom=clean_html_for_agent(html, base_url="https://example.edu.tr"), schema=schema
+    )
+    assert len(grounded) == 1

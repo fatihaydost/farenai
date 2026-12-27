@@ -13,6 +13,7 @@ from faren.notify.incidents import IncidentNotifyingPublisher
 from faren.radar.models import ChangeEvent, HealthState
 from faren.sources.incident_alerts import insert_incident_alert_in_tx
 from faren.storage.db import Database
+from faren.storage.repositories import RunRepository, RunRow
 from tests.test_api_m4a_repair import _T0, _EventCollector, _seed_code_source
 
 
@@ -37,7 +38,7 @@ async def test_push_follows_the_stored_alert(
         event = ChangeEvent(
             event_id="e1",
             source_id="src",
-            run_id=None,
+            run_id="run_1",
             record_key=None,
             kind="incident",
             after={"reason": "key_drift"},
@@ -45,13 +46,26 @@ async def test_push_follows_the_stored_alert(
             created_at=_T0,
         )
         await db.run(lambda conn: _seed_code_source(conn, source_id="src"))
+        await db.run(
+            lambda conn: RunRepository.insert(
+                conn,
+                RunRow(
+                    run_id="run_1",
+                    source_id="src",
+                    spec_version=1,
+                    status="needs_attention",
+                    started_at=_T0,
+                    finished_at=_T0,
+                ),
+            )
+        )
         await db.run(lambda conn: insert_incident_alert_in_tx(conn, event))
         inner, telegram = _EventCollector(), _Telegram()
         publisher = IncidentNotifyingPublisher(inner, db=db, telegram=telegram)  # type: ignore[arg-type]
         publisher.publish(
             make_health_changed_event(
                 "src",
-                None,
+                "run_1",
                 previous_state="healthy",
                 new_state=state,
                 reason="x",

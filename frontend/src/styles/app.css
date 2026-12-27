@@ -3123,6 +3123,27 @@ thead + tbody > .row-group:first-child th {
   margin-top: 4px;
 }
 
+/* The approval screen is long; its decision stays in reach while the samples scroll. */
+.explore-actions--sticky {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  padding: 12px 0;
+  background-color: var(--surface);
+  border-top: 1px solid var(--hair);
+}
+
+.link-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--link);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
 .btn.quiet.explore-btn-danger {
   color: var(--danger);
   border-color: var(--banner-danger-border);
@@ -3495,6 +3516,20 @@ thead + tbody > .row-group:first-child th {
   border-top: 1px solid var(--hair);
   font-size: var(--fs-sm);
   color: var(--muted);
+}
+
+.explore-model-note summary::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  margin-left: 8px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: translateY(-2px) rotate(45deg);
+}
+
+.explore-model-note[open] summary::after {
+  transform: translateY(2px) rotate(225deg);
 }
 
 .explore-model-note summary {

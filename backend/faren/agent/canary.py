@@ -266,12 +266,24 @@ class CanaryVerificationResult(BaseModel):
         return _reject_bool_and_non_finite(value)
 
 
+_LINE_BREAK_TAG_RE = re.compile(r"\s*<br\s*/?>\s*", re.IGNORECASE)
+
+
 class CanaryExtractionResponse(BaseModel):
     """Structured JSON payload expected from the independent Canary LLM."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     records: list[dict[str, Any]] = Field(default_factory=list)
+
+    @field_validator("records")
+    @classmethod
+    def _drop_line_break_tags(cls, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Small models copy ``<br/>`` along with the text of a cell; the page text has none."""
+        return [
+            {k: _LINE_BREAK_TAG_RE.sub(" ", v) if isinstance(v, str) else v for k, v in rec.items()}
+            for rec in records
+        ]
 
 
 def _normalize_text(text: str) -> str:

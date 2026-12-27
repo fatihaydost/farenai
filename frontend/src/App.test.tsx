@@ -2600,8 +2600,8 @@ describe("App M2c Explore & Graduation integration", () => {
     await waitFor(() => {
       expect(screen.getByText("Çıkarılan Örnek Kayıtlar")).toBeInTheDocument();
     });
-    expect(screen.getByText(/şema kilidi/)).toBeInTheDocument();
-    expect(screen.getByText("Model notu")).toBeInTheDocument();
+    expect(screen.getByText(/kayıtlar bunlar mı/)).toBeInTheDocument();
+    expect(screen.getByText("Modelin notunu göster")).toBeInTheDocument();
     expect(
       screen.getByText("Ana tablodaki burs duyuruları id anahtarı ile çıkarıldı."),
     ).toBeInTheDocument();
@@ -3076,6 +3076,7 @@ describe("App M2c Explore & Graduation integration", () => {
     });
 
     fireEvent.click(screen.getByRole("button", { name: "Kaynağı sil" }));
+    fireEvent.click(screen.getByRole("button", { name: "Silmek için yeniden basın" }));
 
     await waitFor(() => {
       expect(
@@ -3134,6 +3135,7 @@ describe("App M2c Explore & Graduation integration", () => {
     });
 
     fireEvent.click(screen.getByRole("button", { name: "Kaynağı sil" }));
+    fireEvent.click(screen.getByRole("button", { name: "Silmek için yeniden basın" }));
 
     await waitFor(() => {
       expect(

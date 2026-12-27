@@ -9,6 +9,7 @@ import {
   formatRelativeSchedule,
   formatScheduleInterval,
 } from "../lib/recordView";
+import { SCHEDULE_INTERVAL_PRESETS } from "../lib/schedule";
 import { type Locale, tx, useLocale } from "../i18n";
 import { formatCount } from "../lib/format";
 import {
@@ -42,10 +43,6 @@ export interface ScheduleBarProps {
   ) => void | Promise<unknown>;
   readonly now?: Date;
 }
-
-const SCHEDULE_INTERVAL_PRESETS: readonly number[] = [
-  300, 900, 1800, 3600, 10800, 21600, 43200, 86400,
-];
 
 function invokeCallbackSafely(result: void | Promise<unknown>): void {
   if (result !== undefined && typeof result.then === "function") {

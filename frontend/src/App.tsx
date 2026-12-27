@@ -14,6 +14,7 @@ import {
   updatePreferences,
 } from "./api/settingsClient";
 import type {
+  ExploreApproveOptions,
   ExploreRejectRequest,
   ExploreStartRequest,
   RadarCreateInput,
@@ -703,8 +704,8 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
   );
 
   const handleApproveSession = useCallback(
-    (sessionId: string, untrackedFields?: readonly string[]) =>
-      approveSession(sessionId, untrackedFields),
+    (sessionId: string, options?: ExploreApproveOptions) =>
+      approveSession(sessionId, options),
     [approveSession],
   );
 
@@ -1371,6 +1372,7 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
               onReject={handleRejectSession}
               onReExplore={handleReExplore}
               onDeleteSource={handleDeleteSource}
+              browserAvailable={browserAvailable}
               now={now}
             />
           ) : null}

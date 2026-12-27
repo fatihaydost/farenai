@@ -5,6 +5,7 @@ import {
   installTemplateSkill,
   type TemplateCardDTO,
 } from "../api/preferencesClient";
+import { fetchSecrets, type SecretMetadataDTO } from "../api/settingsClient";
 import {
   ApiError,
   type ExploreStartRequest,
@@ -12,6 +13,8 @@ import {
 } from "../api/sourcesClient";
 import { useLocale, tx as txDirect } from "../i18n";
 import { isSafeHttpUrl, sanitizeSingleLine } from "../lib/format";
+import { explainFailure } from "../lib/explainFailure";
+import { normalizeSeedUrlInput } from "../lib/seedUrl";
 import {
   formatTemplateErrorMessage,
   getBrowserUnavailableMessage,
@@ -80,20 +83,6 @@ function hasUrlUserinfo(url: string): boolean {
   return authority.includes("@");
 }
 
-/** Add `https://` when the user typed a bare host such as `example.com/news`. */
-export function normalizeSeedUrlInput(raw: string): string {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0 || trimmed.includes("://")) {
-    return trimmed;
-  }
-  const host = trimmed.split(/[/?#]/, 1)[0] ?? "";
-  if (/^(?:[a-z0-9-]+\.)+[a-z0-9-]{2,}(?::\d{1,5})?$/i.test(host)) {
-    // Built from parts so the source keeps no literal external URL (hygiene audit).
-    return `https:${"/".repeat(2)}${trimmed}`;
-  }
-  return trimmed;
-}
-
 /** `www.karabuk.edu.tr/duyuru` → `karabuk.edu.tr`; `null` while the address is not complete. */
 function getSiteName(url: string): string | null {
   if (!isSafeHttpUrl(url)) {
@@ -145,7 +134,11 @@ function extractFormErrorMessage(error: unknown): string {
       if (isInvalidPdfContentTypeMessage(sanitized)) {
         return getInvalidPdfContentTypeMessage();
       }
-      return localizeExploreValidationDetail(sanitized) ?? sanitized;
+      return (
+        localizeExploreValidationDetail(sanitized) ??
+        explainFailure(sanitized) ??
+        sanitized
+      );
     }
   }
   if (error instanceof Error) {
@@ -198,6 +191,13 @@ export function ExploreCreatePanel({
   >(null);
   const [templateNotice, setTemplateNotice] = useState<string | null>(null);
   const [templateError, setTemplateError] = useState<string | null>(null);
+  // What the user had typed before a template replaced it, so it can be brought back.
+  const [replacedGoal, setReplacedGoal] = useState<string | null>(null);
+  const [signIns, setSignIns] = useState<readonly SecretMetadataDTO[]>([]);
+  const [signInName, setSignInName] = useState("");
+  const [signInHeader, setSignInHeader] = useState("Authorization");
+  const signInId = useId();
+  const signInHeaderId = useId();
 
   const mountedRef = useRef(true);
   const submittingRef = useRef(false);
@@ -217,6 +217,15 @@ export function ExploreCreatePanel({
       .catch(() => {
         // Silent fallback: starter template gallery is an optional enhancement.
       });
+    void fetchSecrets(controller.signal)
+      .then((res) => {
+        if (mountedRef.current && !controller.signal.aborted) {
+          setSignIns(res.items.filter((item) => item.kind !== "mcp_token"));
+        }
+      })
+      .catch(() => {
+        // Without the list the form works as before, only without a sign-in choice.
+      });
     return () => {
       mountedRef.current = false;
       controller.abort();
@@ -229,14 +238,14 @@ export function ExploreCreatePanel({
   }, [locale]);
 
   const handleSelectTemplate = (tmpl: TemplateCardDTO): void => {
+    const nextGoal = locale === "en" ? tmpl.goal_en : tmpl.goal_tr;
+    // The reading mode stays as it is: Auto already falls back to the browser when needed.
+    const isOwnText =
+      goal.trim().length > 0 &&
+      !templates.some((item) => item.goal_tr === goal || item.goal_en === goal);
+    setReplacedGoal(isOwnText ? goal : null);
     setSelectedTemplateId(tmpl.template_id);
-    setGoal(locale === "en" ? tmpl.goal_en : tmpl.goal_tr);
-    // C4: Strict FetchTier ("static_http" | "browser"), falling back cleanly when browser unavailable.
-    const nextTier: FetchTierChoice =
-      tmpl.recommended_fetch_tier === "browser" && !browserAvailable
-        ? "static_http"
-        : tmpl.recommended_fetch_tier;
-    setFetchTier(nextTier);
+    setGoal(nextGoal);
     setTemplateError(null);
   };
 
@@ -298,6 +307,11 @@ export function ExploreCreatePanel({
   }, [browserAvailable, fetchTier]);
 
   const busy = isSubmitting || localSubmitting;
+  const selectedSignIn = signIns.find((item) => item.name === signInName);
+  const clearError = (): void => {
+    setFormError(null);
+    setInvalidField(null);
+  };
   const effectiveFetchTier: FetchTierChoice =
     !browserAvailable && fetchTier === "browser" ? "" : fetchTier;
 
@@ -309,8 +323,15 @@ export function ExploreCreatePanel({
       return;
     }
 
-    const trimmedName = name.trim();
+    let trimmedName = name.trim();
     if (trimmedName.length === 0) {
+      // Pressing Enter in the address field submits before blur can suggest the name.
+      trimmedName = getSiteName(normalizeSeedUrlInput(seedUrl)) ?? "";
+      if (trimmedName.length > 0) {
+        setName(trimmedName);
+      }
+    }
+    if (trimmedName.length === 0 && seedUrl.trim().length > 0 && isSafeHttpUrl(normalizeSeedUrlInput(seedUrl))) {
       setInvalidField("name");
       setFormError(tx("Kaynak adı boş bırakılamaz.", "Source name is required."));
       return;
@@ -381,6 +402,14 @@ export function ExploreCreatePanel({
         seed_url: trimmedUrl,
         goal: trimmedGoal.length > 0 ? trimmedGoal : null,
         fetch_tier: effectiveFetchTier === "" ? null : effectiveFetchTier,
+        ...(selectedSignIn !== undefined
+          ? {
+              secret_header_refs: {
+                [selectedSignIn.kind === "cookie" ? "Cookie" : signInHeader.trim()]:
+                  selectedSignIn.name,
+              },
+            }
+          : {}),
       });
     } catch (error: unknown) {
       if (mountedRef.current) {
@@ -439,7 +468,10 @@ export function ExploreCreatePanel({
             className="explore-input"
             required
             value={seedUrl}
-            onChange={(event) => setSeedUrl(event.target.value)}
+            onChange={(event) => {
+              setSeedUrl(event.target.value);
+              clearError();
+            }}
             onBlur={() => {
               // The site name is a usable first guess; anything typed by hand wins.
               const host = getSiteName(normalizeSeedUrlInput(seedUrl));
@@ -476,7 +508,10 @@ export function ExploreCreatePanel({
             maxLength={MAX_SOURCE_NAME_LENGTH}
             required
             value={name}
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => {
+              setName(event.target.value);
+              clearError();
+            }}
             placeholder={tx(
               "Örn: Üniversite Burs Duyuruları",
               "e.g. University Scholarship Board",
@@ -506,7 +541,11 @@ export function ExploreCreatePanel({
             rows={2}
             maxLength={MAX_GOAL_LENGTH}
             value={goal}
-            onChange={(event) => setGoal(event.target.value)}
+            onChange={(event) => {
+              setGoal(event.target.value);
+              setReplacedGoal(null);
+              clearError();
+            }}
             placeholder={tx(
               "Örn: Burs başlıkları, son başvuru tarihleri ve aylık tutarlar",
               "e.g. Grant titles, deadlines, and monthly stipends",
@@ -544,6 +583,30 @@ export function ExploreCreatePanel({
               <div className="explore-alert explore-alert--danger" role="alert">
                 <AlertOctagonIcon />
                 <p className="explore-alert-text">{templateError}</p>
+              </div>
+            ) : null}
+
+            {replacedGoal !== null ? (
+              <div className="explore-alert explore-alert--info" role="status">
+                <CheckCircleIcon />
+                <p className="explore-alert-text">
+                  {tx(
+                    "Yazdığınız açıklamanın yerine örnek metin geldi.",
+                    "The example text replaced what you had typed.",
+                  )}{" "}
+                  <button
+                    type="button"
+                    className="link-btn"
+                    disabled={busy}
+                    onClick={() => {
+                      setGoal(replacedGoal);
+                      setReplacedGoal(null);
+                      setSelectedTemplateId(null);
+                    }}
+                  >
+                    {tx("Yazdığımı geri getir", "Bring mine back")}
+                  </button>
+                </p>
               </div>
             ) : null}
 
@@ -672,6 +735,53 @@ export function ExploreCreatePanel({
           </p>
         </div>
         </Reveal>
+
+        {signIns.length > 0 ? (
+          <Reveal
+            kind="more"
+            label={tx("Site giriş istiyor mu?", "Does the site need a sign-in?")}
+          >
+            <div className="explore-field">
+              <label className="explore-field-label" htmlFor={signInId}>
+                {tx("Kayıtlı site girişi", "Saved site sign-in")}
+              </label>
+              <select
+                id={signInId}
+                name="sign-in"
+                className="explore-select"
+                value={signInName}
+                disabled={busy}
+                onChange={(event) => setSignInName(event.target.value)}
+              >
+                <option value="">{tx("Giriş gerekmiyor", "No sign-in")}</option>
+                {signIns.map((item) => (
+                  <option key={item.secret_id} value={item.name}>
+                    {item.allowed_domains.length > 0
+                      ? `${item.name} (${item.allowed_domains.join(", ")})`
+                      : item.name}
+                  </option>
+                ))}
+              </select>
+              {selectedSignIn?.kind === "header" ? (
+                <>
+                  <label className="explore-field-label" htmlFor={signInHeaderId}>
+                    {tx("Başlık adı", "Header name")}
+                  </label>
+                  <input
+                    id={signInHeaderId}
+                    name="sign-in-header"
+                    type="text"
+                    className="explore-input"
+                    value={signInHeader}
+                    disabled={busy}
+                    autoComplete="off"
+                    onChange={(event) => setSignInHeader(event.target.value)}
+                  />
+                </>
+              ) : null}
+            </div>
+          </Reveal>
+        ) : null}
 
         <div className="explore-actions">
           <button

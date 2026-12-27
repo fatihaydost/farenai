@@ -9,6 +9,7 @@ import {
 import type {
   CanaryDiffRowDTO,
   CanaryDiffStatus,
+  ExploreApproveOptions,
   ExploreCandidateSpecSummaryDTO,
   ExploreRejectRequest,
   ExploreSessionDTO,
@@ -20,6 +21,8 @@ import type {
   SourceDetailDTO,
 } from "../api/sourcesClient";
 import { tx, useLocale, type Locale } from "../i18n";
+import { normalizeSeedUrlInput } from "../lib/seedUrl";
+import { explainFailure } from "../lib/explainFailure";
 import {
   formatCount,
   formatFieldValue,
@@ -29,6 +32,7 @@ import {
 } from "../lib/format";
 import {
   deriveTableColumns,
+  formatScheduleInterval,
   getAcquisitionModeLabel,
   getBrowserUnavailableMessage,
   getFieldLabel,
@@ -49,6 +53,10 @@ import {
   RefreshIcon,
   ShieldCheckIcon,
 } from "./Icons";
+import {
+  DEFAULT_SCHEDULE_INTERVAL_S,
+  SCHEDULE_INTERVAL_PRESETS,
+} from "../lib/schedule";
 
 export interface ExploreWorkspaceProps {
   readonly detail: SourceDetailDTO;
@@ -57,7 +65,7 @@ export interface ExploreWorkspaceProps {
   readonly isMutating?: boolean;
   readonly onApprove: (
     sessionId: string,
-    untrackedFields?: readonly string[],
+    options?: ExploreApproveOptions,
   ) => void | Promise<unknown>;
   readonly onReject: (
     sessionId: string,
@@ -68,8 +76,20 @@ export interface ExploreWorkspaceProps {
     payload: ReExploreRequest,
   ) => void | Promise<unknown>;
   readonly onDeleteSource?: (sourceId: string) => void | Promise<unknown>;
+  readonly browserAvailable?: boolean;
   readonly now?: Date;
 }
+
+const FIELD_TYPE_LABELS: Readonly<
+  Record<FieldDef["type"], readonly [tr: string, en: string]>
+> = {
+  str: ["Metin", "Text"],
+  int: ["Tam sayı", "Whole number"],
+  float: ["Sayı", "Number"],
+  bool: ["Evet/Hayır", "Yes/No"],
+  date: ["Tarih", "Date"],
+  url: ["Bağlantı", "Link"],
+};
 
 const MAX_PREVIEW_ROWS = 10;
 const MAX_FEEDBACK_NOTE_LENGTH = 500;
@@ -776,6 +796,7 @@ export function ExploreWorkspace({
   onReject,
   onReExplore,
   onDeleteSource,
+  browserAvailable = false,
   now,
 }: ExploreWorkspaceProps) {
   const { locale } = useLocale();
@@ -792,6 +813,12 @@ export function ExploreWorkspace({
   const [retryFeedback, setRetryFeedback] = useState("");
   const [reExploreFeedback, setReExploreFeedback] = useState("");
   const [confirmReset, setConfirmReset] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [retryUrl, setRetryUrl] = useState(detail.seed_url);
+  // 0 means "save the source, but do not check it on its own".
+  const [scheduleChoice, setScheduleChoice] = useState(DEFAULT_SCHEDULE_INTERVAL_S);
+  const retryUrlId = useId();
+  const scheduleChoiceId = useId();
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   // Fields the user switched off before approval, keyed by session so a new proposal resets it.
   const [untrackedChoice, setUntrackedChoice] = useState<{
@@ -828,15 +855,37 @@ export function ExploreWorkspace({
   // Reset all local confirmation/feedback state across source, session, state, or failure transitions.
   useEffect(() => {
     setConfirmReset(false);
+    setConfirmDelete(false);
+    setRetryUrl(detail.seed_url);
+    setScheduleChoice(DEFAULT_SCHEDULE_INTERVAL_S);
     setReExploreFeedback("");
     setRetryFeedback("");
     setShowRejectFeedback(false);
     setRejectFeedback("");
     setFeedbackError(null);
-  }, [detail.source_id, sessionId, sessionState, latestFailureId]);
+  }, [detail.source_id, detail.seed_url, sessionId, sessionState, latestFailureId]);
 
-  const canDeleteUnapproved =
-    detail.active_spec_version === null && onDeleteSource !== undefined;
+  const isUnapproved = detail.active_spec_version === null;
+  const deleteControl =
+    isUnapproved && onDeleteSource !== undefined ? (
+      <button
+        type="button"
+        className="btn quiet explore-btn-danger"
+        onClick={() => {
+          if (confirmDelete) {
+            invokeCallbackSafely(onDeleteSource(detail.source_id));
+          } else {
+            setConfirmDelete(true);
+          }
+        }}
+        onBlur={() => setConfirmDelete(false)}
+        disabled={isMutating}
+      >
+        {confirmDelete
+          ? tx("Silmek için yeniden basın", "Press again to delete", locale)
+          : tx("Kaynağı sil", "Delete source", locale)}
+      </button>
+    ) : null;
 
   // Sub-state A: active running exploration (or awaiting_approval before candidate_spec arrives)
   if (
@@ -901,6 +950,12 @@ export function ExploreWorkspace({
       derived,
       locale,
     );
+    const shownNote =
+      previewRows.length > 0 && previewRows.length < session.preview_record_count
+        ? locale === "en"
+          ? `first ${formatCount(previewRows.length, locale)} of `
+          : `ilk ${formatCount(previewRows.length, locale)} gösteriliyor · `
+        : "";
     const exp = spec.expectations;
     const churnPct = Math.round(exp.max_churn_ratio * 100);
     const expectationsLine =
@@ -955,17 +1010,19 @@ export function ExploreWorkspace({
             <p>
               {locale === "en" ? (
                 <>
-                  <strong>Preview awaits your approval.</strong> Approving locks
-                  the schema and record key and moves the source to Verification
-                  (0/{formatCount(detail.probation_required_runs, locale)}).
+                  <strong>Are these the records you want to watch?</strong> Once
+                  you approve, FarenAI checks the page on its own and tells you
+                  about changes. The first{" "}
+                  {formatCount(detail.probation_required_runs, locale)} checks are
+                  double-checked by an independent model.
                 </>
               ) : (
                 <>
-                  <strong>Önizleme onayınızı bekliyor.</strong> Onayladığınızda
-                  şema ve kayıt kimliği kilitlenir (şema kilidi); kaynak
-                  Doğrulama (0/
-                  {formatCount(detail.probation_required_runs, locale)})
-                  aşamasına geçer.
+                  <strong>İzlemek istediğiniz kayıtlar bunlar mı?</strong>{" "}
+                  Onayladığınızda FarenAI sayfayı kendiliğinden kontrol eder ve
+                  değişiklikleri bildirir. İlk{" "}
+                  {formatCount(detail.probation_required_runs, locale)} kontrol
+                  bağımsız bir modelle ayrıca doğrulanır.
                 </>
               )}
             </p>
@@ -979,8 +1036,8 @@ export function ExploreWorkspace({
             </h2>
             <p className="explore-meta num">
               {locale === "en"
-                ? `${formatCount(session.preview_record_count, locale)} sample records · ${formatCount(session.turns_used, locale)} turns · ${formatCount(session.total_tokens, locale)} tokens`
-                : `${formatCount(session.preview_record_count, locale)} örnek kayıt · ${formatCount(session.turns_used, locale)} tur · ${formatCount(session.total_tokens, locale)} token`}
+                ? `${shownNote}${formatCount(session.preview_record_count, locale)} sample records · ${formatCount(session.turns_used, locale)} turns · ${formatCount(session.total_tokens, locale)} tokens`
+                : `${shownNote}${formatCount(session.preview_record_count, locale)} örnek kayıt · ${formatCount(session.turns_used, locale)} tur · ${formatCount(session.total_tokens, locale)} token`}
             </p>
           </div>
 
@@ -1197,22 +1254,33 @@ export function ExploreWorkspace({
         >
           <h2 className="explore-section-title">
             {tx(
-              "Kilitlenecek Şema ve Beklentiler",
-              "Schema & Safety Expectations to Lock",
+              "İzlenecek bilgiler",
+              "What will be watched",
               locale,
             )}
           </h2>
 
           <div className="explore-schema-row">
             <span className="explore-schema-label">
-              {tx("Kayıt kimliği:", "Record key:", locale)}
+              {tx("Kayıtları ayırt eden alan:", "Records are told apart by:", locale)}
             </span>
             <div className="explore-key-list">
-              {spec.record_key.map((keyName) => (
-                <code key={keyName} className="explore-key-badge">
-                  {keyName}
-                </code>
-              ))}
+              {spec.record_key.map((keyName) => {
+                const keyField = spec.record_schema.fields.find(
+                  (field) => field.name === keyName,
+                );
+                return (
+                  <span
+                    key={keyName}
+                    className="explore-key-badge"
+                    data-key-field={keyName}
+                  >
+                    {keyField !== undefined
+                      ? getFieldLabel(keyField, locale)
+                      : keyName}
+                  </span>
+                );
+              })}
             </div>
           </div>
 
@@ -1239,7 +1307,7 @@ export function ExploreWorkspace({
                     {getFieldLabel(field, locale)}
                   </span>
                   <span className="explore-tag explore-tag--type">
-                    {field.type}
+                    {tx(...FIELD_TYPE_LABELS[field.type], locale)}
                   </span>
                   {field.required ? (
                     <span className="explore-tag explore-tag--required">
@@ -1286,8 +1354,8 @@ export function ExploreWorkspace({
             </ul>
             <p className="explore-field-hint">
               {tx(
-                "İzlenen bir alan değiştiğinde uyarı gelir. Sıra, puan, oy ya da görüntülenme gibi sürekli değişen alanların etiketine tıklayıp izlemeyi kapatabilirsiniz; şema onaydan sonra kilitlenir.",
-                "A tracked field raises an alert when it changes. Click the tag of fields that change all the time (rank, score, votes, views) to stop tracking them; the schema is locked after approval.",
+                "İzlenen bir alan değiştiğinde uyarı gelir. Sıra, puan, oy ya da görüntülenme gibi sürekli değişen alanların etiketine tıklayıp izlemeyi kapatabilirsiniz. Alan listesi onaydan sonra değişmez.",
+                "A tracked field raises an alert when it changes. Click the tag of fields that change all the time (rank, score, votes, views) to stop tracking them. The list of fields is fixed after approval.",
                 locale,
               )}
             </p>
@@ -1295,7 +1363,7 @@ export function ExploreWorkspace({
 
           <div className="explore-schema-row">
             <span className="explore-schema-label">
-              {tx("Güvenlik beklentileri:", "Safety expectations:", locale)}
+              {tx("Olağan sayılan sınırlar:", "Limits treated as normal:", locale)}
             </span>
             <p className="explore-expectations num">{expectationsLine}</p>
           </div>
@@ -1351,25 +1419,61 @@ export function ExploreWorkspace({
             </div>
           ) : null}
 
-          <details className="explore-model-note">
-            <summary>{tx("Model notu", "Model note", locale)}</summary>
-            <p>
-              {sanitizedSummary ??
-                tx("Model notu eklenmedi.", "No model note provided.", locale)}
-            </p>
-          </details>
+          {sanitizedSummary !== null ? (
+            <details className="explore-model-note">
+              <summary>
+                {tx("Modelin notunu göster", "Show the model's note", locale)}
+              </summary>
+              <p>{sanitizedSummary}</p>
+            </details>
+          ) : null}
         </div>
 
-        <div className="explore-actions">
+        {isUnapproved ? (
+          <div className="explore-field explore-schedule-choice">
+            <label className="explore-field-label" htmlFor={scheduleChoiceId}>
+              {tx("Sayfa ne sıklıkla kontrol edilsin?", "How often should the page be checked?", locale)}
+            </label>
+            <select
+              id={scheduleChoiceId}
+              name="approve-schedule"
+              className="explore-select"
+              value={String(scheduleChoice)}
+              disabled={isMutating}
+              onChange={(event) => setScheduleChoice(Number(event.target.value))}
+            >
+              {SCHEDULE_INTERVAL_PRESETS.map((seconds) => (
+                <option key={seconds} value={String(seconds)}>
+                  {tx(
+                    `Her ${formatScheduleInterval(seconds, locale)}`,
+                    `Every ${formatScheduleInterval(seconds, locale)}`,
+                    locale,
+                  )}
+                </option>
+              ))}
+              <option value="0">
+                {tx("Yalnızca ben istediğimde", "Only when I ask", locale)}
+              </option>
+            </select>
+          </div>
+        ) : null}
+
+        <div className="explore-actions explore-actions--sticky">
           <button
             type="button"
             className="btn primary"
             onClick={() => {
-              invokeCallbackSafely(
-                userUntracked.length > 0
-                  ? onApprove(session.session_id, userUntracked)
-                  : onApprove(session.session_id),
-              );
+              const options: ExploreApproveOptions = {
+                ...(userUntracked.length > 0
+                  ? { untrackedFields: userUntracked }
+                  : {}),
+                ...(isUnapproved
+                  ? scheduleChoice === 0
+                    ? { scheduleEnabled: false }
+                    : { scheduleIntervalS: scheduleChoice }
+                  : {}),
+              };
+              invokeCallbackSafely(onApprove(session.session_id, options));
             }}
             disabled={isMutating}
             aria-busy={isMutating}
@@ -1413,18 +1517,7 @@ export function ExploreWorkspace({
             {tx("İptal et", "Cancel", locale)}
           </button>
 
-          {canDeleteUnapproved ? (
-            <button
-              type="button"
-              className="btn quiet explore-btn-danger"
-              onClick={() => {
-                invokeCallbackSafely(onDeleteSource(detail.source_id));
-              }}
-              disabled={isMutating}
-            >
-              {tx("Kaynağı sil", "Delete source", locale)}
-            </button>
-          ) : null}
+          {deleteControl}
         </div>
 
         {showRejectFeedback ? (
@@ -1770,9 +1863,24 @@ export function ExploreWorkspace({
         )
       : null;
 
-  const handleRetrySubmit = (event: FormEvent<HTMLFormElement>): void => {
-    event.preventDefault();
+  const explainedFailure =
+    session?.state === "failed"
+      ? explainFailure(session.failure_reason, locale)
+      : null;
+
+  const submitRetry = (fetchTier?: "browser"): void => {
     if (isMutating) {
+      return;
+    }
+    const nextUrl = normalizeSeedUrlInput(retryUrl);
+    if (isUnapproved && !isSafeHttpUrl(nextUrl)) {
+      setFeedbackError(
+        tx(
+          "Geçerli bir http:// veya https:// sayfa adresi girin.",
+          "Enter a valid http:// or https:// page URL.",
+          locale,
+        ),
+      );
       return;
     }
     const trimmed = retryFeedback.trim();
@@ -1789,8 +1897,17 @@ export function ExploreWorkspace({
       onReExplore(detail.source_id, {
         feedback_note: trimmed.length > 0 ? trimmed : null,
         confirm_schema_reset: false,
+        ...(isUnapproved && nextUrl !== detail.seed_url
+          ? { seed_url: nextUrl }
+          : {}),
+        ...(fetchTier !== undefined ? { fetch_tier: fetchTier } : {}),
       }),
     );
+  };
+
+  const handleRetrySubmit = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    submitRetry();
   };
 
   return (
@@ -1838,10 +1955,22 @@ export function ExploreWorkspace({
                   </>
                 )}
               </p>
+              {explainedFailure !== null ? <p>{explainedFailure}</p> : null}
               {sanitizedFailureReason !== null ? (
-                <code className="state-banner-detail">
-                  {sanitizedFailureReason}
-                </code>
+                explainedFailure !== null ? (
+                  <details className="explore-model-note">
+                    <summary>
+                      {tx("Teknik ayrıntı", "Technical detail", locale)}
+                    </summary>
+                    <code className="state-banner-detail">
+                      {sanitizedFailureReason}
+                    </code>
+                  </details>
+                ) : (
+                  <code className="state-banner-detail">
+                    {sanitizedFailureReason}
+                  </code>
+                )
               ) : null}
             </>
           ) : (
@@ -1875,6 +2004,25 @@ export function ExploreWorkspace({
           >
             <AlertOctagonIcon />
             <p className="explore-alert-text">{feedbackError}</p>
+          </div>
+        ) : null}
+
+        {isUnapproved ? (
+          <div className="explore-field">
+            <label className="explore-field-label" htmlFor={retryUrlId}>
+              {tx("Sayfa adresi", "Page address", locale)}
+            </label>
+            <input
+              id={retryUrlId}
+              name="retry-seed-url"
+              type="url"
+              inputMode="url"
+              autoComplete="off"
+              className="explore-input"
+              value={retryUrl}
+              onChange={(event) => setRetryUrl(event.target.value)}
+              disabled={isMutating}
+            />
           </div>
         ) : null}
 
@@ -1918,18 +2066,18 @@ export function ExploreWorkspace({
             <span>{tx("Yeniden incele", "Inspect again", locale)}</span>
           </button>
 
-          {canDeleteUnapproved ? (
+          {isUnapproved && browserAvailable && session?.state === "failed" ? (
             <button
               type="button"
-              className="btn quiet explore-btn-danger"
-              onClick={() => {
-                invokeCallbackSafely(onDeleteSource(detail.source_id));
-              }}
+              className="btn"
               disabled={isMutating}
+              onClick={() => submitRetry("browser")}
             >
-              {tx("Kaynağı sil", "Delete source", locale)}
+              {tx("Tarayıcıyla dene", "Try with the browser", locale)}
             </button>
           ) : null}
+
+          {deleteControl}
         </div>
       </form>
     </section>

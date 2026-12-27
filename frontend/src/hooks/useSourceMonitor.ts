@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ApiError,
   approveExploreSession,
+  type ExploreApproveOptions,
   deleteUnapprovedSource,
   fetchHealth,
   fetchSourceChangeEvents,
@@ -40,6 +41,7 @@ import {
   type SSEConnectionOptions,
   type SSEEvent,
 } from "../api/sseClient";
+import { explainFailure } from "../lib/explainFailure";
 import {
   formatRebaselineErrorMessage as formatScopedRebaselineError,
   formatRepairErrorMessage as formatScopedRepairError,
@@ -168,7 +170,7 @@ export interface UseSourceMonitorResult {
   ) => Promise<ExploreStartResponse>;
   readonly approveSession: (
     sessionId: string,
-    untrackedFields?: readonly string[],
+    options?: ExploreApproveOptions,
   ) => Promise<ExploreApproveResponse | null>;
   readonly rejectSession: (
     sessionId: string,
@@ -225,7 +227,7 @@ function isAbortError(error: unknown, signal?: AbortSignal): boolean {
 
 function formatErrorMessage(error: unknown, fallback: string): string {
   if (error instanceof ApiError && error.detail.trim().length > 0) {
-    return error.detail.trim();
+    return explainFailure(error.detail) ?? error.detail.trim();
   }
   if (error instanceof Error && error.message.trim().length > 0) {
     return error.message.trim();
@@ -1828,7 +1830,7 @@ export function useSourceMonitor(
   const approveSession = useCallback(
     async (
       sessionId: string,
-      untrackedFields?: readonly string[],
+      options?: ExploreApproveOptions,
     ): Promise<ExploreApproveResponse | null> => {
       if (!mountedRef.current || activeExploreMutationsRef.current > 0) {
         return null;
@@ -1839,11 +1841,11 @@ export function useSourceMonitor(
       setError(null);
       try {
         const res =
-          untrackedFields !== undefined && untrackedFields.length > 0
+          options !== undefined
             ? await clientRef.current.approveExploreSession(
                 sessionId,
                 controller.signal,
-                untrackedFields,
+                options,
               )
             : await clientRef.current.approveExploreSession(
                 sessionId,
