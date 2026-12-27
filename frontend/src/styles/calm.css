@@ -519,3 +519,14 @@
     transform: translateY(6px);
   }
 }
+
+/* The whole row is the button, so its words are not underlined like a link. */
+.today-attention .nav-item--source:hover {
+  text-decoration: none;
+}
+
+@media (max-width: 720px) {
+  .settings-main .setting-row > .btn {
+    align-self: flex-start;
+  }
+}
