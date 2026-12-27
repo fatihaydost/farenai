@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from
 
 import { fetchAuthStatus, signIn, type SignInResult } from "../api/authClient";
 import { LocaleProvider, useLocale } from "../i18n";
+import { SignInRadar } from "./SignInRadar";
 
 type GateState = "checking" | "open" | "closed" | "unreachable";
 
@@ -74,11 +75,19 @@ function SignInScreen({ onSignedIn }: { readonly onSignedIn: () => void }) {
 
   return (
     <main className="sign-in">
-      <form className="sign-in-form" onSubmit={(event) => void submit(event)}>
-        <img className="on-light" src="/brand/logo-light.svg" alt="FarenAI" height={32} />
-        <img className="on-dark" src="/brand/logo-dark.svg" alt="FarenAI" height={32} />
-        <h1>{tx("Giriş yap", "Sign in")}</h1>
-        <div className="field">
+      <div className="sign-in-brand">
+        <img className="on-light" src="/brand/logo-light.svg" alt="FarenAI" />
+        <img className="on-dark" src="/brand/logo-dark.svg" alt="FarenAI" />
+      </div>
+      <div className="sign-in-side">
+        <h1>{tx("Siteler değişince haberin olur", "Know when a page changes")}</h1>
+        <p className="sign-in-lead">
+          {tx(
+            "Kontroller bu sunucuda, sen yokken de sürer.",
+            "Checks keep running on this server while you are away.",
+          )}
+        </p>
+        <form className="sign-in-card" onSubmit={(event) => void submit(event)}>
           <label htmlFor="sign-in-password">{tx("Parola", "Password")}</label>
           <input
             id="sign-in-password"
@@ -89,16 +98,20 @@ function SignInScreen({ onSignedIn }: { readonly onSignedIn: () => void }) {
             value={password}
             aria-invalid={problem === "wrong"}
             aria-describedby="sign-in-problem"
-            onChange={(event) => setPassword(event.target.value)}
+            onChange={(event) => {
+              setPassword(event.target.value);
+              setProblem(null);
+            }}
           />
-        </div>
-        <p id="sign-in-problem" role="alert">
-          {problem === null ? null : messages[problem]}
-        </p>
-        <button type="submit" className="btn primary" disabled={busy || password === ""}>
-          {tx("Giriş yap", "Sign in")}
-        </button>
-      </form>
+          <p id="sign-in-problem" role="alert">
+            {problem === null ? null : messages[problem]}
+          </p>
+          <button type="submit" className="btn primary" disabled={busy || password === ""}>
+            {tx("Giriş yap", "Sign in")}
+          </button>
+        </form>
+      </div>
+      <SignInRadar />
     </main>
   );
 }

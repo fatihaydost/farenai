@@ -1,33 +1,126 @@
-/* Password screen of a self-hosted server */
+/* Password screen of a self-hosted server: the form on the left, the radar on the right. */
 .sign-in {
   display: grid;
-  place-items: center;
-  min-height: 100dvh;
-  padding: 24px;
-  background-color: var(--bg);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  column-gap: 40px;
+  max-width: 1480px;
+  height: 100dvh;
+  min-height: 600px;
+  margin: 0 auto;
+  padding: 28px;
   color: var(--text);
 }
 
-.sign-in-form {
+.sign-in-brand img {
+  width: auto;
+  height: 28px;
+}
+
+.sign-in-side {
+  align-self: center;
+  justify-self: center;
+  width: min(100%, 440px);
+  padding-bottom: 28px;
+  text-align: center;
+}
+
+.sign-in-side h1 {
+  margin: 0;
+  font-size: clamp(32px, 3.4vw, 48px);
+  font-weight: 500;
+  letter-spacing: -0.025em;
+  line-height: 1.08;
+  text-wrap: balance;
+}
+
+.sign-in-lead {
+  margin: 16px 0 32px;
+  color: var(--muted);
+  font-size: var(--fs-lg);
+  text-wrap: balance;
+}
+
+.sign-in-card {
   display: grid;
-  width: min(100%, 320px);
+  padding: 28px;
+  border: 1px solid var(--border);
+  border-radius: 24px;
+  background-color: var(--surface);
+  text-align: left;
 }
 
-.sign-in-form h1 {
-  margin: 28px 0 20px;
-  font-size: var(--fs-xl);
-  font-weight: 600;
+.sign-in-card label {
+  margin-bottom: 8px;
+  font-size: var(--fs-md);
+  font-weight: 500;
 }
 
-.sign-in-form [role="alert"] {
+.sign-in-card input {
+  width: 100%;
+  height: 46px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background-color: var(--bg);
+  color: var(--text);
+  font: 400 var(--fs-lg) var(--font-sans);
+}
+
+.sign-in-card input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.sign-in-card input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.sign-in-card [role="alert"] {
   min-height: 20px;
-  margin: 8px 0 12px;
+  margin: 6px 0 10px;
   color: var(--danger);
   font-size: var(--fs-sm);
 }
 
-.sign-in-form img {
-  justify-self: start;
-  width: auto;
-  height: 32px;
+.sign-in-card .btn {
+  min-height: 46px;
+  border-radius: var(--radius-lg);
+}
+
+/* The pane keeps the brand green in both themes, like a picture. */
+.sign-in-stage {
+  --stage-bg: #142b27;
+  --stage-lit: #24574e;
+  --stage-dot: #50867c;
+  --stage-dot-lit: #d9f6ef;
+  --stage-echo: #f8606f;
+  --stage-alert: #f3bd7f;
+  --stage-text: #f1f4f3;
+  --stage-muted: #b3cfc8;
+
+  position: relative;
+  grid-row: 1 / -1;
+  grid-column: 2;
+  border-radius: 24px;
+  pointer-events: none;
+}
+
+@media (max-width: 860px) {
+  .sign-in {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(180px, 1fr);
+    height: auto;
+    min-height: 100dvh;
+    padding: 20px;
+  }
+
+  .sign-in-side {
+    padding: 40px 0 28px;
+  }
+
+  .sign-in-stage {
+    grid-row: 3;
+    grid-column: 1;
+  }
 }
