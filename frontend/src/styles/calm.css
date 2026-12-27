@@ -357,3 +357,165 @@
     height: 44px;
   }
 }
+
+.alerts-read-all .i {
+  display: none;
+}
+
+.xray-card {
+  border-color: transparent;
+}
+
+@media (max-width: 720px) {
+  /* ---- The bar takes over the title ---- */
+
+  .mbar-title {
+    overflow: hidden;
+    flex: 1 1 auto;
+    padding: 0 12px;
+    font-size: var(--fs-lg);
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    animation: title-in 160ms var(--ease-out);
+  }
+
+  .mbar[data-scrolled] {
+    border-bottom: 1px solid var(--hair);
+  }
+
+  /* ---- Source: the first record is on the screen without scrolling ---- */
+
+  .map-stage.map-stage {
+    height: clamp(210px, 30svh, 270px);
+  }
+
+  .map-pane .xray-trigger-btn {
+    flex: 0 0 44px;
+    padding: 0;
+  }
+
+  .map-pane .xray-trigger-btn > span,
+  .map-pane .toolbar .toolbar-summary--muted,
+  .toolbar[data-few] .search {
+    display: none;
+  }
+
+  /* A filter lies below the tabs, so it looks lighter than they do. */
+  .map-pane .toolbar .seg {
+    gap: 6px;
+    padding: 0;
+    background: none;
+  }
+
+  .map-pane .toolbar .seg-btn.seg-btn {
+    min-height: 36px;
+    padding-inline: 12px;
+    border-radius: var(--radius-pill);
+  }
+
+  .map-pane .toolbar .seg-btn.is-active {
+    background-color: var(--surface-alt);
+  }
+
+  /* One line of chips that slides, as its end shows. */
+  .group-chips {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    margin-inline: -20px;
+    padding-inline: 20px;
+    scrollbar-width: none;
+  }
+
+  .group-chip {
+    flex: 0 0 auto;
+  }
+
+  /* ---- Alerts: reading all is a mark beside the title ---- */
+
+  .alerts-panel .alerts-head {
+    flex-wrap: nowrap;
+  }
+
+  .alerts-panel .alerts-head-actions .alerts-read-all.btn.btn {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+  }
+
+  .alerts-read-all .i {
+    display: block;
+    width: 20px;
+    height: 20px;
+  }
+
+  .alerts-read-all > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .actions-view .actions-filter-bar {
+    display: flex;
+    align-self: stretch;
+  }
+
+  .actions-view .actions-filter-bar .seg-btn {
+    flex: 1 1 auto;
+    padding-inline: 6px;
+  }
+
+  /* ---- X-Ray: a page like the others, with tabs that fit ---- */
+
+  .xray-tabs {
+    display: flex;
+    gap: 0;
+    margin: 0 14px 12px;
+    padding: 3px;
+    border: 0;
+    border-radius: var(--radius-lg);
+    background-color: var(--surface-alt);
+  }
+
+  .xray-tabs > [role="tab"] {
+    flex: 1 1 0;
+    justify-content: center;
+    min-height: 38px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-md);
+  }
+
+  .xray-tabs > [role="tab"][aria-selected="true"] {
+    background-color: var(--bg);
+  }
+
+  .xray-tabs > [role="tab"]::after {
+    content: none;
+  }
+
+  .xray-header {
+    border-bottom: 0;
+  }
+
+  .xray-header .xray-close-btn.btn.btn {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border-radius: 50%;
+  }
+
+  .xray-header .xray-close-btn > span,
+  .xray-header-title > .i {
+    display: none;
+  }
+}
+
+@keyframes title-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}

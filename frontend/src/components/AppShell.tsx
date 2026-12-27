@@ -258,6 +258,28 @@ export function AppShell({
         return "sources";
     }
   })();
+  const phoneTitle = ((): string => {
+    switch (resolvedView) {
+      case "today":
+        return tx("Bugün", "Today");
+      case "alerts":
+        return tx("Uyarılar", "Alerts");
+      case "actions":
+        return tx("Onaylar", "Approvals");
+      case "settings":
+        return tx("Ayarlar", "Settings");
+      case "create-source":
+        return tx("Yeni kaynak ekle", "Add new source");
+      case "create-radar":
+        return tx("Yeni grup ekle", "Add new group");
+      case "radar":
+        return activeRadar?.name ?? tx("Gruplar", "Groups");
+      case "source":
+        return activeSource?.name ?? tx("Kaynaklar", "Sources");
+      case "sources":
+        return tx("Kaynaklar", "Sources");
+    }
+  })();
   /** A single source, a group or a form lies below the list of sources. */
   const isBelowTab =
     onBack !== undefined &&
@@ -538,6 +560,8 @@ export function AppShell({
             sseStatus={sseStatus}
             onBack={isBelowTab ? onBack : undefined}
             onOpenMenu={(withSearch) => setMenu({ withSearch })}
+            title={phoneTitle}
+            titleDepth={isMap ? 300 : 70}
           />
 
           <header className="topbar">

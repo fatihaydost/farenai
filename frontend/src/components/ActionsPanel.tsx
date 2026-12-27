@@ -329,11 +329,11 @@ export function ActionsPanel({
       key: "pending",
       label:
         pendingCount > 0
-          ? `${tx("Onay bekleyen", "Pending")} (${formatCount(pendingCount, locale)})`
-          : tx("Onay bekleyen", "Pending"),
+          ? `${tx("Bekleyen", "Pending")} ${formatCount(pendingCount, locale)}`
+          : tx("Bekleyen", "Pending"),
     },
     { key: "all", label: tx("Tümü", "All") },
-    { key: "executed", label: tx("Çalıştırılan", "Executed") },
+    { key: "executed", label: tx("Yapılan", "Done") },
     { key: "rejected", label: tx("Reddedilen", "Rejected") },
   ];
 

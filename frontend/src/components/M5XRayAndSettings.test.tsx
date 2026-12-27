@@ -109,6 +109,15 @@ function makeXRayPayload() {
     },
     events: [
       {
+        event_id: "evt_started",
+        source_id: "src-1",
+        radar_id: null,
+        run_id: "run-2",
+        event_type: "run.started",
+        payload: {},
+        created_at: "2026-12-11T10:00:00Z",
+      },
+      {
         event_id: "01JEVT0002",
         source_id: "src-1",
         radar_id: null,
@@ -379,15 +388,19 @@ describe("XRayDrawer (M5 Dialog A11y, Timeline, Specs/Diff/Rollback, Snapshots)"
     expect(dialog).toHaveAttribute("aria-modal", "true");
     expect(dialog).toHaveAttribute("aria-labelledby");
 
-    // Timeline tab renders 7-day progress bars & zero inline styles
+    // The history shows a bar for each day with usage & zero inline styles
     await waitFor(() => {
       expect(screen.getByText(/2,470 tokens/)).toBeInTheDocument();
     });
     expect(container.querySelectorAll("[style]")).toHaveLength(0);
-    expect(container.querySelectorAll("progress.xray-day-progress")).toHaveLength(7);
+    expect(container.querySelectorAll("progress.xray-day-progress")).toHaveLength(3);
+    // The end of a check tells its outcome; its single steps come on request.
+    expect(screen.queryByText("Check started")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "All steps" }));
+    expect(screen.getByText("Check started")).toBeInTheDocument();
 
     // Switch to Specs & Rollback tab
-    fireEvent.click(screen.getByRole("tab", { name: "Specs & Rollback" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Versions" }));
     await waitFor(() => {
       expect(screen.getByText("Schema and record key are locked")).toBeInTheDocument();
       expect(screen.getByText("+new")).toBeInTheDocument();
@@ -419,7 +432,7 @@ describe("XRayDrawer (M5 Dialog A11y, Timeline, Specs/Diff/Rollback, Snapshots)"
     expect(onClose).not.toHaveBeenCalled();
 
     // Switch to Snapshots tab and check PDF sandbox-only notice
-    fireEvent.click(screen.getByRole("tab", { name: "Snapshots" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Pages" }));
     await waitFor(() => {
       expect(screen.getByRole("button", { name: /PDF #1/ })).toBeInTheDocument();
     });

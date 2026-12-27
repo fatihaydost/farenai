@@ -39,6 +39,9 @@ export interface RecordsToolbarProps {
   readonly now?: Date;
 }
 
+/** As many records as a phone shows at once. */
+const FEW_RECORDS = 8;
+
 interface FilterOption {
   readonly mode: RecordsFilterMode;
   readonly label: string;
@@ -250,7 +253,11 @@ export function RecordsToolbar({
     totalCount > loadedCount;
 
   return (
-    <div className="toolbar">
+    <div
+      className="toolbar"
+      // On a phone a list that fits the screen needs no search above it.
+      data-few={counts.all <= FEW_RECORDS && query.length === 0 && !hasMoreRecords ? "true" : undefined}
+    >
       <div className="toolbar-controls">
         <label className="search" htmlFor={searchInputId}>
           <span className="sr-only">{effectiveSearchPlaceholder}</span>

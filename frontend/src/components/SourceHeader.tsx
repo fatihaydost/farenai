@@ -391,6 +391,8 @@ export function SourceHeader({
             className="btn quiet xray-trigger-btn"
             onClick={onOpenXRay}
             aria-haspopup="dialog"
+            aria-label="X-Ray"
+            title="X-Ray"
             data-action="open-xray"
           >
             <ActivityIcon />

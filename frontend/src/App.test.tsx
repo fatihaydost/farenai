@@ -1366,7 +1366,7 @@ describe("App M1b integration", () => {
     expect(document.activeElement).toBe(recordsTab);
 
     // End jumps to the check settings and focuses the tab
-    const settingsTab = screen.getByRole("tab", { name: /Kontrol ayarları/ });
+    const settingsTab = screen.getByRole("tab", { name: /Kontrol/ });
     fireEvent.keyDown(recordsTab, { key: "End" });
     expect(settingsTab).toHaveAttribute("aria-selected", "true");
     expect(document.activeElement).toBe(settingsTab);
@@ -3671,7 +3671,7 @@ describe("App M3 Radars, Analyst Briefs, Web Alerts, Schedule & Feedback integra
     });
 
     // Step 5: automatic checks are switched on in the source's own settings tab
-    fireEvent.click(screen.getByRole("tab", { name: /Kontrol ayarları/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /Kontrol/ }));
     const scheduleCheckbox = screen.getByLabelText("Otomatik kontrol");
     expect(scheduleCheckbox).not.toBeChecked();
     fireEvent.click(scheduleCheckbox);

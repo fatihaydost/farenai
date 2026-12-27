@@ -60,6 +60,14 @@ const FOCUSABLE_SELECTOR = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(",");
 
+/** The steps of a check. Its end tells the outcome, so these are shown only when asked for. */
+const STEP_EVENTS: ReadonlySet<string> = new Set([
+  "run.started",
+  "fetch.completed",
+  "extract.completed",
+  "diff.computed",
+]);
+
 function getEventTypeLabel(eventType: string, locale: Locale): string {
   switch (eventType) {
     case "run.started":
@@ -213,6 +221,7 @@ export function XRayDrawer({
 
   // Tab 1: X-Ray timeline & usage
   const [xray, setXRay] = useState<SourceXRayResponse | null>(null);
+  const [showsSteps, setShowsSteps] = useState(false);
   const [xrayLoading, setXRayLoading] = useState(false);
   const [xrayLoadingMore, setXRayLoadingMore] = useState(false);
   const [xrayError, setXRayError] = useState<string | null>(null);
@@ -611,7 +620,7 @@ export function XRayDrawer({
             onClick={() => setActiveTab("timeline")}
             onKeyDown={handleTabKeyDown}
           >
-            {tx("Zaman Çizelgesi ve Kullanım", "Timeline & Usage")}
+            {tx("Geçmiş", "History")}
           </button>
 
           <button
@@ -626,7 +635,7 @@ export function XRayDrawer({
             onClick={() => setActiveTab("specs")}
             onKeyDown={handleTabKeyDown}
           >
-            {tx("Sürümler ve Düzenle", "Specs & Rollback")}
+            {tx("Sürümler", "Versions")}
           </button>
 
           <button
@@ -641,7 +650,7 @@ export function XRayDrawer({
             onClick={() => setActiveTab("snapshots")}
             onKeyDown={handleTabKeyDown}
           >
-            {tx("Anlık Görüntüler", "Snapshots")}
+            {tx("Sayfalar", "Pages")}
           </button>
         </div>
 
@@ -672,12 +681,13 @@ export function XRayDrawer({
                     <h3>{tx("Doğrulama ve sağlık", "Verification & health")}</h3>
                     <button
                       type="button"
-                      className="btn quiet"
+                      className="icon-button"
+                      aria-label={tx("Yenile", "Refresh")}
+                      title={tx("Yenile", "Refresh")}
                       onClick={() => loadAll()}
                       disabled={xrayLoading}
                     >
                       <RefreshIcon className={xrayLoading ? "spin" : undefined} />
-                      <span>{tx("Yenile", "Refresh")}</span>
                     </button>
                   </header>
 
@@ -801,7 +811,7 @@ export function XRayDrawer({
                     </div>
 
                     <div className="xray-usage-strip" data-usage-strip="7d">
-                      {xray.usage_7d.days.map((day) => (
+                      {xray.usage_7d.days.filter((day) => day.tokens > 0).map((day) => (
                         <div key={day.day_utc} className="xray-usage-day">
                           <span className="xray-usage-day-label num">
                             {formatDayShort(day.day_utc)}
@@ -827,14 +837,16 @@ export function XRayDrawer({
                 >
                   <header className="xray-card-head">
                     <h3>{tx("Zaman çizelgesi", "Event timeline")}</h3>
-                    <span className="xray-card-meta num">
-                      {xray !== null
-                        ? tx(
-                            `${formatCount(xray.events.length, locale)} olay`,
-                            `${formatCount(xray.events.length, locale)} events`,
-                          )
-                        : "—"}
-                    </span>
+                    <button
+                      type="button"
+                      className="quiet-more"
+                      aria-pressed={showsSteps}
+                      onClick={() => setShowsSteps((shown) => !shown)}
+                    >
+                      {showsSteps
+                        ? tx("Adımları gizle", "Hide steps")
+                        : tx("Bütün adımlar", "All steps")}
+                    </button>
                   </header>
 
                   {xrayLoading && xray === null ? (
@@ -851,7 +863,10 @@ export function XRayDrawer({
                   ) : (
                     <>
                       <ul className="xray-timeline-list" data-xray-timeline="true">
-                        {xray.events.map((evt) => {
+                        {(showsSteps
+                          ? xray.events
+                          : xray.events.filter((event) => !STEP_EVENTS.has(event.event_type))
+                        ).map((evt) => {
                           const metaSummary = extractEventMetaSummary(
                             evt,
                             locale,

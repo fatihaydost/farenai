@@ -3,6 +3,7 @@ import { useRef, useState, type ReactNode } from "react";
 import type { components } from "../api/generated";
 import type { ConnectionStatus } from "../api/sseClient";
 import { useBackToClose } from "../hooks/useBackToClose";
+import { useScrolledPast } from "../hooks/useScrolledPast";
 import { useDialogFocus } from "../hooks/useDialogFocus";
 import { useLocale } from "../i18n";
 import { foldForSearch, formatCount } from "../lib/format";
@@ -31,14 +32,25 @@ export interface PhoneTopBarProps {
   /** Given on a page that lies below another one: its button leads back, not to the menu. */
   readonly onBack?: () => void;
   readonly onOpenMenu: (withSearch: boolean) => void;
+  /** Takes the place of the page's own title once that has scrolled away. */
+  readonly title: string;
+  /** How far the page's own title can be scrolled before it is gone. */
+  readonly titleDepth: number;
 }
 
 /** Round buttons above the page: the menu or the way back on the left, search on the right. */
-export function PhoneTopBar({ sseStatus, onBack, onOpenMenu }: PhoneTopBarProps) {
+export function PhoneTopBar({
+  sseStatus,
+  onBack,
+  onOpenMenu,
+  title,
+  titleDepth,
+}: PhoneTopBarProps) {
   const { locale, tx } = useLocale();
   const connection = getConnectionStatusLabelTr(sseStatus, locale);
+  const isTitleShown = useScrolledPast(titleDepth);
   return (
-    <div className="mbar">
+    <div className="mbar" data-scrolled={isTitleShown ? "true" : undefined}>
       {onBack !== undefined ? (
         <button type="button" className="round-button" aria-label={tx("Geri", "Back")} onClick={onBack}>
           <ArrowLeftIcon />
@@ -53,6 +65,11 @@ export function PhoneTopBar({ sseStatus, onBack, onOpenMenu }: PhoneTopBarProps)
           <MenuIcon />
         </button>
       )}
+      {isTitleShown && sseStatus !== "disconnected" ? (
+        <span className="mbar-title" aria-hidden="true">
+          {title}
+        </span>
+      ) : null}
       {/* A working connection needs no sign; screen readers still hear it. */}
       <span
         className={sseStatus === "disconnected" ? "mbar-offline" : "sr-only"}

@@ -1301,7 +1301,7 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
       const tabLabels: Readonly<Record<WorkspaceTab, string>> = {
         records: tx("Kayıtlar", "Records", locale),
         changes: tx("Değişiklikler", "Changes", locale),
-        settings: tx("Kontrol ayarları", "Check settings", locale),
+        settings: tx("Kontrol", "Checks", locale),
       };
       const tabHints: Readonly<Record<WorkspaceTab, string>> = {
         records: formatCount(detail.active_record_count, locale),
@@ -1355,7 +1355,10 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
             operationalState={operationalState}
             isRunning={isRunning}
             onTriggerRun={handleTriggerRun}
-            onOpenXRay={isSplit ? undefined : handleOpenXRay}
+            onOpenXRay={
+              // Before the first approval there is no reading to look into.
+              isSplit || detail.active_spec_version === null ? undefined : handleOpenXRay
+            }
             xRayButtonRef={xRayButtonRef}
             inPane={onMap}
             headline={headline}

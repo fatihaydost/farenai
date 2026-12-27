@@ -171,7 +171,7 @@ describe("M6b HITL Approvals & User-Defined Skills", () => {
     });
 
     // Switch deterministically to Executed filter -> shows executed + originally proposed args + result preview
-    fireEvent.click(screen.getByRole("button", { name: /^Executed$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Done$/i }));
     await waitFor(() => {
       expect(screen.getByText("Created task Edited Task")).toBeInTheDocument();
     });
@@ -398,7 +398,7 @@ describe("M6b HITL Approvals & User-Defined Skills", () => {
       </LocaleProvider>,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /^Executed$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Done$/i }));
     await waitFor(() => {
       expect(screen.getByText(/^Executed arguments$/i)).toBeInTheDocument();
     });

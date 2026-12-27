@@ -91,6 +91,16 @@ describe("phone navigation", () => {
     expect(within(bar).queryByRole("button", { name: "Menü" })).toBeNull();
   });
 
+  it("names the page in the bar once its own title has scrolled away", () => {
+    const { bar } = show({ activeView: "source" });
+    expect(within(bar).queryByText("Burs panosu")).toBeNull();
+    act(() => {
+      vi.stubGlobal("scrollY", 400);
+      window.dispatchEvent(new Event("scroll"));
+    });
+    expect(within(bar).getByText("Burs panosu")).toBeInTheDocument();
+  });
+
   it("folds a group in the menu, opens a source from it and then goes away", () => {
     const { bar, onSelectSource } = show();
     fireEvent.click(within(bar).getByRole("button", { name: "Menü" }));

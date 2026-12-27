@@ -17,6 +17,7 @@ import {
   AlertOctagonIcon,
   AlertTriangleIcon,
   BellIcon,
+  CheckCircleIcon,
   ExternalLinkIcon,
   FlagIcon,
   RadarIcon,
@@ -248,7 +249,7 @@ export function AlertsPanel({
         <div className="alerts-head-actions">
           <button
             type="button"
-            className="btn quiet"
+            className="btn quiet alerts-read-all"
             disabled={
               safeUnreadCount === 0 ||
               isMutating ||
@@ -259,7 +260,8 @@ export function AlertsPanel({
             aria-busy={isMarkingAll}
             onClick={handleMarkAllRead}
           >
-            {tx("Tümünü okundu yap", "Mark all as read")}
+            <CheckCircleIcon />
+            <span>{tx("Tümünü okundu yap", "Mark all as read")}</span>
           </button>
 
           {onClose !== undefined ? (
