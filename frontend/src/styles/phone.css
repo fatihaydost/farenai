@@ -741,6 +741,17 @@
   }
 }
 
+/* The keyboard is open: the room belongs to the field being filled in. */
+@media (max-width: 720px) and (max-height: 520px) {
+  :root {
+    --phone-tabs: 0px;
+  }
+
+  .phone-tabs {
+    display: none;
+  }
+}
+
 @keyframes menu-in {
   from {
     transform: translateX(-100%);
