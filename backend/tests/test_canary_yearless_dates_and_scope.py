@@ -10,7 +10,12 @@ from typing import Any
 import pytest
 
 from faren.agent import CanaryVerifier, clean_html_for_agent, ground_canary_records
-from faren.agent.canary import CanaryExtractionResponse, _values_match_tolerantly
+from faren.agent.canary import (
+    CanaryExtractionResponse,
+    _values_match_tolerantly,
+    _window_on_records,
+    compare_canary_against_extractor,
+)
 from faren.llm.fake import FakeLLM
 from faren.llm.models import ModelTarget, RouterConfig
 from faren.llm.router import LLMRouter, RawLLMOutcome
@@ -207,3 +212,93 @@ def test_the_address_of_the_page_itself_counts_as_grounded(url: str, grounded: i
     records = [{"title": "Duyuru", "page": url}]
     result = ground_canary_records(records, cleaned_dom=dom, schema=schema, base_url=base)
     assert len(result) == grounded
+
+
+async def test_a_repeated_key_is_a_misreading_and_not_a_mismatch() -> None:
+    """``e-YDS`` stands on many rows; the exam is told apart by its full name."""
+    rows = [("e-YDS", "e-YDS 2027/1"), ("KPSS", "KPSS Lisans"), ("e-YDS", "e-YDS 2027/2")]
+    rows += [("ALES", "ALES 2027/1"), ("DGS", "DGS 2027")]
+    html = "".join(
+        f"<tr><td><a>{short}</a><p>{full}</p><p>{n}</p></td></tr>"
+        for n, (short, full) in enumerate(rows)
+    )
+    fake = FakeLLM(
+        responses={
+            "t": [
+                RawLLMOutcome(
+                    text=json.dumps(
+                        {"records": [{"exam": short, "n": n} for n, (short, _) in enumerate(rows)]}
+                    ),
+                    finish_reason="stop",
+                    prompt_tokens=10,
+                    completion_tokens=10,
+                    total_tokens=20,
+                )
+            ]
+        }
+    )
+    target = ModelTarget(name="t", provider="fake", model="fake/t")
+    llm = LLMRouter(RouterConfig(chains={"canary": [target]}), fake)
+    bundle, reader = _reader(f"<html><body><table>{html}</table></body></html>")
+    result = await CanaryVerifier(llm).verify(
+        source_id="src_1",
+        bundle=bundle,
+        reader=reader,
+        schema=RecordSchema(
+            fields=[
+                FieldDef(name="exam", type="str", required=True),
+                FieldDef(name="n", type="int", required=True),
+            ]
+        ),
+        record_key=["exam"],
+        extractor_records=[(full, {"exam": full, "n": 900}) for _, full in rows],
+        budget_key="source:src_1",
+    )
+    assert result.outcome == "inconclusive", result.detail
+    assert "same record key" in result.detail
+
+
+@pytest.mark.parametrize(("canary_day", "overlap"), [("2027-01-16", 1.0), ("2027-01-17", 0.0)])
+def test_a_shortened_key_is_accepted_only_when_the_rest_of_the_row_matches(
+    canary_day: str, overlap: float
+) -> None:
+    html = "<p>e-YDS 2027/1</p><p>e-YDS 2027/2</p><p>2027-01-16</p><p>2027-01-17</p>"
+    schema = RecordSchema(
+        fields=[
+            FieldDef(name="exam", type="str", required=True),
+            FieldDef(name="day", type="date", required=True),
+        ]
+    )
+    extracted = [
+        ("e-YDS 2027/1", {"exam": "e-YDS 2027/1", "day": "2027-01-16"}),
+        ("e-YDS 2027/2", {"exam": "e-YDS 2027/2", "day": "2027-05-08"}),
+    ]
+    _, score, _ = compare_canary_against_extractor(
+        [{"exam": "e-YDS", "day": canary_day}],
+        extracted,
+        schema=schema,
+        record_key=["exam"],
+        min_overlap=0.6,
+        base_url="https://example.org/",
+        cleaned_dom=clean_html_for_agent(html, base_url="https://example.org/"),
+    )
+    assert score == overlap
+
+
+def test_tags_joined_with_commas_or_spaces_are_the_same() -> None:
+    tags = FieldDef(name="tags", type="str")
+    assert _values_match_tolerantly(tags, "courage friends", "courage, friends")
+    assert _values_match_tolerantly(tags, "20.01.2027 / 28.01.2027", "20.01.2027 28.01.2027")
+    assert not _values_match_tolerantly(tags, "courage", "courage, friends")
+
+
+def test_a_long_page_is_shown_from_where_the_records_are() -> None:
+    old = "".join(f"<tr><td>KPSS 2026/{i}</td></tr>\n" for i in range(1000))
+    new = "".join(f"<tr><td>KPSS 2027/{i} A & B</td></tr>\n" for i in range(5)).replace(
+        "&", "&amp;"
+    )
+    records = [(f"KPSS 2027/{i} A & B", {"exam": f"KPSS 2027/{i} A & B"}) for i in range(5)]
+    window = _window_on_records(old + new, records, record_key=["exam"], max_chars=12_000)
+    assert window is not None
+    assert window.startswith("<tr>") and "KPSS 2027/4 A &amp; B" in window
+    assert _window_on_records(new + old, records, record_key=["exam"], max_chars=12_000) is None

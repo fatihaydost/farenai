@@ -10,8 +10,9 @@ import re
 import time
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
+from html import escape
 from typing import Any, Literal
 from urllib.parse import SplitResult, urljoin, urlsplit
 
@@ -266,6 +267,7 @@ class CanaryVerificationResult(BaseModel):
         return _reject_bool_and_non_finite(value)
 
 
+MAX_CANARY_SCAN_CHARS: int = 4_000_000
 _LINE_BREAK_TAG_RE = re.compile(r"\s*<br\s*/?>\s*", re.IGNORECASE)
 
 
@@ -722,7 +724,7 @@ def _is_scalar_non_bool(value: Any) -> bool:
     return value is not None and not isinstance(value, (bool, dict, list, set, tuple))
 
 
-_JOINED_LIST_SEPARATOR_RE = re.compile(r"\s*[,;|]\s*")
+_JOINED_LIST_SEPARATOR_RE = re.compile(r"\s*[,;|]\s*|\s+[/–-]\s+")
 
 
 def _is_text_grounded(norm_val: str, index: _DomGroundingIndex) -> bool:
@@ -903,6 +905,9 @@ def ground_canary_records(
     return grounded
 
 
+_LIST_COMMA_RE = re.compile(r"\s*[,;|·•]\s+|\s+[/–-]\s+")
+
+
 def _values_match_tolerantly(
     field_def: FieldDef,
     canary_val: Any,
@@ -920,7 +925,10 @@ def _values_match_tolerantly(
             return False
         norm_a = _normalize_text(str(canary_val))
         norm_b = _normalize_text(str(extractor_val))
-        return norm_a == norm_b or _strip_wrapping_quotes(norm_a) == _strip_wrapping_quotes(norm_b)
+        if norm_a == norm_b or _strip_wrapping_quotes(norm_a) == _strip_wrapping_quotes(norm_b):
+            return True
+        # Repeated elements (tags) are joined with a comma by one reader and a space by the other.
+        return _LIST_COMMA_RE.sub(" ", norm_a) == _LIST_COMMA_RE.sub(" ", norm_b)
 
     if field_def.type == "int":
         cand_a = _parse_numeric_candidates_from_value(canary_val)
@@ -1114,6 +1122,92 @@ def _lookup_extractor_entry(
     return None
 
 
+def _find_row_by_other_fields(
+    canary_rec: Mapping[str, Any],
+    extractor_records: Sequence[tuple[str, Mapping[str, Any]]],
+    *,
+    fields_by_name: Mapping[str, FieldDef],
+    record_key: Sequence[str],
+    used_ext_indices: set[int],
+    base_url: str | None,
+) -> tuple[int, str, Mapping[str, Any]] | None:
+    """Find the row of a canary record that shortened its key (``e-YDS`` for ``e-YDS 2027/1``).
+
+    Every other value it read must match, its key must stand as whole words inside the
+    extractor's, and only one row may qualify.
+    """
+    others = [
+        fields_by_name[name]
+        for name, value in canary_rec.items()
+        if value is not None and name in fields_by_name and name not in record_key
+    ]
+    if not others or any(fields_by_name[name].type != "str" for name in record_key):
+        return None
+    hits = [
+        (idx, key, data)
+        for idx, (key, data) in enumerate(extractor_records)
+        if idx not in used_ext_indices
+        and all(
+            re.search(
+                rf"(?<!\w){re.escape(_normalize_text(str(canary_rec.get(name) or '')))}(?!\w)",
+                _normalize_text(str(data.get(name) or "")),
+            )
+            for name in record_key
+        )
+        and all(
+            _values_match_tolerantly(f, canary_rec[f.name], data.get(f.name), base_url=base_url)
+            for f in others
+        )
+    ]
+    return hits[0] if len(hits) == 1 else None
+
+
+_WINDOW_LEAD_CHARS = 1_500
+
+
+def _window_on_records(
+    full_html: str,
+    extractor_records: Sequence[tuple[str, Mapping[str, Any]]],
+    *,
+    record_key: Sequence[str],
+    max_chars: int,
+) -> str | None:
+    """Return the stretch of a long page that holds the most extracted records.
+
+    ``None`` when the start of the page, which the Canary reads anyway, holds enough of them.
+    Only the place is taken from the extractor; the Canary still reads every value itself.
+    """
+    positions: list[int] = []
+    for _key, data in extractor_records:
+        for name in record_key:
+            text = str(data.get(name) or "").strip()
+            at = full_html.find(escape(text, quote=False)) if len(text) >= 4 else -1
+            if at >= 0:
+                positions.append(at)
+                break
+    positions.sort()
+    enough = min(CANARY_MIN_GROUNDED_RECORDS, len(extractor_records))
+    if not positions or sum(at < max_chars * 0.9 for at in positions) >= enough:
+        return None
+    room = max_chars - _WINDOW_LEAD_CHARS
+    best = max(positions, key=lambda first: sum(first <= at < first + room for at in positions))
+    # Begin with a whole row or list item; half a record at the top misleads a small model.
+    lead = max(0, best - _WINDOW_LEAD_CHARS)
+    opening = max(full_html.rfind(tag, lead, best) for tag in ("<tr", "<li", "<article"))
+    if opening < 0:
+        opening = full_html.find("\n", lead, best) + 1
+    start = opening or lead
+    return full_html[start : start + max_chars]
+
+
+def _has_repeated_keys(records: Sequence[Mapping[str, Any]], record_key: Sequence[str]) -> bool:
+    keys = [
+        tuple(_normalize_text(str(record.get(name) or "")) for name in record_key)
+        for record in records
+    ]
+    return len(set(keys)) < len(keys)
+
+
 def _compare_primary_key_mode(
     grounded_canary: Sequence[Mapping[str, Any]],
     canary_key_candidates: Sequence[tuple[str, ...]],
@@ -1180,6 +1274,27 @@ def _compare_primary_key_mode(
         )
         if found is None:
             primary_key = key_candidates[0]
+            row = _find_row_by_other_fields(
+                canary_rec,
+                extractor_records,
+                fields_by_name=fields_by_name,
+                record_key=record_key,
+                used_ext_indices=used_ext_indices,
+                base_url=base_url,
+            )
+            if row is not None:
+                used_ext_indices.add(row[0])
+                matched_count += 1
+                diff_rows.append(
+                    CanaryDiffRow(
+                        key=row[1],
+                        field=key_label,
+                        canary_value=primary_key,
+                        extractor_value=row[1],
+                        status="matched",
+                    )
+                )
+                continue
             diff_rows.append(
                 CanaryDiffRow(
                     key=primary_key,
@@ -1482,6 +1597,8 @@ def _build_canary_system_prompt() -> str:
         f"- Extract at most {CANARY_SAMPLE_LIMIT} distinct records matching the provided "
         "RecordSchema.\n"
         "- Use ONLY declared field names from RecordSchema.\n"
+        "- The record_key fields taken together MUST differ between records. When a short label "
+        "repeats on several rows, use the fuller name shown on the row instead.\n"
         "- Copy text, IDs, dates, numbers, and href/data-* attributes directly from the HTML. "
         "NEVER guess or invent values; omit a field or set it to null if it does not appear in "
         "the HTML or its attributes.\n"
@@ -1845,6 +1962,15 @@ class CanaryVerifier:
         sanitized_diff: list[CanaryDiffRow],
     ) -> CanaryVerificationResult:
         """Confirm a first comparison failure on a distinct second target when configured."""
+        if _has_repeated_keys(active_grounded, state.record_key):
+            # The Canary mistook a shared label for the identity, which says nothing about the
+            # extractor.
+            return self._make_inconclusive(
+                state,
+                grounded_canary_count=len(active_grounded),
+                canary_model=active_result.model,
+                detail="Canary read the same record key on several records",
+            )
         confirm_exclude = frozenset(state.tried_targets)
         has_second_target = state.has_chain_metadata and state.has_target_outside(confirm_exclude)
         if not has_second_target:
@@ -2025,6 +2151,7 @@ class CanaryVerifier:
                     base_url=primary_doc.url,
                 )
 
+            reads_whole_page = False
             # The main-block heuristic can land on a menu; then read the whole page instead.
             if await asyncio.to_thread(_records_missing_from, cleaned_dom):
                 whole_page = await asyncio.to_thread(
@@ -2035,6 +2162,24 @@ class CanaryVerifier:
                 )
                 if not await asyncio.to_thread(_records_missing_from, whole_page):
                     cleaned_dom = whole_page
+                    reads_whole_page = True
+
+            # A long page is cut for the model; show it the part where the records are.
+            if cleaned_dom.truncated and extractor_records:
+                full = await asyncio.to_thread(
+                    load_and_clean_primary_document,
+                    reader,
+                    max_chars=MAX_CANARY_SCAN_CHARS,
+                    whole_page=reads_whole_page,
+                )
+                window = _window_on_records(
+                    full.cleaned_html,
+                    extractor_records,
+                    record_key=record_key_list,
+                    max_chars=MAX_INITIAL_DOM_CHARS,
+                )
+                if window is not None:
+                    cleaned_dom = replace(cleaned_dom, cleaned_html=window)
 
         xhr_context: str | None = None
         if primary_doc.captured_xhr:
