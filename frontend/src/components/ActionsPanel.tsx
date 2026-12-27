@@ -244,9 +244,10 @@ export function ActionsPanel({
       .catch((err: unknown) => {
         const status = err instanceof ApiError ? err.status : null;
         const detail = err instanceof ApiError ? err.detail : null;
-        setError(formatActionErrorMessage(status, detail, localeRef.current));
         setBusyActionId(null);
+        // Reloading clears the previous message, so this one is set after it.
         loadActions(filterModeRef.current);
+        setError(formatActionErrorMessage(status, detail, localeRef.current));
       });
   };
 
@@ -272,9 +273,10 @@ export function ActionsPanel({
       .catch((err: unknown) => {
         const status = err instanceof ApiError ? err.status : null;
         const detail = err instanceof ApiError ? err.detail : null;
-        setError(formatActionErrorMessage(status, detail, localeRef.current));
         setBusyActionId(null);
+        // Reloading clears the previous message, so this one is set after it.
         loadActions(filterModeRef.current);
+        setError(formatActionErrorMessage(status, detail, localeRef.current));
       });
   };
 

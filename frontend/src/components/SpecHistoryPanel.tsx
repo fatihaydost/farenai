@@ -109,6 +109,11 @@ function toBindingRows(
 }
 
 function describeDryRunError(line: string, locale: Locale): string {
+  if (/^Sandbox dry-run failed with status=/.test(line)) {
+    return locale === "en"
+      ? "The code failed while running. The last line below names the reason."
+      : "Kod çalışırken hata verdi. Nedeni aşağıdaki son satırda.";
+  }
   const few = /^too_few_records: extracted (\d+), at least (\d+) expected$/.exec(line);
   return few === null
     ? line

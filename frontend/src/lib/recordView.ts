@@ -1811,6 +1811,13 @@ export function formatXRayErrorMessage(
   );
 
   if (normalized.length > 0) {
+    if (/dry-run failed with status=/i.test(normalized)) {
+      return tx(
+        "Kod çalışırken hata verdi; değişiklik kaydedilmedi. Hatanın satırını görmek için “Test et”e basın.",
+        "The code failed while running, so nothing was saved. Choose “Dry-run test” to see the failing line.",
+        locale,
+      );
+    }
     const few = /too_few_records: extracted (\d+), at least (\d+) expected/i.exec(normalized);
     if (few !== null) {
       return tx(
