@@ -79,6 +79,15 @@ class _FakeSandbox(SandboxRunner):
                 duration_s=0.01,
                 stderr_tail="docker daemon unavailable",
             )
+        if self.mode == "empty":
+            return SandboxRunResult(
+                status="ok",
+                records=[],
+                logs=[],
+                exit_code=0,
+                oom_killed=False,
+                duration_s=0.01,
+            )
         if self.mode == "error":
             return SandboxRunResult(
                 status="extractor_error",
@@ -792,6 +801,20 @@ async def test_xray_specs_manual_edit_rollback_snapshots_usage_and_preferences(
                 },
             )
             assert res_503.status_code == 503
+
+            # Code that runs but finds nothing is refused as well: it would stop the watching.
+            sandbox.mode = "empty"
+            res_empty_code = await c.post(
+                "/api/sources/src_xray/specs/manual",
+                headers=LOCAL_ORIGIN_HEADERS,
+                json={
+                    "extractor": {"kind": "code", "source": _SIMPLE_EXTRACTOR_V2},
+                    "summary": "Finds nothing",
+                    "dry_run": False,
+                },
+            )
+            assert res_empty_code.status_code == 422
+            assert "too_few_records" in res_empty_code.text
             sandbox.mode = "ok"
 
             # 3. Save real manual edit -> commits v2, transitions needs_attention -> probation (C5)!

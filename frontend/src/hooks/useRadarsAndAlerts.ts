@@ -1792,6 +1792,12 @@ export function useRadarsAndAlerts(
         return;
       }
 
+      if (event.type === "health.changed" && event.payload.new_state === "needs_attention") {
+        // Such an alert has no summary, so no "analyst.completed" follows it.
+        void refreshAlertsInternal({ preserveWindow: true });
+        return;
+      }
+
       if (event.type === "analyst.completed") {
         void refreshAlertsInternal({ preserveWindow: true });
         void refreshRadars();

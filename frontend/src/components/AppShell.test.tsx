@@ -1192,14 +1192,16 @@ describe("AppShell", () => {
     expect(radarOptions[0]).toHaveAttribute("aria-current", "page");
     expect(radarOptions[0]).toHaveTextContent("Burs Radarı");
 
-    const addWrap = container.querySelector(".mbar-menu .mbar-add-wrap")!;
+    const addWrap = container.querySelector(".mbar-menu .mbar-add-wrap:not(.mbar-add-wrap--top)")!;
+    // Adding a source comes first, so a long list never hides it.
+    const topWrap = getMenu().firstElementChild!;
     expect(radarsListbox.contains(addWrap)).toBe(false);
     expect(sourcesListbox.contains(addWrap)).toBe(false);
 
     const mobileAddRadar = within(addWrap as HTMLElement).getByRole("button", {
       name: "Grup ekle",
     });
-    const mobileAddSource = within(addWrap as HTMLElement).getByRole("button", {
+    const mobileAddSource = within(topWrap as HTMLElement).getByRole("button", {
       name: "Kaynak ekle",
     });
     expect(mobileAddRadar).toBeInTheDocument();

@@ -276,13 +276,12 @@ describe("ExploreCreatePanel", () => {
     const goalInput = screen.getByLabelText("Ne takip edilsin? (isteğe bağlı)");
     const submitBtn = screen.getByRole("button", { name: "Sayfayı incele" });
 
-    // 1. Empty name
-    fireEvent.change(nameInput, { target: { value: "   " } });
-    fireEvent.change(urlInput, { target: { value: "https://ornek.edu.tr/duyurular" } });
+    // 1. Nothing filled in; the message goes away as soon as the user types
     fireEvent.click(submitBtn);
     expect(onSubmit).not.toHaveBeenCalled();
     expect(screen.getByRole("alert")).toHaveAttribute("data-error", "explore-form");
-    expect(screen.getByRole("alert").textContent).toMatch(/Kaynak adı/i);
+    fireEvent.change(urlInput, { target: { value: "https://ornek.edu.tr/duyurular" } });
+    expect(screen.queryByRole("alert")).toBeNull();
 
     // 2. Non-http(s) URL
     fireEvent.change(nameInput, { target: { value: "Burslar" } });
@@ -603,13 +602,13 @@ describe("ExploreWorkspace — Sub-state B (awaiting_approval)", () => {
     expect(workspace).not.toBeNull();
 
     // Banner copy
-    expect(workspace).toHaveTextContent("Önizleme onayınızı bekliyor.");
+    expect(workspace).toHaveTextContent("İzlemek istediğiniz kayıtlar bunlar mı?");
     expect(workspace).toHaveTextContent(
-      "Onayladığınızda şema ve kayıt kimliği kilitlenir (şema kilidi); kaynak Doğrulama (0/2) aşamasına geçer.",
+      "Onayladığınızda FarenAI sayfayı kendiliğinden kontrol eder ve değişiklikleri bildirir. İlk 2 kontrol bağımsız bir modelle ayrıca doğrulanır.",
     );
 
     // Preview section meta
-    expect(workspace).toHaveTextContent("12 örnek kayıt · 4 tur · 18.900 token");
+    expect(workspace).toHaveTextContent("ilk 10 gösteriliyor · 12 örnek kayıt · 4 tur · 18.900 token");
 
     // Table headers honor FieldDef.label and include track_changes: false (views_text) clearly marked as İzlenmez
     const table = screen.getByRole("table");
@@ -672,14 +671,17 @@ describe("ExploreWorkspace — Sub-state B (awaiting_approval)", () => {
     // Section 2: Schema Lock & Expectations
     const schemaSection = container.querySelector('[data-section="schema-lock"]');
     expect(schemaSection).not.toBeNull();
-    expect(schemaSection).toHaveTextContent("Kayıt kimliği:");
-    expect(schemaSection?.querySelector("code.explore-key-badge")).toHaveTextContent("id");
+    expect(schemaSection).toHaveTextContent("Kayıtları ayırt eden alan:");
+    expect(schemaSection?.querySelector(".explore-key-badge")).toHaveAttribute(
+      "data-key-field",
+      "id",
+    );
 
     // Field tags: Zorunlu, Değişiklik izlenir, İzlenmez, types
     const viewsItem = schemaSection?.querySelector('[data-field-name="views_text"]');
     expect(viewsItem).not.toBeNull();
     expect(viewsItem).toHaveTextContent("Görüntülenme");
-    expect(viewsItem).toHaveTextContent("str");
+    expect(viewsItem).toHaveTextContent("Metin");
     expect(viewsItem).toHaveTextContent("İzlenmez");
     expect(viewsItem).not.toHaveTextContent("Zorunlu");
 
@@ -696,13 +698,13 @@ describe("ExploreWorkspace — Sub-state B (awaiting_approval)", () => {
     // Collapsible Model notu with sanitized single-line summary
     const detailsEl = container.querySelector("details.explore-model-note");
     expect(detailsEl).not.toBeNull();
-    expect(detailsEl?.querySelector("summary")).toHaveTextContent("Model notu");
+    expect(detailsEl?.querySelector("summary")).toHaveTextContent("Modelin notunu göster");
     expect(detailsEl).toHaveTextContent(
       "Burs kartlarından kod, ad, tarih ve aylık destek alanlarını çıkarır. Ek satır temizlenir.",
     );
   });
 
-  it("renders empty preview note, Boş liste izinli, and fallback Model notu when summary is blank", () => {
+  it("renders empty preview note, Boş liste izinli, and no model note when the summary is blank", () => {
     const detail = makeDetail({ latest_explore_state: "awaiting_approval" });
     const spec = makeCandidateSpec({
       summary: "   \n  ",
@@ -738,9 +740,7 @@ describe("ExploreWorkspace — Sub-state B (awaiting_approval)", () => {
     expect(container).toHaveTextContent(
       "En az 0 kayıt · En fazla %50 değişim · Boş liste izinli",
     );
-    expect(container.querySelector("details.explore-model-note")).toHaveTextContent(
-      "Model notu eklenmedi.",
-    );
+    expect(container.querySelector("details.explore-model-note")).toBeNull();
   });
 
   it("lets the user switch off change tracking per field before approving", () => {
@@ -775,12 +775,15 @@ describe("ExploreWorkspace — Sub-state B (awaiting_approval)", () => {
     expect(fieldName).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Onayla ve izlemeyi başlat" }));
-    expect(onApprove).toHaveBeenCalledWith("exp_track_1", [fieldName]);
+    expect(onApprove).toHaveBeenCalledWith("exp_track_1", {
+      untrackedFields: [fieldName],
+      scheduleIntervalS: 3600,
+    });
 
     // Switching it back on approves with no overrides.
     fireEvent.click(firstToggle);
     fireEvent.click(screen.getByRole("button", { name: "Onayla ve izlemeyi başlat" }));
-    expect(onApprove).toHaveBeenLastCalledWith("exp_track_1");
+    expect(onApprove).toHaveBeenLastCalledWith("exp_track_1", { scheduleIntervalS: 3600 });
   });
 
   it("handles approve, inline feedback retry, cancel, and unapproved-only Kaynağı sil", () => {
@@ -814,7 +817,13 @@ describe("ExploreWorkspace — Sub-state B (awaiting_approval)", () => {
 
     // Approve
     fireEvent.click(screen.getByRole("button", { name: "Onayla ve izlemeyi başlat" }));
-    expect(onApprove).toHaveBeenCalledWith("exp_approve_1");
+    expect(onApprove).toHaveBeenCalledWith("exp_approve_1", { scheduleIntervalS: 3600 });
+
+    // The user picks how often the page is checked, or turns automatic checks off
+    const interval = screen.getByLabelText("Sayfa ne sıklıkla kontrol edilsin?");
+    fireEvent.change(interval, { target: { value: "0" } });
+    fireEvent.click(screen.getByRole("button", { name: "Onayla ve izlemeyi başlat" }));
+    expect(onApprove).toHaveBeenLastCalledWith("exp_approve_1", { scheduleEnabled: false });
 
     // Cancel
     fireEvent.click(screen.getByRole("button", { name: "İptal et" }));
@@ -849,6 +858,8 @@ describe("ExploreWorkspace — Sub-state B (awaiting_approval)", () => {
 
     // Unapproved source exposes Kaynağı sil
     fireEvent.click(screen.getByRole("button", { name: "Kaynağı sil" }));
+    expect(onDeleteSource).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Silmek için yeniden basın" }));
     expect(onDeleteSource).toHaveBeenCalledWith("src_burs_new");
 
     // Approved source (active_spec_version !== null) MUST NOT render Kaynağı sil
@@ -916,6 +927,8 @@ describe("ExploreWorkspace — Sub-state C (failed / rejected)", () => {
 
     // Unapproved source can delete
     fireEvent.click(screen.getByRole("button", { name: "Kaynağı sil" }));
+    expect(onDeleteSource).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Silmek için yeniden basın" }));
     expect(onDeleteSource).toHaveBeenCalledWith("src_burs_new");
 
     // Approved source (active_spec_version !== null) MUST NEVER render Kaynağı sil
@@ -931,6 +944,36 @@ describe("ExploreWorkspace — Sub-state C (failed / rejected)", () => {
       />,
     );
     expect(screen.queryByRole("button", { name: "Kaynağı sil" })).toBeNull();
+  });
+
+  it("explains the failure, and lets the user correct the address or use the browser", () => {
+    const onReExplore = vi.fn();
+    render(
+      <ExploreWorkspace
+        detail={makeDetail({ active_spec_version: null, latest_explore_state: "failed" })}
+        session={makeSession({
+          state: "failed",
+          failure_reason:
+            "network_error for 'https://ornek.edu.tr': [Errno -2] Name or service not known",
+        })}
+        onApprove={vi.fn()}
+        onReject={vi.fn()}
+        onReExplore={onReExplore}
+        browserAvailable
+        now={FIXED_NOW}
+      />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("Bu adreste bir site bulunamadı.");
+    const address = screen.getByLabelText("Sayfa adresi");
+    fireEvent.change(address, { target: { value: "yeni.edu.tr/duyurular" } });
+    fireEvent.click(screen.getByRole("button", { name: "Yeniden incele" }));
+    expect(onReExplore).toHaveBeenLastCalledWith("src_burs_new", {
+      feedback_note: null,
+      confirm_schema_reset: false,
+      seed_url: "https://yeni.edu.tr/duyurular",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Tarayıcıyla dene" }));
+    expect(onReExplore.mock.lastCall?.[1]).toMatchObject({ fetch_tier: "browser" });
   });
 
   it("renders rejected alert copy cleanly", () => {

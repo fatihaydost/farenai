@@ -108,6 +108,20 @@ function toBindingRows(
   }));
 }
 
+function describeDryRunError(line: string, locale: Locale): string {
+  if (/^Sandbox dry-run failed with status=/.test(line)) {
+    return locale === "en"
+      ? "The code failed while running. The last line below names the reason."
+      : "Kod çalışırken hata verdi. Nedeni aşağıdaki son satırda.";
+  }
+  const few = /^too_few_records: extracted (\d+), at least (\d+) expected$/.exec(line);
+  return few === null
+    ? line
+    : locale === "en"
+      ? `The code found ${few[1]} records; at least ${few[2]} are expected.`
+      : `Kod ${few[1]} kayıt buldu; en az ${few[2]} kayıt bekleniyor.`;
+}
+
 export function SpecHistoryPanel({
   sourceId,
   detail,
@@ -171,6 +185,8 @@ export function SpecHistoryPanel({
   // Action feedback
   const [isDryRunning, setIsDryRunning] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  /** The failed step was started in the editor, so its message belongs next to those buttons. */
+  const [editorFailed, setEditorFailed] = useState(false);
   const [dryRunResult, setDryRunResult] = useState<DryRunResultDTO | null>(
     null,
   );
@@ -409,6 +425,7 @@ export function SpecHistoryPanel({
     }
     setIsDryRunning(true);
     setActionError(null);
+    setEditorFailed(true);
     setActionNotice(null);
     setDryRunResult(null);
     void submitManualSpecEdit(sourceId, payload)
@@ -431,6 +448,7 @@ export function SpecHistoryPanel({
     }
     setIsSaving(true);
     setActionError(null);
+    setEditorFailed(true);
     setActionNotice(null);
     void submitManualSpecEdit(sourceId, payload)
       .then((res) => {
@@ -463,6 +481,7 @@ export function SpecHistoryPanel({
   const handleConfirmRollback = (targetVersion: number): void => {
     setIsRollingBack(true);
     setActionError(null);
+    setEditorFailed(false);
     setActionNotice(null);
     void rollbackSourceSpec(sourceId, { target_version: targetVersion })
       .then((res) => {
@@ -487,6 +506,20 @@ export function SpecHistoryPanel({
 
   const isBuiltin = loadedSpec?.spec.extractor.kind === "builtin";
 
+  const errorBanner =
+    actionError !== null ? (
+      <div
+        className="state-banner state-banner--danger"
+        role="alert"
+        data-xray-error="specs"
+      >
+        <AlertOctagonIcon />
+        <div className="state-banner-body">
+          <p>{actionError}</p>
+        </div>
+      </div>
+    ) : null;
+
   return (
     <div className="xray-section-stack" data-xray-panel="specs">
       {error !== null ? (
@@ -498,18 +531,7 @@ export function SpecHistoryPanel({
         </div>
       ) : null}
 
-      {actionError !== null ? (
-        <div
-          className="state-banner state-banner--danger"
-          role="alert"
-          data-xray-error="specs"
-        >
-          <AlertOctagonIcon />
-          <div className="state-banner-body">
-            <p>{actionError}</p>
-          </div>
-        </div>
-      ) : null}
+      {editorFailed ? null : errorBanner}
 
       {actionNotice !== null ? (
         <div
@@ -919,8 +941,8 @@ export function SpecHistoryPanel({
                     (sec) => sec.kind === "header" || sec.kind === "cookie",
                   ).length === 0
                     ? tx(
-                        "Henüz kayıtlı gizli anahtar yok (Ayarlar → Gizli Anahtarlar).",
-                        "No secrets configured yet (add one under Settings → Secrets).",
+                        "Henüz kayıtlı site girişi yok (Ayarlar → Site girişleri).",
+                        "No sign-ins saved yet (add one under Settings → Site sign-ins).",
                       )
                     : tx(
                         "Bu kaynağa bağlı gizli başlık yok.",
@@ -1067,6 +1089,8 @@ export function SpecHistoryPanel({
               </button>
             </div>
 
+            {editorFailed ? errorBanner : null}
+
             {dryRunResult !== null ? (
               <div
                 className={
@@ -1097,10 +1121,16 @@ export function SpecHistoryPanel({
                   <ul className="xray-dryrun-errors">
                     {(dryRunResult.validation_errors ?? []).map(
                       (errLine, i) => (
-                        <li key={i}>{errLine}</li>
+                        <li key={i}>{describeDryRunError(errLine, locale)}</li>
                       ),
                     )}
                   </ul>
+                ) : null}
+
+                {!dryRunResult.ok && dryRunResult.stderr_tail.trim().length > 0 ? (
+                  <pre className="xray-preview-pre" data-dry-run-stderr="true">
+                    {dryRunResult.stderr_tail.trim()}
+                  </pre>
                 ) : null}
 
                 {(dryRunResult.preview_records?.length ?? 0) > 0 ? (

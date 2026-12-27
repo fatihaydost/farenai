@@ -10,8 +10,9 @@ import re
 import time
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
+from html import escape
 from typing import Any, Literal
 from urllib.parse import SplitResult, urljoin, urlsplit
 
@@ -175,6 +176,19 @@ _DAY_MONTH_YEAR_RE: re.Pattern[str] = re.compile(
 )
 
 
+_YEARLESS_MONTH_DAY_RE: re.Pattern[str] = re.compile(
+    rf"(?<![^\W\d_])({_MONTH_ALTERNATION})\.?\s{{1,4}}(\d{{1,2}})(?!\d)"
+    r"(?P<year>(?:\s{0,2},)?\s{0,4}\d{4}(?!\d))?",
+)
+_YEARLESS_DAY_MONTH_RE: re.Pattern[str] = re.compile(
+    rf"(?<!\d)(\d{{1,2}})\s{{1,4}}({_MONTH_ALTERNATION})(?![^\W\d_])"
+    r"(?P<year>\.?(?:\s{0,2},)?\s{0,4}\d{4}(?!\d))?",
+)
+# A page "shows dates without a year" once this many day-month pairs stand alone.
+_MIN_YEARLESS_DAYS: int = 3
+_YEARLESS_VALUE_RE: re.Pattern[str] = re.compile(r"--(\d{2})-(\d{2})")
+
+
 def _reject_bool_and_non_finite(value: Any) -> Any:
     if isinstance(value, bool):
         raise ValueError("Boolean value is not allowed for numeric field")
@@ -253,12 +267,25 @@ class CanaryVerificationResult(BaseModel):
         return _reject_bool_and_non_finite(value)
 
 
+MAX_CANARY_SCAN_CHARS: int = 4_000_000
+_LINE_BREAK_TAG_RE = re.compile(r"\s*<br\s*/?>\s*", re.IGNORECASE)
+
+
 class CanaryExtractionResponse(BaseModel):
     """Structured JSON payload expected from the independent Canary LLM."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     records: list[dict[str, Any]] = Field(default_factory=list)
+
+    @field_validator("records")
+    @classmethod
+    def _drop_line_break_tags(cls, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Small models copy ``<br/>`` along with the text of a cell; the page text has none."""
+        return [
+            {k: _LINE_BREAK_TAG_RE.sub(" ", v) if isinstance(v, str) else v for k, v in rec.items()}
+            for rec in records
+        ]
 
 
 def _normalize_text(text: str) -> str:
@@ -578,6 +605,49 @@ def _parse_date_candidates_from_value(value: Any) -> frozenset[date]:
     return matches[0]
 
 
+def _yearless_pairs(text: str) -> list[tuple[tuple[int, int], bool]]:
+    """Return every ``((month, day), stands_without_a_year)`` pair named in ``text``."""
+    folded = _fold_for_date_matching(text)
+    pairs: list[tuple[tuple[int, int], bool]] = []
+    for pattern, month_group, day_group in (
+        (_YEARLESS_MONTH_DAY_RE, 1, 2),
+        (_YEARLESS_DAY_MONTH_RE, 2, 1),
+    ):
+        for match in pattern.finditer(folded):
+            month = _MONTH_MAP.get(match.group(month_group))
+            day = int(match.group(day_group))
+            # 2024 is a leap year, so 29 February stays valid.
+            if month is not None and _safe_make_date(2024, month, day) is not None:
+                pairs.append(((month, day), match.group("year") is None))
+    return pairs
+
+
+def _extract_yearless_days(text: str) -> frozenset[tuple[int, int]]:
+    """Return the page's day-month pairs, or nothing when its dates carry a year.
+
+    "Ara 24" next to a title that starts with "2027" reads like a full date in plain text, so on
+    a page whose dates stand without a year every pair counts, also one followed by four digits.
+    """
+    pairs = _yearless_pairs(text)
+    if len({pair for pair, alone in pairs if alone}) < _MIN_YEARLESS_DAYS:
+        return frozenset()
+    return frozenset(pair for pair, _alone in pairs)
+
+
+def _month_day_of_value(value: Any) -> tuple[int, int] | None:
+    """Return the single day-month a value names, with or without a year."""
+    if isinstance(value, str) and (match := _YEARLESS_VALUE_RE.fullmatch(value.strip())):
+        return int(match.group(1)), int(match.group(2))
+    dates = _parse_date_candidates_from_value(value)
+    if len(dates) == 1:
+        found = next(iter(dates))
+        return found.month, found.day
+    if dates or not isinstance(value, str):
+        return None
+    pairs = {pair for pair, _alone in _yearless_pairs(value)}
+    return next(iter(pairs)) if len(pairs) == 1 else None
+
+
 def _parse_bool_value(value: Any) -> bool | None:
     if isinstance(value, bool):
         return value
@@ -601,6 +671,7 @@ class _DomGroundingIndex:
     resolved_href_path_queries: frozenset[tuple[str, str]]
     numeric_tokens: frozenset[float]
     date_tokens: frozenset[date]
+    yearless_days: frozenset[tuple[int, int]] = frozenset()
 
 
 def _build_dom_grounding_index(
@@ -630,7 +701,9 @@ def _build_dom_grounding_index(
             numeric_tokens.update(_extract_numeric_tokens_from_text(attr))
 
     date_tokens: set[date] = set()
+    yearless_days: frozenset[tuple[int, int]] = frozenset()
     if need_dates:
+        yearless_days = _extract_yearless_days(cleaned_dom.plain_text)
         date_tokens.update(_extract_dates_from_text(cleaned_dom.plain_text))
         for attr in cleaned_dom.attribute_values:
             date_tokens.update(_extract_dates_from_text(attr))
@@ -643,6 +716,7 @@ def _build_dom_grounding_index(
         resolved_href_path_queries=frozenset(href_path_queries),
         numeric_tokens=frozenset(numeric_tokens),
         date_tokens=frozenset(date_tokens),
+        yearless_days=yearless_days,
     )
 
 
@@ -650,7 +724,7 @@ def _is_scalar_non_bool(value: Any) -> bool:
     return value is not None and not isinstance(value, (bool, dict, list, set, tuple))
 
 
-_JOINED_LIST_SEPARATOR_RE = re.compile(r"\s*[,;|]\s*")
+_JOINED_LIST_SEPARATOR_RE = re.compile(r"\s*[,;|]\s*|\s+[/–-]\s+")
 
 
 def _is_text_grounded(norm_val: str, index: _DomGroundingIndex) -> bool:
@@ -706,7 +780,9 @@ def _is_field_grounded(
 
     if field_def.type == "date":
         date_candidates = _parse_date_candidates_from_value(value)
-        return bool(date_candidates and (date_candidates & index.date_tokens))
+        if date_candidates & index.date_tokens:
+            return True
+        return _month_day_of_value(value) in index.yearless_days
 
     if field_def.type == "url":
         if not isinstance(value, str) or _has_url_whitespace_or_control(raw_str):
@@ -721,6 +797,9 @@ def _is_field_grounded(
                 return False
             canon = _canonicalize_url(raw_str)
             if canon is not None and canon in index.canonical_resolved_hrefs:
+                return True
+            # The page's own address is known without being linked on the page.
+            if canon is not None and base_url is not None and canon == _canonicalize_url(base_url):
                 return True
             return norm_val in index.plain_text_norm
 
@@ -806,6 +885,11 @@ def ground_canary_records(
                 record_valid = False
                 break
 
+            if field_def.type == "date" and index.yearless_days:
+                # The page never names the year, so a year here is the model's own guess.
+                month_day = _month_day_of_value(kept_val)
+                if month_day in index.yearless_days:
+                    kept_val = f"--{month_day[0]:02d}-{month_day[1]:02d}"
             cleaned_record[field_name] = kept_val
             non_bool_grounded += 1
 
@@ -819,6 +903,9 @@ def ground_canary_records(
         grounded.append(cleaned_record)
 
     return grounded
+
+
+_LIST_COMMA_RE = re.compile(r"\s*[,;|·•]\s+|\s+[/–-]\s+")
 
 
 def _values_match_tolerantly(
@@ -838,7 +925,10 @@ def _values_match_tolerantly(
             return False
         norm_a = _normalize_text(str(canary_val))
         norm_b = _normalize_text(str(extractor_val))
-        return norm_a == norm_b or _strip_wrapping_quotes(norm_a) == _strip_wrapping_quotes(norm_b)
+        if norm_a == norm_b or _strip_wrapping_quotes(norm_a) == _strip_wrapping_quotes(norm_b):
+            return True
+        # Repeated elements (tags) are joined with a comma by one reader and a space by the other.
+        return _LIST_COMMA_RE.sub(" ", norm_a) == _LIST_COMMA_RE.sub(" ", norm_b)
 
     if field_def.type == "int":
         cand_a = _parse_numeric_candidates_from_value(canary_val)
@@ -856,6 +946,8 @@ def _values_match_tolerantly(
         return any(math.isclose(a, b, rel_tol=1e-6, abs_tol=1e-9) for a in cand_a for b in cand_b)
 
     if field_def.type == "date":
+        if isinstance(canary_val, str) and _YEARLESS_VALUE_RE.fullmatch(canary_val):
+            return _month_day_of_value(canary_val) == _month_day_of_value(extractor_val)
         dates_a = _parse_date_candidates_from_value(canary_val)
         dates_b = _parse_date_candidates_from_value(extractor_val)
         if dates_a and dates_b:
@@ -1030,6 +1122,92 @@ def _lookup_extractor_entry(
     return None
 
 
+def _find_row_by_other_fields(
+    canary_rec: Mapping[str, Any],
+    extractor_records: Sequence[tuple[str, Mapping[str, Any]]],
+    *,
+    fields_by_name: Mapping[str, FieldDef],
+    record_key: Sequence[str],
+    used_ext_indices: set[int],
+    base_url: str | None,
+) -> tuple[int, str, Mapping[str, Any]] | None:
+    """Find the row of a canary record that shortened its key (``e-YDS`` for ``e-YDS 2027/1``).
+
+    Every other value it read must match, its key must stand as whole words inside the
+    extractor's, and only one row may qualify.
+    """
+    others = [
+        fields_by_name[name]
+        for name, value in canary_rec.items()
+        if value is not None and name in fields_by_name and name not in record_key
+    ]
+    if not others or any(fields_by_name[name].type != "str" for name in record_key):
+        return None
+    hits = [
+        (idx, key, data)
+        for idx, (key, data) in enumerate(extractor_records)
+        if idx not in used_ext_indices
+        and all(
+            re.search(
+                rf"(?<!\w){re.escape(_normalize_text(str(canary_rec.get(name) or '')))}(?!\w)",
+                _normalize_text(str(data.get(name) or "")),
+            )
+            for name in record_key
+        )
+        and all(
+            _values_match_tolerantly(f, canary_rec[f.name], data.get(f.name), base_url=base_url)
+            for f in others
+        )
+    ]
+    return hits[0] if len(hits) == 1 else None
+
+
+_WINDOW_LEAD_CHARS = 1_500
+
+
+def _window_on_records(
+    full_html: str,
+    extractor_records: Sequence[tuple[str, Mapping[str, Any]]],
+    *,
+    record_key: Sequence[str],
+    max_chars: int,
+) -> str | None:
+    """Return the stretch of a long page that holds the most extracted records.
+
+    ``None`` when the start of the page, which the Canary reads anyway, holds enough of them.
+    Only the place is taken from the extractor; the Canary still reads every value itself.
+    """
+    positions: list[int] = []
+    for _key, data in extractor_records:
+        for name in record_key:
+            text = str(data.get(name) or "").strip()
+            at = full_html.find(escape(text, quote=False)) if len(text) >= 4 else -1
+            if at >= 0:
+                positions.append(at)
+                break
+    positions.sort()
+    enough = min(CANARY_MIN_GROUNDED_RECORDS, len(extractor_records))
+    if not positions or sum(at < max_chars * 0.9 for at in positions) >= enough:
+        return None
+    room = max_chars - _WINDOW_LEAD_CHARS
+    best = max(positions, key=lambda first: sum(first <= at < first + room for at in positions))
+    # Begin with a whole row or list item; half a record at the top misleads a small model.
+    lead = max(0, best - _WINDOW_LEAD_CHARS)
+    opening = max(full_html.rfind(tag, lead, best) for tag in ("<tr", "<li", "<article"))
+    if opening < 0:
+        opening = full_html.find("\n", lead, best) + 1
+    start = opening or lead
+    return full_html[start : start + max_chars]
+
+
+def _has_repeated_keys(records: Sequence[Mapping[str, Any]], record_key: Sequence[str]) -> bool:
+    keys = [
+        tuple(_normalize_text(str(record.get(name) or "")) for name in record_key)
+        for record in records
+    ]
+    return len(set(keys)) < len(keys)
+
+
 def _compare_primary_key_mode(
     grounded_canary: Sequence[Mapping[str, Any]],
     canary_key_candidates: Sequence[tuple[str, ...]],
@@ -1096,6 +1274,27 @@ def _compare_primary_key_mode(
         )
         if found is None:
             primary_key = key_candidates[0]
+            row = _find_row_by_other_fields(
+                canary_rec,
+                extractor_records,
+                fields_by_name=fields_by_name,
+                record_key=record_key,
+                used_ext_indices=used_ext_indices,
+                base_url=base_url,
+            )
+            if row is not None:
+                used_ext_indices.add(row[0])
+                matched_count += 1
+                diff_rows.append(
+                    CanaryDiffRow(
+                        key=row[1],
+                        field=key_label,
+                        canary_value=primary_key,
+                        extractor_value=row[1],
+                        status="matched",
+                    )
+                )
+                continue
             diff_rows.append(
                 CanaryDiffRow(
                     key=primary_key,
@@ -1398,6 +1597,8 @@ def _build_canary_system_prompt() -> str:
         f"- Extract at most {CANARY_SAMPLE_LIMIT} distinct records matching the provided "
         "RecordSchema.\n"
         "- Use ONLY declared field names from RecordSchema.\n"
+        "- The record_key fields taken together MUST differ between records. When a short label "
+        "repeats on several rows, use the fuller name shown on the row instead.\n"
         "- Copy text, IDs, dates, numbers, and href/data-* attributes directly from the HTML. "
         "NEVER guess or invent values; omit a field or set it to null if it does not appear in "
         "the HTML or its attributes.\n"
@@ -1761,6 +1962,15 @@ class CanaryVerifier:
         sanitized_diff: list[CanaryDiffRow],
     ) -> CanaryVerificationResult:
         """Confirm a first comparison failure on a distinct second target when configured."""
+        if _has_repeated_keys(active_grounded, state.record_key):
+            # The Canary mistook a shared label for the identity, which says nothing about the
+            # extractor.
+            return self._make_inconclusive(
+                state,
+                grounded_canary_count=len(active_grounded),
+                canary_model=active_result.model,
+                detail="Canary read the same record key on several records",
+            )
         confirm_exclude = frozenset(state.tried_targets)
         has_second_target = state.has_chain_metadata and state.has_target_outside(confirm_exclude)
         if not has_second_target:
@@ -1930,6 +2140,46 @@ class CanaryVerifier:
                 reader,
                 max_chars=MAX_INITIAL_DOM_CHARS,
             )
+            fields_by_name = schema.field_map()
+
+            def _records_missing_from(dom: CleanedDomResult) -> bool:
+                return _extractor_keys_are_ungrounded(
+                    extractor_records,
+                    record_key=record_key_list,
+                    fields_by_name=fields_by_name,
+                    cleaned_dom=dom,
+                    base_url=primary_doc.url,
+                )
+
+            reads_whole_page = False
+            # The main-block heuristic can land on a menu; then read the whole page instead.
+            if await asyncio.to_thread(_records_missing_from, cleaned_dom):
+                whole_page = await asyncio.to_thread(
+                    load_and_clean_primary_document,
+                    reader,
+                    max_chars=MAX_INITIAL_DOM_CHARS,
+                    whole_page=True,
+                )
+                if not await asyncio.to_thread(_records_missing_from, whole_page):
+                    cleaned_dom = whole_page
+                    reads_whole_page = True
+
+            # A long page is cut for the model; show it the part where the records are.
+            if cleaned_dom.truncated and extractor_records:
+                full = await asyncio.to_thread(
+                    load_and_clean_primary_document,
+                    reader,
+                    max_chars=MAX_CANARY_SCAN_CHARS,
+                    whole_page=reads_whole_page,
+                )
+                window = _window_on_records(
+                    full.cleaned_html,
+                    extractor_records,
+                    record_key=record_key_list,
+                    max_chars=MAX_INITIAL_DOM_CHARS,
+                )
+                if window is not None:
+                    cleaned_dom = replace(cleaned_dom, cleaned_html=window)
 
         xhr_context: str | None = None
         if primary_doc.captured_xhr:

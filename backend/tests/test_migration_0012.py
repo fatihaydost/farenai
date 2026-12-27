@@ -29,7 +29,8 @@ def test_migration_0012_adds_nullable_empty_since(tmp_path: Path) -> None:
         )
         conn.commit()
         assert run_migrations(conn, migrations_dir=DEFAULT_MIGRATIONS_DIR) == [
-            "0012_source_empty_since.sql"
+            "0012_source_empty_since.sql",
+            "0013_explore_sign_in.sql",
         ]
         old = SourceRepository.get(conn, "old")
         assert old is not None

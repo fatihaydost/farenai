@@ -9,6 +9,7 @@ import {
   formatRelativeSchedule,
   formatScheduleInterval,
 } from "../lib/recordView";
+import { SCHEDULE_INTERVAL_PRESETS } from "../lib/schedule";
 import { type Locale, tx, useLocale } from "../i18n";
 import { formatCount } from "../lib/format";
 import {
@@ -43,10 +44,6 @@ export interface ScheduleBarProps {
   readonly now?: Date;
 }
 
-const SCHEDULE_INTERVAL_PRESETS: readonly number[] = [
-  300, 900, 1800, 3600, 10800, 21600, 43200, 86400,
-];
-
 function invokeCallbackSafely(result: void | Promise<unknown>): void {
   if (result !== undefined && typeof result.then === "function") {
     void result.catch(() => undefined);
@@ -75,7 +72,15 @@ function renderScheduleStatus(
     return (
       <span className="schedule-status schedule-status--bad">
         <AlertOctagonIcon />
-        <span>{tx("Dikkat gerekiyor", "Needs attention", locale)}</span>
+        <span>
+          {source.schedule_enabled && !isParentRadarPaused
+            ? tx(
+                `İlgilenmeniz gerekiyor · sonraki kontrol: ${formatRelativeSchedule(source.next_run_at, now, locale)}`,
+                `Needs attention · next check: ${formatRelativeSchedule(source.next_run_at, now, locale)}`,
+                locale,
+              )
+            : tx("İlgilenmeniz gerekiyor", "Needs attention", locale)}
+        </span>
       </span>
     );
   }

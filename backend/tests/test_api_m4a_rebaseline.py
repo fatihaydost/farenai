@@ -499,9 +499,10 @@ async def test_rebaseline_recovers_key_drift_with_zero_llm_archives_old_preserve
             _PARTIAL_DRIFT_CARDS
         )
 
-        # Zero briefs, zero alerts, zero LLM calls.
+        # Zero briefs, zero LLM calls; the only alert is the one that announced the key drift.
         assert state["briefs"] == []
-        assert state["alerts"] == []
+        assert [a.brief_id for a in state["alerts"]] == [None]
+        assert "ilgilenmeniz gerekiyor" in state["alerts"][0].title
         run_row = state["run"]
         assert run_row is not None
         assert run_row.status == "ok"

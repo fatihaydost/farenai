@@ -141,9 +141,9 @@ It asks for a password in the browser and keeps its own rootless Docker engine, 
 
 **Add a source.** Click **Add source**, enter a name and the page URL, and optionally describe what to track, for example "new scholarship calls with deadline and amount". Pick a starter template to fill the description for common cases. Leave the reading method on automatic unless the page needs a browser.
 
-**Approve the preview.** After a few seconds FarenAI shows the records it found and the fields it will lock. Fields that change on almost every visit, such as ranks, scores, votes or view counts, should not raise alerts: click their **Tracked** tag to switch tracking off before you approve. If the preview is wrong, use **Retry with feedback** and say what to fix.
+**Approve the preview.** After a few seconds FarenAI shows the records it found and the fields it will lock. Fields that change on almost every visit, such as ranks, scores, votes or view counts, should not raise alerts: click their **Tracked** tag to switch tracking off before you approve. If the preview is wrong, use **Retry with feedback** and say what to fix. Choose how often the page is checked, once an hour by default, and approve. The first check runs right away.
 
-**Let it verify.** The source starts in *Verifying 0/2*. Each check compares the extractor with an independent reading of the page. Once two different record sets agree, the source switches to **Auto ($0)**. Turn on **Automatic checks** and choose an interval, or press **Check now** at any time.
+**Let it verify.** The source starts in *Verifying 0/2*. Each check compares the extractor with an independent reading of the page. Once two different record sets agree, the source switches to **Auto ($0)**. Change the interval or switch off **Automatic checks** in the source's settings, or press **Check now** at any time. A page that suddenly comes back empty does not remove your records: FarenAI believes it only after three empty checks over at least an hour. A source that needs your attention sends an alert and is still retried, at most once an hour.
 
 **Read briefings.** When records change, a change summary appears on the source page and in **Alerts**. Rate items with 👍 or 👎. Create a **Radar** to collect several sources under one briefing and one schedule.
 

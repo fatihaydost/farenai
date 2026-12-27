@@ -130,9 +130,9 @@ http://127.0.0.1:5173 adresini açıp **Kaynak ekle**'ye tıklayın.
 
 **Kaynak ekleyin.** **Kaynak ekle**'ye tıklayın, bir ad ve sayfa adresi girin. İsterseniz neyin takip edileceğini de yazın, örneğin "son başvuru tarihi ve tutarıyla yeni burs ilanları". Sık görülen durumlarda açıklamayı bir başlangıç şablonu doldurur. Sayfa tarayıcı gerektirmiyorsa okuma yöntemini otomatikte bırakın.
 
-**Önizlemeyi onaylayın.** Birkaç saniye sonra FarenAI bulduğu kayıtları ve kilitleyeceği alanları gösterir. Sıra, puan, oy ya da görüntülenme sayısı gibi neredeyse her ziyarette değişen alanlar uyarı üretmemeli: onaylamadan önce bu alanların **Değişiklik izlenir** etiketine tıklayıp takibi kapatın. Önizleme yanlışsa **Geri bildirimle yeniden dene** ile neyin düzeltileceğini yazın.
+**Önizlemeyi onaylayın.** Birkaç saniye sonra FarenAI bulduğu kayıtları ve kilitleyeceği alanları gösterir. Sıra, puan, oy ya da görüntülenme sayısı gibi neredeyse her ziyarette değişen alanlar uyarı üretmemeli: onaylamadan önce bu alanların **Değişiklik izlenir** etiketine tıklayıp takibi kapatın. Önizleme yanlışsa **Geri bildirimle yeniden dene** ile neyin düzeltileceğini yazın. Sayfanın ne sıklıkla kontrol edileceğini seçip onaylayın; varsayılan saatte birdir. İlk kontrol hemen başlar.
 
-**Doğrulamaya bırakın.** Kaynak *Doğrulama 0/2* ile başlar. Her kontrol, çıkarıcıyı sayfanın bağımsız bir okumasıyla karşılaştırır. İki farklı kayıt kümesi tuttuğunda kaynak **Otomatik ($0)** moda geçer. **Otomatik kontrol**'ü açıp bir aralık seçin ya da istediğiniz an **Şimdi kontrol et**'e basın.
+**Doğrulamaya bırakın.** Kaynak *Doğrulama 0/2* ile başlar. Her kontrol, çıkarıcıyı sayfanın bağımsız bir okumasıyla karşılaştırır. İki farklı kayıt kümesi tuttuğunda kaynak **Otomatik ($0)** moda geçer. Aralığı kaynağın ayarlarından değiştirebilir, **Otomatik kontrol**'ü kapatabilir ya da istediğiniz an **Şimdi kontrol et**'e basabilirsiniz. Sayfa bir anda boş gelirse kayıtlarınız silinmez: FarenAI buna ancak en az bir saate yayılan üç boş kontrolden sonra inanır. İlgilenmenizi gerektiren kaynak uyarı gönderir ve en çok saatte bir yeniden denenir.
 
 **Özetleri okuyun.** Kayıtlar değişince kaynak sayfasında ve **Uyarılar**'da bir değişiklik özeti çıkar. Öğeleri 👍 ya da 👎 ile değerlendirin. Birkaç kaynağı tek özet ve tek zamanlama altında toplamak için bir **Radar** oluşturun.
 

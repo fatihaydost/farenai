@@ -386,6 +386,8 @@ def _build_system_prompt(
         "visit (rank or position numbers, vote/score/point/like/view/comment counts, relative "
         "ages such as `3 hours ago`) unless the user's goal explicitly asks to follow them; "
         "every tracked field that changes raises a user-facing alert.\n"
+        "- A `url` field opens the record's own web page; when a record links both a page and a "
+        "file to download (zip, tar.gz, exe), take the page.\n"
         "- `expectations` (extra=forbid, optional object; omit or include only known keys): "
         "`min_records` (int >= 0), `can_be_empty` (bool), `max_drop_ratio` (0..1), "
         "`max_churn_ratio` (0..1), `min_key_overlap` (0..1), `min_fill_rate` (0..1). "

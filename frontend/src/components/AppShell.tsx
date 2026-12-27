@@ -11,7 +11,7 @@ import {
 import type { components } from "../api/generated";
 import type { ConnectionStatus } from "../api/sseClient";
 import { useLocale } from "../i18n";
-import { formatCount } from "../lib/format";
+import { foldForSearch, formatCount } from "../lib/format";
 import { getConnectionStatusLabelTr } from "../lib/recordView";
 import {
   BellIcon,
@@ -463,11 +463,11 @@ export function AppShell({
     </div>
   ) : null;
 
-  const wanted = search?.trim().toLocaleLowerCase(locale) ?? "";
+  const wanted = foldForSearch(search ?? "");
   const found =
     wanted === ""
       ? null
-      : sources.filter((source) => source.name.toLocaleLowerCase(locale).includes(wanted));
+      : sources.filter((source) => foldForSearch(source.name).includes(wanted));
 
   const groupsSection = showRadarsSection ? (
     <div className="sidebar-section sidebar-section--radars">
@@ -715,6 +715,52 @@ export function AppShell({
 
               {isSwitcherOpen ? (
                 <div ref={menuRef} id={menuId} className="mbar-menu" onKeyDown={handleMenuKeyDown}>
+                  {onStartCreate !== undefined || onOpenSettings !== undefined ? (
+                    <div className="mbar-add-wrap mbar-add-wrap--top">
+                      {onStartCreate !== undefined ? (
+                        <button
+                          ref={addButtonRef}
+                          type="button"
+                          className={
+                            resolvedView === "create-source"
+                              ? "mbar-add is-active"
+                              : "mbar-add"
+                          }
+                          aria-current={
+                            resolvedView === "create-source"
+                              ? "page"
+                              : undefined
+                          }
+                          onClick={handleMobileStartCreate}
+                        >
+                          <PlusIcon />
+                          <span>{tx("Kaynak ekle", "Add source")}</span>
+                        </button>
+                      ) : null}
+
+                      {onOpenSettings !== undefined ? (
+                        <button
+                          type="button"
+                          className={
+                            resolvedView === "settings"
+                              ? "mbar-add is-active"
+                              : "mbar-add"
+                          }
+                          aria-current={
+                            resolvedView === "settings" ? "page" : undefined
+                          }
+                          data-mobile-settings="true"
+                          onClick={() => {
+                            onOpenSettings();
+                            closeSwitcher(true);
+                          }}
+                        >
+                          <SlidersIcon />
+                          <span>{tx("Ayarlar", "Settings")}</span>
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
                   {onOpenToday !== undefined ? (
                     <button
                       type="button"
@@ -741,10 +787,7 @@ export function AppShell({
                   ) : null}
                   {showSourcesSection ? renderSourceList(handleMobileSelect) : null}
 
-                  {onOpenCreateRadar !== undefined ||
-                  onStartCreate !== undefined ||
-                  onOpenActions !== undefined ||
-                  onOpenSettings !== undefined ? (
+                  {onOpenCreateRadar !== undefined || onOpenActions !== undefined ? (
                     <div className="mbar-add-wrap">
                       {onOpenCreateRadar !== undefined ? (
                         <button
@@ -761,27 +804,6 @@ export function AppShell({
                         >
                           <PlusIcon />
                           <span>{tx("Grup ekle", "Add group")}</span>
-                        </button>
-                      ) : null}
-
-                      {onStartCreate !== undefined ? (
-                        <button
-                          ref={addButtonRef}
-                          type="button"
-                          className={
-                            resolvedView === "create-source"
-                              ? "mbar-add is-active"
-                              : "mbar-add"
-                          }
-                          aria-current={
-                            resolvedView === "create-source"
-                              ? "page"
-                              : undefined
-                          }
-                          onClick={handleMobileStartCreate}
-                        >
-                          <PlusIcon />
-                          <span>{tx("Kaynak ekle", "Add source")}</span>
                         </button>
                       ) : null}
 
@@ -811,27 +833,6 @@ export function AppShell({
                         </button>
                       ) : null}
 
-                      {onOpenSettings !== undefined ? (
-                        <button
-                          type="button"
-                          className={
-                            resolvedView === "settings"
-                              ? "mbar-add is-active"
-                              : "mbar-add"
-                          }
-                          aria-current={
-                            resolvedView === "settings" ? "page" : undefined
-                          }
-                          data-mobile-settings="true"
-                          onClick={() => {
-                            onOpenSettings();
-                            closeSwitcher(true);
-                          }}
-                        >
-                          <SlidersIcon />
-                          <span>{tx("Ayarlar", "Settings")}</span>
-                        </button>
-                      ) : null}
                     </div>
                   ) : null}
                 </div>

@@ -742,6 +742,11 @@ async def test_analyst_envelope_unchanged_without_tools_and_proposes_with_tools(
                 secrets_provider=lambda: (_SECRET,),
                 clock=lambda: _T0 + timedelta(minutes=5),
             )
+            # A blank required value is refused; the action stays pending and can be completed.
+            with pytest.raises(ActionValidationError, match="missing_arguments: title"):
+                await queue.approve_action(act.action_id, arguments={"title": " "})
+            assert (await queue.get_action(act.action_id)).status == "pending"
+            assert mcp_state["tool_calls"] == []
             executed = await queue.approve_action(
                 act.action_id,
                 arguments={"title": "Edited Fellowship Task", "priority": "urgent"},

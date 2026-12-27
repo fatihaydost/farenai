@@ -433,6 +433,7 @@ async def test_explore_service_concurrency_sync_validation_approve_reset_and_shu
         gu_src, gu_sess = await give_up_service.start_new_source_explore(
             name="JS Login Page",
             seed_url="https://example.org/login-only",
+            fetch_tier="static_http",
         )
         gu_done = await give_up_service.wait_for_session(gu_sess.session_id, timeout_s=5.0)
         assert gu_done.state == "failed"

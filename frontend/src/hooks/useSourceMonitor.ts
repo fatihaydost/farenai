@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ApiError,
   approveExploreSession,
+  type ExploreApproveOptions,
   deleteUnapprovedSource,
   fetchHealth,
   fetchSourceChangeEvents,
@@ -40,6 +41,7 @@ import {
   type SSEConnectionOptions,
   type SSEEvent,
 } from "../api/sseClient";
+import { explainFailure } from "../lib/explainFailure";
 import {
   formatRebaselineErrorMessage as formatScopedRebaselineError,
   formatRepairErrorMessage as formatScopedRepairError,
@@ -168,7 +170,7 @@ export interface UseSourceMonitorResult {
   ) => Promise<ExploreStartResponse>;
   readonly approveSession: (
     sessionId: string,
-    untrackedFields?: readonly string[],
+    options?: ExploreApproveOptions,
   ) => Promise<ExploreApproveResponse | null>;
   readonly rejectSession: (
     sessionId: string,
@@ -225,12 +227,24 @@ function isAbortError(error: unknown, signal?: AbortSignal): boolean {
 
 function formatErrorMessage(error: unknown, fallback: string): string {
   if (error instanceof ApiError && error.detail.trim().length > 0) {
-    return error.detail.trim();
+    return explainFailure(error.detail) ?? error.detail.trim();
   }
   if (error instanceof Error && error.message.trim().length > 0) {
     return error.message.trim();
   }
   return fallback;
+}
+
+function describeFinishedRun(records: number, changes: number): string {
+  return changes === 0
+    ? tx(
+        `Kontrol bitti: değişiklik yok, ${formatCount(records, "tr")} kayıt okundu.`,
+        `Check finished: no changes, ${formatCount(records, "en")} records read.`,
+      )
+    : tx(
+        `Kontrol bitti: ${formatCount(changes, "tr")} değişiklik bulundu.`,
+        `Check finished: ${formatCount(changes, "en")} ${changes === 1 ? "change" : "changes"} found.`,
+      );
 }
 
 function formatRebaselineErrorMessage(error: unknown): string {
@@ -1520,6 +1534,10 @@ export function useSourceMonitor(
 
       releaseManualRunIfCurrent();
 
+      if (selectedSourceIdRef.current === targetSourceId && result.status === "ok") {
+        setRunNotice(describeFinishedRun(result.records_extracted, result.changes_detected));
+      }
+
       // If SSE run.finished already refreshed this exact run_id, skip redundant refetch
       const alreadyRefreshedRunId =
         lastFinishedRunIdBySourceRef.current.get(targetSourceId);
@@ -1828,7 +1846,7 @@ export function useSourceMonitor(
   const approveSession = useCallback(
     async (
       sessionId: string,
-      untrackedFields?: readonly string[],
+      options?: ExploreApproveOptions,
     ): Promise<ExploreApproveResponse | null> => {
       if (!mountedRef.current || activeExploreMutationsRef.current > 0) {
         return null;
@@ -1839,11 +1857,11 @@ export function useSourceMonitor(
       setError(null);
       try {
         const res =
-          untrackedFields !== undefined && untrackedFields.length > 0
+          options !== undefined
             ? await clientRef.current.approveExploreSession(
                 sessionId,
                 controller.signal,
-                untrackedFields,
+                options,
               )
             : await clientRef.current.approveExploreSession(
                 sessionId,

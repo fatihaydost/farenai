@@ -985,21 +985,21 @@ async def test_c1_n1_every_terminal_run_status_updates_schedule_outcome_and_back
         assert s.consecutive_fetch_errors == 0
         assert s.next_run_at == r_q.finished_at + timedelta(seconds=300)
 
-        # (7) needs_attention (3rd suspect) -> errors=0, next_run_at advances, excluded from due.
+        # (7) needs_attention (3rd suspect) -> errors=0, retried hourly.
         r_na = await orch.run_source("src_sched")
         assert r_na.status == "needs_attention"
         s = await db.run(lambda conn: SourceRepository.get(conn, "src_sched"))
         assert s is not None
         assert s.health_state == "needs_attention"
         assert s.consecutive_fetch_errors == 0
-        assert s.next_run_at == r_na.finished_at + timedelta(seconds=300)
+        assert s.next_run_at == r_na.finished_at + timedelta(hours=1)
         due_later = await db.run(
             lambda conn: SourceRepository.list_due_for_schedule(
                 conn,
                 now=r_na.finished_at + timedelta(hours=1),
             )
         )
-        assert all(row.source_id != "src_sched" for row in due_later)
+        assert any(row.source_id == "src_sched" for row in due_later)
 
         # (8) Canary failure (probation -> quarantined) resets errors=0 & advances next_run_at!
         await _seed_source(

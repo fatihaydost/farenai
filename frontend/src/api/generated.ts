@@ -1792,6 +1792,16 @@ export interface components {
          *     change events (for example vote counts or ranks). It is applied before the schema is locked.
          */
         ExploreApproveRequest: {
+            /**
+             * Schedule Enabled
+             * @default true
+             */
+            schedule_enabled: boolean;
+            /**
+             * Schedule Interval S
+             * @default 3600
+             */
+            schedule_interval_s: number;
             /** Untracked Fields */
             untracked_fields?: string[] | null;
         };
@@ -1935,6 +1945,10 @@ export interface components {
             goal?: string | null;
             /** Name */
             name: string;
+            /** Secret Header Refs */
+            secret_header_refs?: {
+                [key: string]: string;
+            } | null;
             /** Seed Url */
             seed_url: string;
         };
@@ -3528,6 +3542,12 @@ export interface components {
             feedback_note?: string | null;
             /** Fetch Tier */
             fetch_tier?: ("static_http" | "feed" | "pdf" | "browser") | null;
+            /** Secret Header Refs */
+            secret_header_refs?: {
+                [key: string]: string;
+            } | null;
+            /** Seed Url */
+            seed_url?: string | null;
         };
         /**
          * RecordDTO

@@ -14,6 +14,7 @@ import {
   updatePreferences,
 } from "./api/settingsClient";
 import type {
+  ExploreApproveOptions,
   ExploreRejectRequest,
   ExploreStartRequest,
   RadarCreateInput,
@@ -27,6 +28,7 @@ import { AppShell, type AppShellView } from "./components/AppShell";
 import { BriefItemNote } from "./components/BriefCard";
 import { ChangeFeed } from "./components/ChangeFeed";
 import { DeleteSourceControl } from "./components/DeleteSourceControl";
+import { useUnreadSignal } from "./hooks/useUnreadSignal";
 import { ExploreCreatePanel } from "./components/ExploreCreatePanel";
 import { ExploreWorkspace } from "./components/ExploreWorkspace";
 import {
@@ -305,6 +307,8 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
     onRadarMembershipChanged: handleRefreshSourcesAfterM3Mutation,
   });
 
+  useUnreadSignal(unreadAlertCount, alerts[0] ?? null);
+
   sseEventHandlerRef.current = handleRadarsSseEvent;
   sseReconnectHandlerRef.current = () => {
     void refreshAllRadarsAndAlerts();
@@ -439,11 +443,17 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
   }, [effectiveView, selectedRadarId]);
 
   const handleOpenXRay = useCallback((): void => {
+    // Its own history entry, so Back on a phone closes the window instead of leaving the page.
+    window.history.pushState({ overlay: "xray" }, "");
     setIsXRayOpen(true);
   }, []);
 
   const handleCloseXRay = useCallback((): void => {
     setIsXRayOpen(false);
+    const state: unknown = window.history.state;
+    if (typeof state === "object" && state !== null && "overlay" in state) {
+      window.history.back();
+    }
   }, []);
 
   useEffect(() => {
@@ -703,8 +713,8 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
   );
 
   const handleApproveSession = useCallback(
-    (sessionId: string, untrackedFields?: readonly string[]) =>
-      approveSession(sessionId, untrackedFields),
+    (sessionId: string, options?: ExploreApproveOptions) =>
+      approveSession(sessionId, options),
     [approveSession],
   );
 
@@ -1046,6 +1056,9 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
             onCancel={handleCancelCreate}
             isSubmitting={isMutatingExplore}
             browserAvailable={browserAvailable}
+            sources={sources}
+            onSelectSource={handleSelectSource}
+            onOpenSettings={llmConfigured || isInitialLoading ? undefined : handleOpenSettings}
           />
         </>
       );
@@ -1330,6 +1343,11 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
             rebaselineNotice={rebaselineNotice}
             onDismissRebaselineFeedback={clearRebaselineFeedback}
             llmConfigured={llmConfigured}
+            lastVerification={
+              probation?.source_id === detail.source_id
+                ? (probation.verifications?.[0] ?? null)
+                : null
+            }
             onTriggerRepair={triggerRepairAction}
             isStartingRepair={isStartingRepair}
             repairError={repairError}
@@ -1371,6 +1389,7 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
               onReject={handleRejectSession}
               onReExplore={handleReExplore}
               onDeleteSource={handleDeleteSource}
+              browserAvailable={browserAvailable}
               now={now}
             />
           ) : null}

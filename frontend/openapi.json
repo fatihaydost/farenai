@@ -1292,6 +1292,18 @@
         "additionalProperties": false,
         "description": "Request payload for ``POST /api/explore-sessions/{session_id}/approve`` (accepts ``{}``).\n\n``untracked_fields`` lists proposed schema fields whose value changes should NOT raise\nchange events (for example vote counts or ranks). It is applied before the schema is locked.",
         "properties": {
+          "schedule_enabled": {
+            "default": true,
+            "title": "Schedule Enabled",
+            "type": "boolean"
+          },
+          "schedule_interval_s": {
+            "default": 3600,
+            "maximum": 86400.0,
+            "minimum": 60.0,
+            "title": "Schedule Interval S",
+            "type": "integer"
+          },
           "untracked_fields": {
             "anyOf": [
               {
@@ -1646,6 +1658,21 @@
             "minLength": 1,
             "title": "Name",
             "type": "string"
+          },
+          "secret_header_refs": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "maxProperties": 4,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret Header Refs"
           },
           "seed_url": {
             "minLength": 1,
@@ -5410,6 +5437,33 @@
               }
             ],
             "title": "Fetch Tier"
+          },
+          "secret_header_refs": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "maxProperties": 4,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret Header Refs"
+          },
+          "seed_url": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seed Url"
           }
         },
         "title": "ReExploreRequest",
@@ -9927,7 +9981,10 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/ExploreApproveRequest",
-                "default": {}
+                "default": {
+                  "schedule_enabled": true,
+                  "schedule_interval_s": 3600
+                }
               }
             }
           }

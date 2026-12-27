@@ -106,7 +106,7 @@ async def test_health_endpoint_accepts_localhost_and_127_and_reports_wal(tmp_pat
             assert parsed.status == "ok"
             assert parsed.version == __version__
             assert parsed.db_journal_mode == "wal"
-            assert parsed.schema_version == "0012_source_empty_since.sql"
+            assert parsed.schema_version == "0013_explore_sign_in.sql"
 
 
 @pytest.mark.parametrize(

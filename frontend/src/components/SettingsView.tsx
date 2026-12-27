@@ -46,6 +46,7 @@ import { PreferencesTab } from "./PreferencesTab";
 import { Reveal } from "./Reveal";
 import { SignOutSetting } from "./SignOutSetting";
 import { SkillsTab } from "./SkillsTab";
+import { NotificationSetting } from "./NotificationSetting";
 import { ThemeSetting } from "./ThemeSetting";
 
 type RadarSummaryDTO = components["schemas"]["RadarSummaryDTO"];
@@ -534,7 +535,7 @@ export function SettingsView({
 
             <section
               className="xray-card"
-              aria-label={tx("Kayıtlı gizli anahtarlar", "Saved secrets")}
+              aria-label={tx("Kayıtlı site girişleri", "Saved site sign-ins")}
             >
               <header className="xray-card-head">
                 <h2>{tx("Kayıtlı girişler", "Saved sign-ins")}</h2>
@@ -939,6 +940,7 @@ export function SettingsView({
         {activeTab === "preferences" ? (
           <>
             {renderPanelHead("preferences")}
+            <NotificationSetting />
             <PreferencesTab radars={radars} now={now} />
           </>
         ) : null}

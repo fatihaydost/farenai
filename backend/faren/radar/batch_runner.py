@@ -1,7 +1,7 @@
 """Non-blocking manual multi-source Radar batch runner (C4, C9, n2).
 
 Enforces at most 1 in-flight manual batch per ``radar_id``, skips ``exploring``,
-``needs_attention``, and currently locked member sources, bounds member execution
+``confirmed_drift``, ``repairing``, and currently locked member sources, bounds member execution
 with the shared concurrency semaphore (<= 2), and consolidates member ``pending``
 briefs into a single cross-source ``RadarBrief`` + Web alert via ``AnalystService``.
 """
@@ -93,7 +93,7 @@ def _is_member_eligible(source: SourceRow, *, executor: ScheduledRunExecutor) ->
     """Return True iff a Radar member source can be launched in a manual batch run."""
     if source.graduation_state == "exploring" or source.active_spec_version is None:
         return False
-    if source.health_state in ("needs_attention", "confirmed_drift", "repairing"):
+    if source.health_state in ("confirmed_drift", "repairing"):
         return False
     return not executor.get_source_lock(source.source_id).locked()
 
