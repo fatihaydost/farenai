@@ -6975,3 +6975,9 @@ thead + tbody > .row-group:first-child th {
   border-color: var(--danger);
   color: var(--on-accent);
 }
+
+/* Sources that need attention, on the Today page: rows a finger can hit. */
+.today-attention .nav-item--source {
+  min-height: 48px;
+  margin-left: -10px;
+}
