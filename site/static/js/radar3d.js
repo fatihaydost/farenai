@@ -421,14 +421,19 @@
 
   /* ---------- Layout and colour ---------- */
 
-  const view = { w: 0, h: 0, dpr: 1, cx: 0, cy: 360, scale: 800 };
+  const view = { w: 0, h: 0, dpr: 1, cx: 0, cy: 360, scale: 800 }; // the disc rests under the headline
   const textBoxes = new Float32Array(20);
   const textDim = new Float32Array([0.35, 0.1, 0.06, 0.1, 0.2]);
-  const HOME_Y = 360; // where the disc rests under the headline
   const appBox = { x: 0, y: 0, w: 0, h: 0 };
   let heroTop = 0;
   function resize() {
     const heroBox = hero.getBoundingClientRect();
+    // The hero is much longer than what it shows (the window stays while the page scrolls by), so
+    // the canvas ends a little below the window. Offsets, because the window may be enlarged now.
+    const app = hero.querySelector(".app");
+    const track = hero.querySelector("[data-track]").getBoundingClientRect();
+    Object.assign(appBox, { x: (hero.clientWidth - app.offsetWidth) / 2, y: track.top - heroBox.top, w: app.offsetWidth, h: app.offsetHeight });
+    canvas.style.height = `${Math.round(appBox.y + appBox.h + 260)}px`;
     view.w = canvas.clientWidth;
     view.h = canvas.clientHeight;
     view.dpr = Math.min(window.devicePixelRatio || 1, 1.75);
@@ -437,14 +442,16 @@
     view.cx = view.w / 2;
     view.scale = clamp(view.w * 0.6, 430, 1000);
     [".hero-in .chips", ".hero-in h1", ".hero-in .lead", ".hero-in .actions", ".phases"].forEach((selector, i) => {
-      const b = hero.querySelector(selector).getBoundingClientRect();
+      const node = hero.querySelector(selector);
+      const b =
+        selector === ".phases"
+          ? { left: appBox.x, top: track.top + appBox.h + 26, width: node.offsetWidth, height: node.offsetHeight }
+          : node.getBoundingClientRect();
       textBoxes.set(
         [b.left - heroBox.left + b.width / 2, b.top - heroBox.top + b.height / 2, b.width / 2, b.height / 2],
         i * 4,
       );
     });
-    const app = hero.querySelector(".app").getBoundingClientRect();
-    Object.assign(appBox, { x: app.left, y: app.top - heroBox.top, w: app.width, h: app.height });
     heroTop = heroBox.top + window.scrollY;
   }
   const probe = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
@@ -560,13 +567,6 @@
     const gap = goal[key] - now[key];
     now[key] += Math.sign(gap) * Math.min(Math.abs(gap), rate * dt);
   };
-  /** As the visitor scrolls to the app window, the disc slides down with them and settles around it. */
-  function follow(dt) {
-    const middle = appBox.y + appBox.h / 2;
-    const p = clamp(window.scrollY / Math.max(1, heroTop + middle - window.innerHeight / 2));
-    const target = HOME_Y + (middle - 60 - HOME_Y) * p * p * (3 - 2 * p);
-    view.cy += (target - view.cy) * Math.min(1, dt * 5);
-  }
   function advance(dt) {
     const calm = dt * PACE;
     now.time += calm;
@@ -650,7 +650,6 @@
     if (!moving()) return;
     const dt = Math.min(t - last, 60) / 1000;
     last = t;
-    follow(dt);
     advance(dt);
     draw();
     frame = requestAnimationFrame(tick);
