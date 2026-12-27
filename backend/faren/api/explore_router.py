@@ -99,6 +99,7 @@ def create_explore_router() -> APIRouter:
                 seed_url=body.seed_url,
                 goal=body.goal,
                 fetch_tier=body.fetch_tier,
+                secret_header_refs=body.secret_header_refs,
             )
         except ExploreValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -211,6 +212,8 @@ def create_explore_router() -> APIRouter:
             updated_source, updated_session, _saved_spec = await service.approve_session(
                 session_id,
                 untracked_fields=body.untracked_fields,
+                schedule_enabled=body.schedule_enabled,
+                schedule_interval_s=body.schedule_interval_s,
             )
         except ExploreValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -300,6 +303,8 @@ def create_explore_router() -> APIRouter:
                 feedback_note=body.feedback_note,
                 confirm_schema_reset=body.confirm_schema_reset,
                 fetch_tier=body.fetch_tier,
+                seed_url=body.seed_url,
+                secret_header_refs=body.secret_header_refs,
             )
         except ExploreSessionNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc

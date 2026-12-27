@@ -132,8 +132,9 @@ def test_migration_0006_preserves_existing_sources_and_enforces_single_running_p
             "0010_m7_preferences_telegram.sql",
             "0011_record_position.sql",
             "0012_source_empty_since.sql",
+            "0013_explore_sign_in.sql",
         ]
-        assert get_schema_version(conn) == "0012_source_empty_since.sql"
+        assert get_schema_version(conn) == "0013_explore_sign_in.sql"
         assert run_migrations(conn, migrations_dir=DEFAULT_MIGRATIONS_DIR) == []
         assert int(conn.execute("PRAGMA foreign_keys;").fetchone()[0]) == 1
         assert conn.execute("PRAGMA foreign_key_check;").fetchall() == []

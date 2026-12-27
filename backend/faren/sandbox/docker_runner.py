@@ -494,7 +494,12 @@ class DockerSandboxRunner:
         )
 
     async def _resolve_verified_image_id(self) -> tuple[str | None, str]:
-        """Inspect local sandbox image ID and enforce optional ``expected_image_id`` pin."""
+        """Inspect local sandbox image ID and enforce optional ``expected_image_id`` pin.
+
+        A pinned image is looked up by its immutable ID. The ``latest`` tag is shared by every
+        install on the machine, so a build for another data directory may move it.
+        """
+        image_ref = self._config.expected_image_id or self._config.image_ref
         res = await self._run_helper_cli(
             [
                 self._config.docker_bin,
@@ -502,9 +507,9 @@ class DockerSandboxRunner:
                 "inspect",
                 "--format",
                 "{{.Id}}",
-                self._config.image_ref,
+                image_ref,
             ],
-            label=f"inspecting image {self._config.image_ref!r}",
+            label=f"inspecting image {image_ref!r}",
         )
         if not res.ok:
             return None, res.error
@@ -519,12 +524,12 @@ class DockerSandboxRunner:
             ):
                 return (
                     None,
-                    f"Sandbox image {self._config.image_ref!r} is missing locally; "
+                    f"Sandbox image {image_ref!r} is missing locally; "
                     f"run `uv run faren sandbox build` to build it ({detail})",
                 )
             return (
                 None,
-                f"Docker sandbox unavailable while inspecting image {self._config.image_ref!r} "
+                f"Docker sandbox unavailable while inspecting image {image_ref!r} "
                 f"(ensure Docker daemon is running and run `uv run faren sandbox build`): {detail}",
             )
 

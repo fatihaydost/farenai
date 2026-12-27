@@ -14,7 +14,7 @@ import re
 import sqlite3
 import time
 import unicodedata
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from datetime import UTC, datetime
 from ipaddress import IPv4Address, IPv6Address
@@ -30,6 +30,7 @@ from faren.agent.models import (
     MAX_EXPLORER_TOTAL_TOKENS,
     MAX_EXPLORER_TURNS,
     MAX_USER_NOTE_CHARS,
+    ExplorerOutcome,
     sanitize_single_line_summary,
     sanitize_user_note,
 )
@@ -40,12 +41,12 @@ from faren.events import (
     make_graduation_changed_event,
     persist_sse_event_in_tx,
 )
-from faren.fetch.http_fetcher import FetchError, is_pdf_magic
+from faren.fetch.http_fetcher import FetchedDocument, FetchError, is_pdf_magic
 from faren.fetch.snapshot_store import SAFE_SEGMENT_PATTERN
 from faren.fetch.ssrf import FetchPolicy, classify_ip_blocked
 from faren.ids import new_ulid
 from faren.llm.router import LLMRouter
-from faren.radar.models import GraduationState
+from faren.radar.models import DEFAULT_APPROVED_SCHEDULE_INTERVAL_S, GraduationState
 from faren.records.models import RecordSchema, schemas_match_for_lock
 from faren.sandbox.base import SandboxRunner, SnapshotReader
 from faren.sources.models import FetchTier, SnapshotBundle, SourceSpec
@@ -61,6 +62,7 @@ from faren.storage.repositories import (
     SourceRow,
     SourceSpecRepository,
 )
+from faren.storage.secrets import validate_secret_header_bindings_for_plan
 from faren.testing.forbidden_llm import ForbiddenLLM
 from faren.time import validate_utc_datetime
 
@@ -78,6 +80,11 @@ FAREN_GLOBAL_DAILY_TOKEN_BUDGET_ENV: str = "FAREN_GLOBAL_DAILY_TOKEN_BUDGET"
 MAX_SOURCE_NAME_CHARS: int = 120
 DEFAULT_EXPLORE_SHUTDOWN_TIMEOUT_S: float = 5.0
 SHUTDOWN_CANCEL_FAILURE_REASON: str = "Exploration cancelled during shutdown"
+# The model saw the page and found nothing to extract, unlike a budget or provider failure.
+_UNREADABLE_PAGE_REASONS: tuple[str, ...] = (
+    "Explorer gave up",
+    "Explorer session reached maximum turn limit",
+)
 
 _ALLOWED_DNS_HOST_CHARS: frozenset[str] = frozenset("abcdefghijklmnopqrstuvwxyz0123456789.-_")
 _SAFE_SEGMENT_RE: re.Pattern[str] = re.compile(SAFE_SEGMENT_PATTERN, re.ASCII)
@@ -529,6 +536,7 @@ class ExploreService:
                 locked_record_key=locked_record_key,
                 owned_lock=owned_lock,
                 requested_fetch_tier=requested_fetch_tier,
+                secret_header_refs=session.secret_header_refs,
             ),
             name=f"faren-explore-{session.session_id}",
         )
@@ -547,6 +555,28 @@ class ExploreService:
 
         task.add_done_callback(_on_task_done)
         return task
+
+    def _check_sign_in_in_tx(
+        self,
+        conn: sqlite3.Connection,
+        seed_url: str,
+        tier: FetchTier | None,
+        refs: Mapping[str, str],
+    ) -> None:
+        """Reject a saved sign-in that cannot be sent to ``seed_url`` before the task starts."""
+        if not refs:
+            return
+        if tier == "browser":
+            raise ExploreValidationError("A saved sign-in cannot be used with the browser reader")
+        try:
+            plan = build_clamped_fetch_plan(
+                seed_url, tier=tier or "static_http", secret_header_refs=refs
+            )
+        except ValueError as exc:
+            raise ExploreValidationError(str(exc)) from exc
+        errors = validate_secret_header_bindings_for_plan(conn, plan, policy=self._fetch_policy)
+        if errors:
+            raise ExploreValidationError("; ".join(errors))
 
     async def _cleanup_unspawned_session(
         self,
@@ -586,12 +616,14 @@ class ExploreService:
         seed_url: str,
         goal: str | None = None,
         fetch_tier: FetchTier | None = None,
+        secret_header_refs: Mapping[str, str] | None = None,
     ) -> tuple[SourceRow, ExploreSessionRow]:
         """Validate inputs synchronously (D3), persist exploring source/session, and start task."""
         clean_name = _validate_source_name(name)
         clean_goal = _validate_note(goal, field_name="goal")
         clean_url = _validate_seed_url_sync(seed_url, fetch_policy=self._fetch_policy)
         clean_tier = _validate_fetch_tier(fetch_tier)
+        clean_refs = dict(secret_header_refs or {})
 
         if not _is_llm_configured(self._llm):
             raise LLMNotConfiguredError(
@@ -623,6 +655,7 @@ class ExploreService:
             ) -> tuple[SourceRow, ExploreSessionRow, SSEEvent]:
                 if ExploreSessionRepository.has_any_running(conn):
                     raise ExploreConflictError("Another exploration session is already running")
+                self._check_sign_in_in_tx(conn, clean_url, clean_tier, clean_refs)
                 now = self._now()
                 source_row = SourceRow(
                     source_id=source_id,
@@ -646,6 +679,7 @@ class ExploreService:
                     goal=clean_goal,
                     feedback_note=None,
                     seed_url=clean_url,
+                    secret_header_refs=clean_refs,
                     confirm_schema_reset=False,
                     created_at=now,
                     updated_at=now,
@@ -700,6 +734,16 @@ class ExploreService:
             start_done.set()
             if owned_lock is not None and not task_spawned:
                 owned_lock.release()
+
+    async def _fetch_rendered(self, seed_url: str) -> list[FetchedDocument]:
+        """Read ``seed_url`` in the browser, or return nothing when that is not possible."""
+        try:
+            return list(
+                await self._fetcher.fetch_plan(build_clamped_fetch_plan(seed_url, tier="browser"))
+            )
+        except FetchError as exc:
+            logger.info("No rendered copy of the page for exploration: %s", exc)
+            return []
 
     async def _mark_session_failed(
         self,
@@ -776,6 +820,7 @@ class ExploreService:
         locked_record_key: list[str] | None,
         owned_lock: _OwnedLock,
         requested_fetch_tier: FetchTier | None = None,
+        secret_header_refs: Mapping[str, str] | None = None,
     ) -> None:
         started_mono = self._clock()
         bundle_id: str | None = None
@@ -784,7 +829,10 @@ class ExploreService:
             initial_tier: FetchTier = (
                 requested_fetch_tier if requested_fetch_tier is not None else "static_http"
             )
-            fetch_plan = build_clamped_fetch_plan(seed_url, tier=initial_tier)
+            sign_in = dict(secret_header_refs or {})
+            fetch_plan = build_clamped_fetch_plan(
+                seed_url, tier=initial_tier, secret_header_refs=sign_in
+            )
             try:
                 documents = await self._fetcher.fetch_plan(fetch_plan)
             except FetchError as fetch_exc:
@@ -890,21 +938,61 @@ class ExploreService:
                 daily_token_budget=self._daily_token_budget,
                 secrets=self._active_secrets(),
             )
-            outcome = await agent.explore(
-                source_id=source_id,
-                seed_url=seed_url,
-                bundle=bundle,
-                reader=reader,
-                budget_key=f"source:{source_id}",
-                fetch_tier=resolved_tier,
-                goal=goal,
-                feedback_note=feedback_note,
-                locked_schema=locked_schema,
-                locked_record_key=locked_record_key,
-                next_spec_version=next_spec_version,
-                on_progress=_on_progress,
-                ui_locale=ui_locale,
-            )
+
+            async def _explore_page() -> ExplorerOutcome:
+                return await agent.explore(
+                    source_id=source_id,
+                    seed_url=seed_url,
+                    bundle=bundle,
+                    reader=reader,
+                    budget_key=f"source:{source_id}",
+                    fetch_tier=resolved_tier,
+                    goal=goal,
+                    feedback_note=feedback_note,
+                    locked_schema=locked_schema,
+                    locked_record_key=locked_record_key,
+                    next_spec_version=next_spec_version,
+                    on_progress=_on_progress,
+                    ui_locale=ui_locale,
+                )
+
+            outcome = await _explore_page()
+
+            if (
+                requested_fetch_tier is None
+                and resolved_tier == "static_http"
+                and not sign_in
+                and outcome.state != "awaiting_approval"
+                and (outcome.failure_reason or "").startswith(_UNREADABLE_PAGE_REASONS)
+            ):
+                # The plain page held no records; many sites draw them with JavaScript.
+                rendered = await self._fetch_rendered(seed_url)
+                if rendered:
+                    bundle = await asyncio.to_thread(
+                        self._snapshot_store.save_bundle,
+                        source_id,
+                        rendered,
+                        fetched_at=self._now(),
+                    )
+                    await self._db.run(_persist_snapshot_tx)
+                    bundle_id = bundle.bundle_id
+                    reader = await asyncio.to_thread(
+                        _open_snapshot_reader, self._snapshot_store, bundle
+                    )
+                    resolved_tier = "browser"
+                    outcome = await _explore_page()
+
+            if outcome.candidate_spec is not None and sign_in:
+                signed_plan = outcome.candidate_spec.fetch_plan.model_copy(
+                    update={"secret_header_refs": sign_in}
+                )
+                outcome = outcome.model_copy(
+                    update={
+                        "candidate_spec": outcome.candidate_spec.model_copy(
+                            update={"fetch_plan": signed_plan}
+                        )
+                    }
+                )
 
             duration_ms = max(0.0, (self._clock() - started_mono) * 1000.0)
             trace_dicts = [t.model_dump() for t in outcome.traces]
@@ -1024,11 +1112,16 @@ class ExploreService:
         session_id: str,
         *,
         untracked_fields: Sequence[str] | None = None,
+        schedule_enabled: bool = True,
+        schedule_interval_s: int = DEFAULT_APPROVED_SCHEDULE_INTERVAL_S,
     ) -> tuple[SourceRow, ExploreSessionRow, SourceSpec]:
         """Atomically approve an ``awaiting_approval`` session, lock schema, and enter probation.
 
         ``untracked_fields`` turns ``track_changes`` off for the named proposed fields before the
         schema is locked; unknown names raise ``ExploreValidationError``.
+
+        The first approval also turns the automatic checks on and makes the first one due now.
+        A source that was approved before keeps the schedule its owner chose.
         """
         untracked = list(dict.fromkeys(untracked_fields or ()))
         initial_session = await self._db.run(
@@ -1102,6 +1195,14 @@ class ExploreService:
                     "repair_attempts_for_incident": 0,
                     "updated_at": _effective_ts(now, source.created_at, source.updated_at),
                 }
+                if source.active_spec_version is None:
+                    source_updates.update(
+                        {
+                            "schedule_enabled": schedule_enabled,
+                            "schedule_interval_s": schedule_interval_s,
+                            "next_run_at": now if schedule_enabled else None,
+                        }
+                    )
                 if session.confirm_schema_reset:
                     # Explicit baseline reset: clear records, stale feedback (D5), and
                     # last_run_at/last_healthy_at (m10) while keeping change_events history intact.
@@ -1327,6 +1428,7 @@ class ExploreService:
                     goal=current.goal,
                     feedback_note=clean_feedback,
                     seed_url=source.seed_url,
+                    secret_header_refs=current.secret_header_refs,
                     confirm_schema_reset=current.confirm_schema_reset,
                     target_schema=locked_schema,
                     target_record_key=locked_key,
@@ -1428,8 +1530,18 @@ class ExploreService:
         feedback_note: str | None = None,
         confirm_schema_reset: bool = False,
         fetch_tier: FetchTier | None = None,
+        seed_url: str | None = None,
+        secret_header_refs: Mapping[str, str] | None = None,
     ) -> ExploreSessionRow:
-        """Start a new exploration session for an existing source (with or without schema reset)."""
+        """Start a new exploration session for an existing source (with or without schema reset).
+
+        ``seed_url`` corrects the address of a source that was never approved.
+        """
+        clean_url = (
+            _validate_seed_url_sync(seed_url, fetch_policy=self._fetch_policy)
+            if seed_url is not None
+            else None
+        )
         if not isinstance(confirm_schema_reset, bool):
             raise ExploreValidationError(
                 f"confirm_schema_reset must be a bool, got {type(confirm_schema_reset).__name__}"
@@ -1488,7 +1600,28 @@ class ExploreService:
                     )
 
                 now = self._now()
+                if clean_url is not None and clean_url != source.seed_url:
+                    if source.active_spec_version is not None:
+                        raise ExploreConflictError(
+                            f"The address of approved source {source.source_id!r} cannot change"
+                        )
+                    source = SourceRepository.update(
+                        conn,
+                        source.model_copy(
+                            update={
+                                "seed_url": clean_url,
+                                "updated_at": _effective_ts(
+                                    now, source.created_at, source.updated_at
+                                ),
+                            }
+                        ),
+                    )
                 inherited_goal = ExploreSessionRepository.latest_goal(conn, source_id)
+                refs = (
+                    dict(secret_header_refs)
+                    if secret_header_refs is not None
+                    else ExploreSessionRepository.latest_secret_header_refs(conn, source_id)
+                )
 
                 locked_schema: RecordSchema | None = None
                 locked_key: list[str] | None = None
@@ -1504,6 +1637,8 @@ class ExploreService:
                         )
                     locked_schema = active_spec.record_schema
                     locked_key = list(active_spec.record_key)
+
+                self._check_sign_in_in_tx(conn, source.seed_url, inherited_tier, refs)
 
                 rejected_priors: list[ExploreSessionRow] = []
                 while True:
@@ -1555,6 +1690,7 @@ class ExploreService:
                     goal=inherited_goal,
                     feedback_note=clean_feedback,
                     seed_url=source.seed_url,
+                    secret_header_refs=refs,
                     confirm_schema_reset=confirm_schema_reset,
                     target_schema=locked_schema,
                     target_record_key=locked_key,

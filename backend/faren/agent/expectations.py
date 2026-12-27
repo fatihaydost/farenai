@@ -22,6 +22,7 @@ def build_clamped_fetch_plan(
     *,
     tier: FetchTier = "static_http",
     actions: Sequence[BrowserAction] | None = None,
+    secret_header_refs: Mapping[str, str] | None = None,
 ) -> FetchPlan:
     """Build a single-page ``FetchPlan`` pinned strictly to ``seed_url`` and ``tier``.
 
@@ -45,7 +46,7 @@ def build_clamped_fetch_plan(
         max_pages=1,
         detail_link_selector=None,
         actions=list(actions) if actions is not None else [],
-        secret_header_refs={},
+        secret_header_refs=dict(secret_header_refs or {}),
     )
 
 

@@ -16,6 +16,7 @@ from faren.actions.models import (
     MCP_TOOL_CALL_ERROR_MAX_BYTES,
     MCP_TOOL_CALL_RESULT_MAX_BYTES,
     McpServerRecord,
+    missing_tool_params,
     redact_and_truncate_utf8,
     serialize_bounded_redacted_args,
 )
@@ -69,6 +70,11 @@ class _ClaimBlocked:
 
 
 @dataclass(frozen=True, slots=True)
+class _ClaimIncomplete:
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
 class _ClaimConflict:
     reason: str
 
@@ -84,7 +90,7 @@ class _ClaimAcquired:
     server: McpServerRow
 
 
-_ClaimOutcome = _ClaimAcquired | _ClaimBlocked | _ClaimConflict | _ClaimNotFound
+_ClaimOutcome = _ClaimAcquired | _ClaimBlocked | _ClaimIncomplete | _ClaimConflict | _ClaimNotFound
 
 
 def _validate_decision_note(note: str | None) -> str | None:
@@ -469,6 +475,12 @@ class ActionQueueService:
                 )
                 return _ClaimBlocked(block_reason)
 
+            tool = next(t for t in server_record.discovered_tools if t.name == current.tool_name)
+            missing = missing_tool_params(tool.input_schema, effective_arguments)
+            if missing:
+                # The action stays pending, so the user can fill in the gap and approve again.
+                return _ClaimIncomplete(f"missing_arguments: {', '.join(missing)}")
+
             claimed = PendingActionRepository.claim_for_execution(
                 conn,
                 action_id=action_id,
@@ -489,6 +501,8 @@ class ActionQueueService:
             raise ActionConflictError(outcome.reason)
         if isinstance(outcome, _ClaimBlocked):
             raise ActionForbiddenError(outcome.reason)
+        if isinstance(outcome, _ClaimIncomplete):
+            raise ActionValidationError(outcome.reason)
 
         claimed_action = outcome.action
         server_row = outcome.server

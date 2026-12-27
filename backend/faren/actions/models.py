@@ -6,7 +6,7 @@ import json
 import math
 import re
 import socket
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from ipaddress import IPv4Address, IPv6Address
 from typing import Any, Literal, cast
 from urllib.parse import urlsplit
@@ -236,6 +236,26 @@ def redact_and_truncate_chars(
     if max_chars <= 3:
         return scrubbed[:max_chars]
     return f"{scrubbed[: max_chars - 3]}..."
+
+
+def required_tool_params(input_schema: Mapping[str, Any]) -> tuple[str, ...]:
+    """Return the top-level parameters an MCP tool cannot run without."""
+    raw = input_schema.get("required")
+    if not isinstance(raw, list):
+        return ()
+    return tuple(name for name in raw if isinstance(name, str) and name.strip())
+
+
+def missing_tool_params(
+    input_schema: Mapping[str, Any], arguments: Mapping[str, Any]
+) -> tuple[str, ...]:
+    """Return required parameters that ``arguments`` leaves out or blank."""
+    return tuple(
+        name
+        for name in required_tool_params(input_schema)
+        if arguments.get(name) is None
+        or (isinstance(arguments[name], str) and not arguments[name].strip())
+    )
 
 
 def serialize_bounded_redacted_args(

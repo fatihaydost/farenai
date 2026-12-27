@@ -14,6 +14,7 @@ from faren.browser.config import BrowserSandboxMode
 from faren.llm.models import MIN_MAX_TOKENS, ResponseFormatMode, RoleName
 from faren.providers import ProviderModel, ProviderPreset
 from faren.radar.models import (
+    DEFAULT_APPROVED_SCHEDULE_INTERVAL_S,
     MAX_SCHEDULE_INTERVAL_S,
     MIN_SCHEDULE_INTERVAL_S,
     AlertSeverity,
@@ -693,6 +694,7 @@ class ExploreStartRequest(BaseModel):
     seed_url: str = Field(..., min_length=1)
     goal: str | None = Field(default=None, max_length=500)
     fetch_tier: FetchTier | None = None
+    secret_header_refs: dict[str, str] | None = Field(default=None, max_length=4)
 
     @field_validator("name", "seed_url")
     @classmethod
@@ -719,6 +721,13 @@ class ExploreApproveRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     untracked_fields: list[str] | None = Field(default=None, max_length=64)
+    schedule_enabled: bool = True
+    schedule_interval_s: int = Field(
+        default=DEFAULT_APPROVED_SCHEDULE_INTERVAL_S,
+        ge=MIN_SCHEDULE_INTERVAL_S,
+        le=MAX_SCHEDULE_INTERVAL_S,
+        strict=True,
+    )
 
     @field_validator("untracked_fields")
     @classmethod
@@ -770,6 +779,8 @@ class ReExploreRequest(BaseModel):
     feedback_note: str | None = Field(default=None, max_length=500)
     confirm_schema_reset: bool = False
     fetch_tier: FetchTier | None = None
+    seed_url: str | None = Field(default=None, min_length=1)
+    secret_header_refs: dict[str, str] | None = Field(default=None, max_length=4)
 
 
 class ReplayRequest(BaseModel):

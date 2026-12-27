@@ -202,6 +202,7 @@ from faren.llm.openai_transport import OpenAICompatTransport
 from faren.llm.rate_limit import KeyedRpmLimiter
 from faren.llm.redaction import SecretRedactionRegistry, install_log_record_redaction
 from faren.llm.router import LLMRouter
+from faren.notify.incidents import IncidentNotifyingPublisher
 from faren.notify.preferences import PreferenceRuleService
 from faren.notify.telegram import TelegramService, load_telegram_config
 from faren.providers import ProviderKeys, ProviderRepository
@@ -1182,6 +1183,7 @@ def create_app(
                     if self_healing_active
                     else None
                 )
+                source_events = IncidentNotifyingPublisher(bus, db=db, telegram=telegram_service)
                 active_repair_service = (
                     RepairerService(
                         db=db,
@@ -1190,7 +1192,7 @@ def create_app(
                         fetcher=fetcher,
                         llm=active_llm,
                         lock_registry=lock_registry,
-                        event_publisher=bus,
+                        event_publisher=source_events,
                         secrets=target_secrets,
                         secrets_provider=redaction_registry.snapshot,
                     )
@@ -1202,7 +1204,7 @@ def create_app(
                     fetcher=fetcher,
                     snapshot_store=snapshot_store,
                     sandbox_runner=active_sandbox_runner,
-                    event_publisher=bus,
+                    event_publisher=source_events,
                     llm=active_llm,
                     analyst_service=active_analyst_service,
                     health_canary=active_health_canary,

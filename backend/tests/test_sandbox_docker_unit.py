@@ -2419,7 +2419,8 @@ async def test_docker_runner_launches_verified_image_id_not_tag(tmp_path: Path) 
         "inspect",
         "--format",
         "{{.Id}}",
-        "faren-sandbox:latest",
+        # The pinned ID, not the shared tag: another install may have moved ``latest``.
+        _VALID_IMAGE_ID,
     )
     assert run_argv[-1] == _VALID_IMAGE_ID
     assert "faren-sandbox:latest" not in run_argv

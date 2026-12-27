@@ -694,7 +694,7 @@ class TelegramService:
     async def send_alert_now(
         self,
         *,
-        brief: RadarBriefRow,
+        brief: RadarBriefRow | None,
         alert: AlertRow,
         locale: Locale = "tr",
     ) -> bool:
@@ -718,7 +718,7 @@ class TelegramService:
         # Build up to 3 opaque <= 64-byte inline 👍/👎 feedback rows backed by SQLite tokens.
         callback_targets: list[tuple[str, str, str]] = []
         seen_pairs: set[tuple[str, str]] = set()
-        for raw_item in brief.items:
+        for raw_item in brief.items if brief is not None else ():
             if len(callback_targets) >= TELEGRAM_MAX_CALLBACK_ITEMS:
                 break
             if not isinstance(raw_item, Mapping):
@@ -751,7 +751,7 @@ class TelegramService:
                     TelegramCallbackTokenRow(
                         token=token,
                         alert_id=alert.alert_id,
-                        brief_id=brief.brief_id,
+                        brief_id=brief.brief_id if brief is not None else None,
                         source_id=sid,
                         record_key=rkey,
                         created_at=now,
@@ -808,7 +808,10 @@ class TelegramService:
                 now=now,
                 action="telegram.alert_sent",
                 resource_id=alert.alert_id,
-                detail={"message_id": message_id, "brief_id": brief.brief_id},
+                detail={
+                    "message_id": message_id,
+                    "brief_id": brief.brief_id if brief is not None else None,
+                },
             )
         )
         return True
@@ -816,7 +819,7 @@ class TelegramService:
     def schedule_alert_delivery(
         self,
         *,
-        brief: RadarBriefRow,
+        brief: RadarBriefRow | None,
         alert: AlertRow,
         locale: Locale = "tr",
     ) -> asyncio.Task[None] | None:
