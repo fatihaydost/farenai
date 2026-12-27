@@ -384,7 +384,8 @@ export function createGroupScene(
     from = held;
     glide = gliding && !still ? 0 : 1;
     layout();
-    if (still) {
+    // A resized canvas is empty; without this it would flash while the pane is dragged.
+    if (still || frameId !== 0) {
       draw(performance.now());
     }
   }

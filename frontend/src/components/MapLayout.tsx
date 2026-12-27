@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 
 import type { MapPanel } from "../hooks/useMapPanel";
+import { usePaneSplit } from "../hooks/usePaneSplit";
 import { useLocale } from "../i18n";
 import { keyAt } from "../lib/mapLink";
 import { PanelCloseIcon, PanelOpenIcon, ResetViewIcon } from "./Icons";
@@ -45,6 +46,8 @@ export function MapLayout({
 }: MapLayoutProps) {
   const { tx } = useLocale();
   const { isOpen, canClose, setOpen } = panel;
+  const rootRef = useRef<HTMLDivElement>(null);
+  const { isDragging, lineProps } = usePaneSplit(rootRef);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const shownRef = useRef(`${isOpen}|${isStageShown}`);
   const keepFocusRef = useRef(false);
@@ -74,7 +77,12 @@ export function MapLayout({
     : tx("Yan paneli aç", "Show side panel");
 
   return (
-    <div className="map" data-side={isOpen ? "open" : "closed"}>
+    <div
+      ref={rootRef}
+      className="map"
+      data-side={isOpen ? "open" : "closed"}
+      data-dragging={isDragging ? "true" : undefined}
+    >
       <div
         ref={paneRef}
         className="map-pane"
@@ -89,6 +97,15 @@ export function MapLayout({
       >
         {children}
       </div>
+
+      {canClose && isOpen ? (
+        <div
+          {...lineProps}
+          className="split-line"
+          aria-label={tx("Panel genişliği", "Panel width")}
+          title={tx("Sürükleyin; çift tıklayınca eski hâline döner", "Drag; double-click to reset")}
+        />
+      ) : null}
 
       <div className="map-side" hidden={!isOpen}>
         {canClose ? <div className="side-head">{sideHead}</div> : null}

@@ -726,7 +726,7 @@
   .map {
     position: relative;
     display: grid;
-    grid-template-columns: minmax(420px, 1fr) minmax(0, 1fr);
+    grid-template-columns: clamp(340px, var(--list-share, 36%), calc(100% - 420px)) minmax(0, 1fr);
     overflow: clip;
   }
 
@@ -748,6 +748,49 @@
     align-items: center;
     padding: 0 52px 0 10px;
     border-bottom: 1px solid var(--hair);
+  }
+
+  /* The border itself stays thin; the grip around it is wide enough to catch. */
+  .split-line {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: clamp(340px, var(--list-share, 36%), calc(100% - 420px));
+    z-index: 6;
+    width: 11px;
+    margin-left: -5px;
+    cursor: col-resize;
+    touch-action: none;
+  }
+
+  .split-line::after {
+    content: "";
+    position: absolute;
+    inset: 0 4px;
+    background-color: var(--primary);
+    opacity: 0;
+    transition: opacity 120ms ease;
+  }
+
+  .split-line:hover::after,
+  .split-line:focus-visible::after,
+  .map[data-dragging] .split-line::after {
+    opacity: 1;
+  }
+
+  .split-line:focus-visible {
+    outline: none;
+  }
+
+  .map[data-dragging] {
+    cursor: col-resize;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  /* The drawing must not take the pointer while the line is on its way. */
+  .map[data-dragging] :is(.map-pane, .map-side) {
+    pointer-events: none;
   }
 
   /* The same icon as in the menu, mirrored: it closes the other side. */
@@ -860,6 +903,7 @@
     flex-flow: row nowrap;
     gap: 6px;
     grid-column: 2;
+    width: auto;
     align-items: center;
     margin-left: 0;
     padding: 0 16px 0 12px;
@@ -891,6 +935,17 @@
     bottom: 24px;
     z-index: 9;
     width: 380px;
+  }
+}
+
+/* A narrow list keeps its name readable: the buttons give up their icons first. */
+@container page (max-width: 540px) {
+  .shell--map .pane-head > .radar-actions .btn .i {
+    display: none;
+  }
+
+  .shell--map .pane-head > .radar-actions .btn.btn {
+    padding: 0 10px;
   }
 }
 

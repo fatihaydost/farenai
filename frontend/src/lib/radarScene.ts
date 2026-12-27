@@ -72,7 +72,7 @@ interface View {
 
 /** Beside the panel: steep enough to read the rings, low enough to keep the depth. */
 const WIDE: View = {
-  x: 0.5, y: 0.5, widthShare: 0.53, heightShare: 0.66, tilt: 37, distance: 2.7, turn: -11, roll: 0,
+  x: 0.5, y: 0.5, widthShare: 0.47, heightShare: 0.66, tilt: 37, distance: 2.7, turn: -11, roll: 0,
 };
 /** Above the list on a phone: a short, wide window. */
 const NARROW: View = {
@@ -593,7 +593,8 @@ export function createRadarScene(
       }
     }
     dots.resize();
-    if (still) {
+    // A resized canvas is empty; without this it would flash while the pane is dragged.
+    if (still || frameId !== 0) {
       draw(performance.now());
     }
   }
