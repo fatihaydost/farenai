@@ -906,32 +906,24 @@
     overflow: clip;
   }
 
-  .map:not([data-dragging]) {
-    transition: grid-template-columns 260ms var(--ease-panel);
-  }
-
   .map[data-side="closed"] {
-    grid-template-columns: 100% minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .map-side {
-    grid-column: 2;
     min-width: 0;
     min-height: 0;
-    overflow: hidden;
     opacity: 1;
-    transform: translateX(0);
+    transform: translate3d(0, 0, 0);
     transition:
-      opacity 180ms var(--ease-out),
-      transform 260ms var(--ease-panel),
-      border-color 200ms var(--ease-out),
-      display 260ms allow-discrete;
+      opacity 160ms var(--ease-out),
+      transform 180ms cubic-bezier(0.2, 0, 0, 1);
   }
 
   @starting-style {
     .map-side:not([hidden]) {
       opacity: 0;
-      transform: translateX(16px);
+      transform: translate3d(14px, 0, 0);
     }
   }
 
@@ -943,10 +935,6 @@
 
   .map-side[hidden] {
     display: none;
-    opacity: 0;
-    transform: translateX(16px);
-    border-left-color: transparent;
-    pointer-events: none;
   }
 
   .side-head {
@@ -1098,7 +1086,6 @@
     line-height: 47px;
     text-overflow: ellipsis;
     white-space: nowrap;
-    transition: padding-left 260ms var(--ease-panel), background-color 220ms var(--ease-out);
   }
 
   .pane-head > :is(.page-head-actions, .radar-actions) {
@@ -1109,7 +1096,6 @@
     width: auto;
     align-items: center;
     padding: 0 16px 0 12px;
-    transition: padding-right 260ms var(--ease-panel), background-color 220ms var(--ease-out);
   }
 
   .shell--map[data-sidebar="closed"] .pane-head > :is(h1, .radar-title-row) {
