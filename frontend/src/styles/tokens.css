@@ -179,6 +179,9 @@
   --pane-shadow: 0 1px 2px color-mix(in srgb, var(--bi-neutral-950) 8%, transparent), 0 12px 32px color-mix(in srgb, var(--bi-neutral-950) 10%, transparent);
   --row-hover: color-mix(in srgb, var(--text) 6%, transparent);
   --shadow-pop: 0 10px 30px color-mix(in srgb, var(--bi-neutral-950) 16%, transparent);
+  --scroll-thumb: rgba(21, 64, 56, 0.22);
+  --scroll-thumb-hover: rgba(21, 64, 56, 0.40);
+  --scroll-thumb-active: rgba(21, 64, 56, 0.56);
   --status-ok-bg: #cde5db;
   --banner-warn-bg: #e7decb;
   --banner-warn-border: #cbb996;
@@ -310,6 +313,9 @@
   --pane-shadow: 0 16px 48px rgba(0, 0, 0, 0.36);
   --row-hover: color-mix(in srgb, var(--text) 6%, transparent);
   --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.5);
+  --scroll-thumb: rgba(154, 189, 180, 0.18);
+  --scroll-thumb-hover: rgba(154, 189, 180, 0.34);
+  --scroll-thumb-active: rgba(154, 189, 180, 0.50);
   --status-ok-bg: var(--bi-success-950);
   --banner-warn-bg: var(--bi-warning-950);
   --banner-warn-border: var(--bi-warning-800);
@@ -417,6 +423,9 @@
     --pane-shadow: 0 16px 48px rgba(0, 0, 0, 0.36);
     --row-hover: color-mix(in srgb, var(--text) 6%, transparent);
     --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.5);
+    --scroll-thumb: rgba(154, 189, 180, 0.18);
+    --scroll-thumb-hover: rgba(154, 189, 180, 0.34);
+    --scroll-thumb-active: rgba(154, 189, 180, 0.50);
     --status-ok-bg: var(--bi-success-950);
     --banner-warn-bg: var(--bi-warning-950);
     --banner-warn-border: var(--bi-warning-800);
