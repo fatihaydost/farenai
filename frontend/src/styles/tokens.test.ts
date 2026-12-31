@@ -154,6 +154,13 @@ const REQUIRED_SEMANTIC_TOKENS = [
   "--info",
   "--nav-active",
   "--sidebar",
+  "--shell-bg",
+  "--nav-pill-bg",
+  "--nav-pill-border",
+  "--inset-border",
+  "--inset-sheen",
+  "--inset-shadow",
+  "--canvas-glow",
   "--banner-warn-bg",
   "--banner-danger-bg",
   "--banner-info-bg",
@@ -390,14 +397,15 @@ describe("tokens.css Set A dual-theme and accessibility contract", () => {
     const darkAttr = parseDeclarations(dataDarkBlock);
     const darkMedia = parseDeclarations(mediaDarkRoot);
 
-    // Light theme exact Set A colors
-    expect(resolveCssVar("--bg", light)).toBe("#f4f6f5");
-    expect(resolveCssVar("--surface", light)).toBe("#ffffff");
-    expect(resolveCssVar("--primary", light)).toBe("#1d4b43");
-    expect(resolveCssVar("--text", light)).toBe("#171d1c");
+    // Light theme exact Muted Sage (low-glare) colors
+    expect(resolveCssVar("--bg", light)).toBe("#dde4e1");
+    expect(resolveCssVar("--surface", light)).toBe("#e7edeb");
+    expect(resolveCssVar("--sidebar", light)).toBe("#cbd4d0");
+    expect(resolveCssVar("--primary", light)).toBe("#154038");
+    expect(resolveCssVar("--text", light)).toBe("#111817");
     expect(resolveCssVar("--mark", light)).toBe("#e0304e");
-    expect(resolveCssVar("--accent-text", light)).toBe("#be1a3c");
-    expect(resolveCssVar("--danger", light)).toBe("#af3925");
+    expect(resolveCssVar("--accent-text", light)).toBe("#ad1635");
+    expect(resolveCssVar("--danger", light)).toBe("#a6321f");
 
     // #e0304e MUST NEVER be assigned to normal text tokens
     for (const textToken of [
@@ -439,7 +447,7 @@ describe("tokens.css Set A dual-theme and accessibility contract", () => {
     const lightDanger = resolveCssVar("--danger", light);
     const lightAccentText = resolveCssVar("--accent-text", light);
     const lightMark = resolveCssVar("--mark", light);
-    expect(lightDanger).toBe("#af3925");
+    expect(lightDanger).toBe("#a6321f");
     expect(lightDanger).not.toBe(lightAccentText);
     expect(lightDanger).not.toBe(lightMark);
 

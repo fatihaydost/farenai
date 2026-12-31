@@ -95,33 +95,33 @@
   --bi-info-900: #0f487a;
   --bi-info-950: #0c2a46;
 
-  /* Brand Identity Semantic Tokens (Light) */
-  --bi-background: #f4f6f5;
-  --bi-surface: #ffffff;
-  --bi-surface-alt: #eaeceb;
-  --bi-border: #d1d6d3;
-  --bi-text: #171d1c;
-  --bi-text-muted: #505755;
-  --bi-primary: #1d4b43;
-  --bi-on-primary: #ffffff;
-  --bi-accent: #be1a3c;
-  --bi-on-accent: #ffffff;
-  --bi-link: #1d4b43;
-  --bi-focus: #1d4b43;
-  --bi-success: #08795e;
-  --bi-warning: #8f5a06;
-  --bi-danger: #af3925;
-  --bi-info: #196aaf;
+  /* Brand Identity Semantic Tokens (Light: low-glare Muted Sage) */
+  --bi-background: #dde4e1;
+  --bi-surface: #e7edeb;
+  --bi-surface-alt: #d1dbd7;
+  --bi-border: #b2bfba;
+  --bi-text: #111817;
+  --bi-text-muted: #3a4643;
+  --bi-primary: #154038;
+  --bi-on-primary: #eef3f1;
+  --bi-accent: #ad1635;
+  --bi-on-accent: #f7f9f8;
+  --bi-link: #154038;
+  --bi-focus: #154038;
+  --bi-success: #076951;
+  --bi-warning: #7e4f05;
+  --bi-danger: #a6321f;
+  --bi-info: #155c99;
 
-  /* Application Semantic Tokens (Light — Offset Stone) */
+  /* Application Semantic Tokens (Light: low-glare Muted Sage) */
   --bg: var(--bi-background);
   --surface: var(--bi-surface);
   --surface-alt: var(--bi-surface-alt);
   --border: var(--bi-border);
-  --hair: var(--bi-neutral-200);
+  --hair: #c3ceca;
   --text: var(--bi-text);
   --muted: var(--bi-text-muted);
-  --faint: #596260; /* M5 WCAG AA >= 5.30:1 across #F4F6F5, #FFFFFF, #EAECEB */
+  --faint: #44514e; /* WCAG AA >= 5.4:1 across #CBD4D0, #DDE4E1, #E7EDEB */
   --primary: var(--bi-primary);
   --on-primary: var(--bi-on-primary);
   --accent: var(--bi-accent);
@@ -129,63 +129,63 @@
   --link: var(--bi-link);
   --focus: var(--bi-focus);
   --mark: var(--bi-brand-2); /* non-text only: 2px row bar, 7px dot, small icons */
-  --accent-text: var(--bi-accent); /* accessible crimson text >= 5.8:1 on white */
-  --change-bg: var(--bi-accent-50);
+  --accent-text: var(--bi-accent); /* accessible crimson text >= 5.5:1 on Muted Sage */
+  --change-bg: #e9d6da;
   --success: var(--bi-success);
   --warning: var(--bi-warning);
   --danger: var(--bi-danger);
   --info: var(--bi-info);
   --nav-active: var(--bi-surface-alt);
-  --sidebar: color-mix(in srgb, var(--bi-background) 45%, var(--bi-surface-alt));
+  --sidebar: #cbd4d0;
   /* M8 hybrid redesign: radar band, card depth, sidebar selection */
-  --nav-selected: var(--bi-surface);
+  --nav-selected: #e5ebe8;
   --shell-bg: var(--sidebar);
-  --shell-control-bg: color-mix(in srgb, var(--text) 4%, transparent);
-  --shell-control-border: color-mix(in srgb, var(--text) 10%, transparent);
-  --nav-pill-bg: var(--nav-selected);
-  --nav-pill-text: var(--text);
-  --nav-pill-icon: var(--primary);
-  --nav-pill-border: color-mix(in srgb, var(--text) 10%, transparent);
-  --nav-pill-shadow: inset 0 0 0 1px var(--nav-pill-border), 0 1px 2px color-mix(in srgb, var(--bi-neutral-950) 6%, transparent);
-  --inset-border: color-mix(in srgb, var(--text) 9%, transparent);
-  --inset-sheen: color-mix(in srgb, #ffffff 75%, transparent);
-  --inset-shadow: 0 6px 24px color-mix(in srgb, var(--bi-neutral-950) 7%, transparent), 0 1px 2px color-mix(in srgb, var(--bi-neutral-950) 5%, transparent);
+  --shell-control-bg: rgba(17, 27, 25, 0.06);
+  --shell-control-border: rgba(17, 27, 25, 0.15);
+  --nav-pill-bg: #e5ebe8;
+  --nav-pill-text: #0f302a;
+  --nav-pill-icon: #154038;
+  --nav-pill-border: rgba(21, 64, 56, 0.28);
+  --nav-pill-shadow: inset 0 0 0 1px var(--nav-pill-border), inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 1px 2px rgba(14, 28, 25, 0.10);
+  --inset-border: rgba(17, 32, 29, 0.18);
+  --inset-sheen: rgba(244, 248, 246, 0.62);
+  --inset-shadow: 0 6px 22px rgba(14, 28, 25, 0.09), 0 1px 2px rgba(14, 28, 25, 0.06);
   --canvas-glow:
-    radial-gradient(ellipse 68% 52% at 84% 10%, color-mix(in srgb, var(--primary) 10%, transparent) 0%, transparent 72%),
-    radial-gradient(ellipse 52% 44% at 62% 26%, color-mix(in srgb, var(--bi-primary-400) 9%, transparent) 0%, transparent 75%),
-    radial-gradient(ellipse 90% 78% at 15% 96%, color-mix(in srgb, var(--bi-neutral-950) 4%, transparent) 0%, transparent 65%);
+    radial-gradient(ellipse 68% 52% at 84% 10%, rgba(22, 64, 56, 0.11) 0%, transparent 72%),
+    radial-gradient(ellipse 52% 44% at 62% 26%, rgba(57, 111, 101, 0.09) 0%, transparent 75%),
+    radial-gradient(ellipse 90% 78% at 15% 96%, rgba(168, 180, 175, 0.30) 0%, transparent 65%);
   --band-bg: var(--bg);
   --band-bg-deep: var(--bg);
   --band-text: var(--text);
   --band-muted: var(--muted);
   --band-faint: var(--faint);
-  --band-hair: color-mix(in srgb, var(--text) 8%, transparent);
-  --band-press: color-mix(in srgb, var(--text) 13%, transparent);
+  --band-hair: color-mix(in srgb, var(--text) 10%, transparent);
+  --band-press: color-mix(in srgb, var(--text) 14%, transparent);
   --band-danger-press: color-mix(in srgb, var(--danger) 12%, transparent);
-  --band-dot: var(--bi-primary-600);
+  --band-dot: var(--bi-primary-700);
   --band-echo: var(--mark);
   --band-echo-text: var(--accent-text);
-  /* Radar stage: the source page opening. The ground is lit off-centre and sinks at the edges. */
+  /* Radar stage: high-contrast dots on calm matte sage ground. */
   --stage-bg: var(--bg);
-  --stage-lit: #ffffff;
-  --stage-edge: #edf0ef;
-  --stage-dot: #6da499;
-  --stage-dot-lit: #1d4b43;
-  --stage-echo: #e0304e;
-  --stage-alert: #ad6e0a;
-  --stage-text: #171d1c;
-  --stage-muted: #505755;
-  --pane-edge: color-mix(in srgb, var(--bi-neutral-950) 8%, transparent);
-  --pane-shadow: 0 1px 2px color-mix(in srgb, var(--bi-neutral-950) 6%, transparent), 0 12px 32px color-mix(in srgb, var(--bi-neutral-950) 8%, transparent);
-  --row-hover: color-mix(in srgb, var(--text) 5%, transparent);
-  --shadow-pop: 0 10px 30px color-mix(in srgb, var(--bi-neutral-950) 14%, transparent);
-  --status-ok-bg: var(--bi-success-50);
-  --banner-warn-bg: var(--bi-warning-50);
-  --banner-warn-border: var(--bi-warning-200);
-  --banner-danger-bg: var(--bi-danger-50);
-  --banner-danger-border: var(--bi-danger-200);
-  --banner-info-bg: var(--bi-primary-50);
-  --banner-info-border: var(--bi-primary-100);
+  --stage-lit: #e5ece9;
+  --stage-edge: #ccd6d2;
+  --stage-dot: #2b655a;
+  --stage-dot-lit: #0f352e;
+  --stage-echo: #c42344;
+  --stage-alert: #8c5806;
+  --stage-text: #111817;
+  --stage-muted: #3a4643;
+  --pane-edge: color-mix(in srgb, var(--bi-neutral-950) 12%, transparent);
+  --pane-shadow: 0 1px 2px color-mix(in srgb, var(--bi-neutral-950) 8%, transparent), 0 12px 32px color-mix(in srgb, var(--bi-neutral-950) 10%, transparent);
+  --row-hover: color-mix(in srgb, var(--text) 6%, transparent);
+  --shadow-pop: 0 10px 30px color-mix(in srgb, var(--bi-neutral-950) 16%, transparent);
+  --status-ok-bg: #cde5db;
+  --banner-warn-bg: #e7decb;
+  --banner-warn-border: #cbb996;
+  --banner-danger-bg: #e9d5d1;
+  --banner-danger-border: #cfa8a0;
+  --banner-info-bg: #d1e3de;
+  --banner-info-border: #b1cfc7;
   --drawer-backdrop: color-mix(in srgb, var(--bi-neutral-950) 48%, transparent);
   --drawer-shadow: -12px 0 32px color-mix(in srgb, var(--bi-neutral-950) 16%, transparent);
 
