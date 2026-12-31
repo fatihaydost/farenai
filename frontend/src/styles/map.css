@@ -1006,6 +1006,7 @@
   }
 
   .map-pane {
+    --tabs-height: 48px;
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-content: start;
