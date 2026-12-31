@@ -24,15 +24,21 @@
 
 .shell {
   grid-template-columns: 264px minmax(0, 1fr);
+  padding: 8px 8px 8px 0;
+  background-color: var(--shell-bg);
 }
 
 .shell[data-sidebar="closed"] {
   grid-template-columns: minmax(0, 1fr);
+  padding: 8px;
 }
 
 .sidebar {
-  padding: 8px 8px 0;
-  border-right: 1px solid var(--hair);
+  top: 8px;
+  height: calc(100dvh - 16px);
+  padding: 6px 10px 4px 12px;
+  border-right: 0;
+  background-color: transparent;
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
 }
@@ -43,7 +49,7 @@
 
 .sidebar .brand {
   min-height: 40px;
-  margin-bottom: 6px;
+  margin-bottom: 8px;
   padding: 0 2px 0 8px;
 }
 
@@ -52,8 +58,13 @@
 }
 
 .sidebar .brand .icon-button {
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
+}
+
+.sidebar .brand .icon-button:last-child {
+  background-color: var(--shell-control-bg);
+  box-shadow: inset 0 0 0 1px var(--shell-control-border);
 }
 
 .sidebar-search {
@@ -102,7 +113,16 @@
 
 .sidebar .nav-item[aria-current="page"],
 .sidebar .nav-item.is-active {
-  background-color: var(--nav-selected);
+  background-color: var(--nav-pill-bg);
+  color: var(--nav-pill-text);
+  box-shadow: var(--nav-pill-shadow);
+  font-weight: 500;
+}
+
+.sidebar .nav-item--primary[aria-current="page"] > .i,
+.sidebar .nav-item--foot[aria-current="page"] > .i,
+.sidebar .nav-item.is-active > .i {
+  color: var(--nav-pill-icon);
 }
 
 .sidebar .nav-head {
@@ -157,9 +177,48 @@
 
 .sidebar .sidebar-foot {
   bottom: 0;
-  margin-inline: -8px;
-  padding: 8px;
-  border-top: 1px solid var(--hair);
+  margin-inline: 0;
+  padding: 10px 0 4px;
+  border-top: 0;
+  background-color: transparent;
+}
+
+/* Inset main canvas with calm, texture-free atmospheric depth. */
+.main {
+  position: relative;
+  min-height: calc(100dvh - 16px);
+  border: 1px solid var(--inset-border);
+  border-radius: var(--radius-pane);
+  background-color: var(--bg);
+  background-image: var(--canvas-glow);
+  box-shadow: var(--inset-shadow);
+  overflow: clip;
+}
+
+.main::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 4;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--inset-sheen) 30%,
+    var(--inset-sheen) 76%,
+    transparent 100%
+  );
+}
+
+.topbar {
+  background-color: transparent;
+}
+
+@media (min-width: 1160px) {
+  .shell--map .main {
+    height: calc(100dvh - 16px);
+  }
 }
 
 /* ---- Windows over the page ---- */
@@ -299,7 +358,10 @@
 }
 
 .settings-nav-item[aria-selected="true"] {
-  background-color: var(--nav-selected);
+  background-color: var(--nav-pill-bg);
+  color: var(--nav-pill-text);
+  box-shadow: var(--nav-pill-shadow);
+  font-weight: 500;
 }
 
 /* The second block: how FarenAI thinks and what it may reach. */
@@ -777,8 +839,22 @@
 /* ---- On a phone a window is the whole screen ---- */
 
 @media (max-width: 720px) {
-  .shell {
+  .shell,
+  .shell[data-sidebar="closed"] {
     grid-template-columns: minmax(0, 1fr);
+    padding: 0;
+    background-color: var(--bg);
+  }
+
+  .main {
+    min-height: 100dvh;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .main::before {
+    content: none;
   }
 
   .dialog-scrim {
