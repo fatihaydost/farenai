@@ -708,6 +708,11 @@ export function createGroupScene(
   stage.addEventListener("dblclick", handleDouble);
   scheme.addEventListener("change", handleScheme);
   motion.addEventListener("change", handleMotion);
+  const themeObserver = new MutationObserver(handleScheme);
+  themeObserver.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["data-theme"],
+  });
   const sizes = new ResizeObserver(() => resize());
   sizes.observe(stage);
   const sight = new IntersectionObserver((entries) => {
@@ -775,6 +780,7 @@ export function createGroupScene(
       orbit.destroy();
       scheme.removeEventListener("change", handleScheme);
       motion.removeEventListener("change", handleMotion);
+      themeObserver.disconnect();
       dome.getContext("webgl2")?.getExtension("WEBGL_lose_context")?.loseContext();
       host.replaceChildren();
     },
