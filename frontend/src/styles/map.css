@@ -165,34 +165,9 @@
   line-height: 1.35;
 }
 
-.node-label {
-  text-shadow: 0 0 4px var(--stage-bg), 0 0 9px var(--stage-bg), 0 0 14px var(--stage-bg);
-}
-
 .node-label strong {
   font-size: var(--fs-md);
   font-weight: 500;
-}
-
-/* A name stands on a soft patch of ground, so neither the grid nor a record runs through it. */
-.node-label::before,
-.stage-label--pole::before {
-  content: "";
-  position: absolute;
-  inset: -3px -7px;
-  z-index: -1;
-  border-radius: var(--radius-lg);
-  background-color: color-mix(in srgb, var(--stage-lit) 60%, var(--stage-bg));
-  filter: blur(6px);
-}
-
-/* The pole at the label's edge stays in sight. */
-.stage-label--pole::before {
-  inset: 0 -7px 0 7px;
-}
-
-.stage-label--pole.is-flipped::before {
-  inset: 0 7px 0 -7px;
 }
 
 /* ---- Panel ---- */
