@@ -13,6 +13,11 @@
   background: none;
   color: var(--muted);
   cursor: pointer;
+  transition:
+    background-color 140ms var(--ease-out),
+    color 140ms var(--ease-out),
+    box-shadow 140ms var(--ease-out),
+    transform 120ms var(--ease-out);
 }
 
 .icon-button:hover {
@@ -20,34 +25,71 @@
   color: var(--text);
 }
 
+.icon-button:active:not(:disabled) {
+  transform: scale(0.93);
+}
+
 /* ---- Menu ---- */
 
 html,
 body {
   background-color: var(--shell-bg);
+  transition: background-color 220ms var(--ease-out), color 220ms var(--ease-out);
 }
 
 .shell {
   grid-template-columns: 264px minmax(0, 1fr);
   padding: 8px 8px 8px 0;
   background-color: var(--shell-bg);
+  overflow-x: clip;
+  transition:
+    grid-template-columns 260ms var(--ease-panel),
+    padding 260ms var(--ease-panel),
+    background-color 220ms var(--ease-out);
 }
 
 .shell[data-sidebar="closed"] {
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: 0px minmax(0, 1fr);
   padding: 8px;
 }
 
 .sidebar {
+  grid-column: 1;
   top: 8px;
+  min-width: 0;
   height: calc(100dvh - 16px);
   padding: 6px 10px 4px 12px;
   border-right: 0;
   background-color: transparent;
+  overflow: hidden auto;
+  opacity: 1;
+  transform: translateX(0);
+  transition:
+    opacity 180ms var(--ease-out),
+    transform 260ms var(--ease-panel),
+    padding 260ms var(--ease-panel),
+    display 260ms allow-discrete;
+}
+
+.sidebar > * {
+  min-width: 242px;
+}
+
+@starting-style {
+  .sidebar:not([hidden]) {
+    opacity: 0;
+    transform: translateX(-16px);
+    padding-inline: 0;
+  }
 }
 
 .sidebar[hidden] {
   display: none;
+  overflow: hidden;
+  padding-inline: 0;
+  opacity: 0;
+  transform: translateX(-16px);
+  pointer-events: none;
 }
 
 .sidebar .brand {
@@ -80,6 +122,7 @@ body {
   background-color: var(--row-hover);
   color: var(--text);
   font: 400 var(--fs-md) var(--font-sans);
+  animation: faren-reveal-down 160ms var(--ease-out);
 }
 
 .sidebar .nav,
@@ -92,6 +135,15 @@ body {
   align-items: center;
   min-height: 34px;
   padding-block: 5px;
+  transition:
+    background-color 150ms var(--ease-out),
+    color 150ms var(--ease-out),
+    box-shadow 150ms var(--ease-out),
+    transform 100ms var(--ease-out);
+}
+
+.sidebar .nav-item:active:not(:disabled) {
+  transform: scale(0.985);
 }
 
 .sidebar .nav-item,
@@ -169,9 +221,14 @@ body {
   left: 2px;
 }
 
+.sidebar .nav-toggle .i {
+  transition: transform 180ms var(--ease-out);
+}
+
 .sidebar .nav-members {
   gap: 1px;
   margin: 1px 0 0;
+  animation: faren-reveal-down 170ms var(--ease-out);
 }
 
 .sidebar .nav-members .nav-item {
@@ -188,6 +245,7 @@ body {
 
 /* Inset main canvas with calm, texture-free atmospheric depth. */
 .main {
+  grid-column: 2;
   position: relative;
   min-height: calc(100dvh - 16px);
   border: 1px solid var(--inset-border);
@@ -196,6 +254,10 @@ body {
   background-image: var(--canvas-glow);
   box-shadow: var(--inset-shadow);
   overflow: clip;
+  transition:
+    background-color 220ms var(--ease-out),
+    border-color 220ms var(--ease-out),
+    box-shadow 220ms var(--ease-out);
 }
 
 .main::before {
@@ -216,6 +278,10 @@ body {
 
 .topbar {
   background-color: transparent;
+}
+
+.topbar > .icon-button {
+  animation: faren-fade-scale 160ms var(--ease-out);
 }
 
 @media (min-width: 1160px) {
@@ -250,7 +316,7 @@ body {
   border-radius: 14px;
   background-color: var(--bg);
   box-shadow: 0 24px 64px rgb(0 0 0 / 0.4);
-  animation: dialog-in 180ms var(--ease-out);
+  animation: dialog-in 200ms var(--ease-out);
 }
 
 @keyframes scrim-in {
@@ -262,7 +328,49 @@ body {
 @keyframes dialog-in {
   from {
     opacity: 0;
-    transform: translateY(6px) scale(0.99);
+    transform: translateY(8px) scale(0.985);
+  }
+}
+
+@keyframes faren-reveal-down {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes faren-fade-scale {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+}
+
+@keyframes faren-pop-down {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+
+@keyframes faren-pop-up {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+}
+
+@keyframes faren-view-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@keyframes faren-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(22px);
   }
 }
 
@@ -350,6 +458,10 @@ body {
   font: 400 var(--fs-md) var(--font-sans);
   text-align: left;
   cursor: pointer;
+  transition:
+    background-color 150ms var(--ease-out),
+    color 150ms var(--ease-out),
+    box-shadow 150ms var(--ease-out);
 }
 
 .settings-nav-item[hidden] {
@@ -612,12 +724,16 @@ body {
   border-radius: 12px;
   background-color: var(--surface);
   box-shadow: var(--shadow-pop);
+  transform-origin: top right;
+  animation: faren-pop-down 150ms var(--ease-out);
 }
 
 /* The last rows open upwards, so the list stays inside the window. */
 .set-row:nth-last-of-type(-n + 3) > .picker > .picker-pop {
   top: auto;
   bottom: calc(100% + 4px);
+  transform-origin: bottom right;
+  animation-name: faren-pop-up;
 }
 
 .picker-search {
@@ -848,9 +964,11 @@ body {
     grid-template-columns: minmax(0, 1fr);
     padding: 0;
     background-color: var(--bg);
+    transition: none;
   }
 
   .main {
+    grid-column: 1;
     min-height: 100dvh;
     border: 0;
     border-radius: 0;
@@ -1031,4 +1149,59 @@ body {
     scrollbar-width: thin;
     scrollbar-color: var(--scroll-thumb) transparent;
   }
+}
+
+/* ---- Quiet, consistent motion across views, drawers, popovers, and controls ---- */
+
+.today,
+.alerts-panel,
+.actions-view,
+.explore-create,
+.settings-main > section,
+.tabpanel:not([hidden]),
+.side-body:not([hidden]) {
+  animation: faren-view-in 180ms var(--ease-out);
+}
+
+.more-items {
+  transform-origin: top right;
+  animation: faren-pop-down 150ms var(--ease-out);
+}
+
+.xray-backdrop {
+  animation: scrim-in 150ms ease-out;
+}
+
+.xray-backdrop > .xray-drawer {
+  animation: faren-drawer-in 220ms var(--ease-panel);
+}
+
+.state-banner {
+  animation: faren-reveal-down 180ms var(--ease-out);
+}
+
+.btn {
+  transition:
+    background-color 140ms var(--ease-out),
+    border-color 140ms var(--ease-out),
+    color 140ms var(--ease-out),
+    opacity 140ms var(--ease-out),
+    transform 100ms var(--ease-out);
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.today-row,
+.alert-card,
+.action-card,
+.picker-row,
+.more-items button,
+.side-tab,
+.map-pane .card {
+  transition:
+    background-color 140ms var(--ease-out),
+    color 140ms var(--ease-out),
+    border-color 140ms var(--ease-out);
 }
