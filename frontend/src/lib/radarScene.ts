@@ -559,9 +559,14 @@ export function createRadarScene(
   }
 
   function resize(gliding = false): void {
+    const nextW = stage.clientWidth;
+    const nextH = stage.clientHeight;
+    if (nextW < 40 || nextH < 40) {
+      return;
+    }
     const held = seat();
-    width = Math.max(1, stage.clientWidth);
-    height = Math.max(1, stage.clientHeight);
+    width = Math.max(1, nextW);
+    height = Math.max(1, nextH);
     dpr = Math.min(window.devicePixelRatio || 1, 2);
     for (const canvas of [ground, overlay]) {
       canvas.width = Math.round(width * dpr);
@@ -1170,7 +1175,34 @@ export function createRadarScene(
     attributes: true,
     attributeFilter: ["data-theme"],
   });
-  const sizes = new ResizeObserver(() => resize());
+  let resizeTimer: number | null = null;
+  const scheduleSettledResize = (gliding: boolean): void => {
+    if (resizeTimer !== null) {
+      window.clearTimeout(resizeTimer);
+    }
+    resizeTimer = window.setTimeout(() => {
+      resizeTimer = null;
+      if (!destroyed) {
+        resize(gliding);
+      }
+    }, 55);
+  };
+  const sizes = new ResizeObserver(() => {
+    const nextW = stage.clientWidth;
+    const nextH = stage.clientHeight;
+    if (nextW < 40 || nextH < 40) {
+      return;
+    }
+    if (width <= 1 || stage.closest("[data-dragging]") !== null) {
+      if (resizeTimer !== null) {
+        window.clearTimeout(resizeTimer);
+        resizeTimer = null;
+      }
+      resize();
+      return;
+    }
+    scheduleSettledResize(true);
+  });
   sizes.observe(stage);
   const sight = new IntersectionObserver((entries) => {
     visible = entries.at(-1)?.isIntersecting ?? true;
@@ -1276,12 +1308,16 @@ export function createRadarScene(
     },
     fit() {
       hover(null);
-      resize(true);
+      scheduleSettledResize(true);
       schedule();
     },
     destroy() {
       destroyed = true;
       cancelAnimationFrame(frameId);
+      if (resizeTimer !== null) {
+        window.clearTimeout(resizeTimer);
+        resizeTimer = null;
+      }
       sizes.disconnect();
       sight.disconnect();
       stage.removeEventListener("pointermove", handlePointer);

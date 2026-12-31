@@ -37,49 +37,53 @@ body {
 }
 
 .shell {
-  grid-template-columns: minmax(0, 1fr);
-  padding: 8px 8px 8px 264px;
+  grid-template-columns: 256px minmax(0, 1fr);
+  padding: 8px;
   background-color: var(--shell-bg);
   overflow-x: clip;
+  transition: grid-template-columns 220ms cubic-bezier(0.2, 0, 0, 1);
 }
 
 .shell[data-sidebar="closed"] {
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: 0px minmax(0, 1fr);
   padding: 8px;
 }
 
 .sidebar {
-  position: fixed;
+  grid-column: 1;
+  position: sticky;
   top: 8px;
-  left: 0;
-  bottom: 8px;
-  z-index: 20;
-  width: 264px;
-  height: auto;
-  padding: 6px 10px 4px 12px;
+  min-width: 0;
+  width: auto;
+  height: calc(100dvh - 16px);
+  padding: 6px 10px 4px 4px;
   border-right: 0;
-  background-color: var(--shell-bg);
+  background-color: transparent;
   overflow: hidden auto;
   opacity: 1;
   transform: translate3d(0, 0, 0);
-  will-change: transform, opacity;
   transition:
-    transform 200ms cubic-bezier(0.2, 0, 0, 1),
-    opacity 150ms var(--ease-out),
-    display 200ms allow-discrete;
+    transform 220ms cubic-bezier(0.2, 0, 0, 1),
+    opacity 160ms var(--ease-out),
+    display 220ms allow-discrete;
+}
+
+.sidebar > * {
+  min-width: 242px;
 }
 
 @starting-style {
   .sidebar:not([hidden]) {
     opacity: 0;
-    transform: translate3d(-256px, 0, 0);
+    transform: translate3d(-16px, 0, 0);
   }
 }
 
 .sidebar[hidden] {
   display: none;
+  overflow: hidden;
   opacity: 0;
-  transform: translate3d(-256px, 0, 0);
+  transform: translate3d(-16px, 0, 0);
   pointer-events: none;
 }
 
@@ -236,7 +240,9 @@ body {
 
 /* Inset main canvas with calm, texture-free atmospheric depth. */
 .main {
+  grid-column: 2;
   position: relative;
+  min-width: 0;
   min-height: calc(100dvh - 16px);
   border: 1px solid var(--inset-border);
   border-radius: var(--radius-pane);
@@ -247,10 +253,7 @@ body {
   background-repeat: no-repeat;
   box-shadow: var(--inset-shadow);
   overflow: clip;
-}
-
-.shell[data-sidebar="closed"] .main {
-  animation: faren-canvas-reveal 200ms cubic-bezier(0.2, 0, 0, 1);
+  contain: layout style;
 }
 
 .main::before {
@@ -364,15 +367,6 @@ body {
   from {
     opacity: 0;
     transform: translate3d(20px, 0, 0);
-  }
-}
-
-@keyframes faren-canvas-reveal {
-  from {
-    clip-path: inset(0 0 0 256px round var(--radius-pane));
-  }
-  to {
-    clip-path: inset(0 0 0 0 round var(--radius-pane));
   }
 }
 
@@ -966,25 +960,22 @@ body {
     grid-template-columns: minmax(0, 1fr);
     padding: 0;
     background-color: var(--bg);
+    transition: none;
   }
 
   .sidebar {
     position: static;
     width: auto;
-    will-change: auto;
     transition: none;
   }
 
   .main {
+    grid-column: 1;
     min-height: 100dvh;
     border: 0;
     border-radius: 0;
     box-shadow: none;
-    animation: none;
-  }
-
-  .shell[data-sidebar="closed"] .main {
-    animation: none;
+    contain: none;
   }
 
   .main::before {
@@ -1203,6 +1194,11 @@ body {
 
 .btn:active:not(:disabled) {
   transform: scale(0.98);
+}
+
+.stage-scene canvas {
+  object-fit: cover;
+  object-position: center;
 }
 
 .today-row,
