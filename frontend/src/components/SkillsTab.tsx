@@ -87,10 +87,17 @@ export function SkillsTab({ radars = [], now }: SkillsTabProps) {
   const addEnabledId = useId();
   const importMdId = useId();
   const importScopeId = useId();
+  const errorId = useId();
 
   const [skills, setSkills] = useState<readonly SkillDTO[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [invalidSkillFields, setInvalidSkillFields] = useState<{
+    readonly name?: boolean;
+    readonly slug?: boolean;
+    readonly instructions?: boolean;
+    readonly importMd?: boolean;
+  } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   // Create form state
@@ -170,6 +177,7 @@ export function SkillsTab({ radars = [], now }: SkillsTabProps) {
 
   const handleNameChange = (value: string): void => {
     setNewName(value);
+    if (invalidSkillFields !== null) setInvalidSkillFields(null);
     if (!slugTouched) {
       setNewSlug(suggestSkillSlug(value));
     }
@@ -181,6 +189,11 @@ export function SkillsTab({ radars = [], now }: SkillsTabProps) {
     const trimmedSlug = newSlug.trim();
     const trimmedInstructions = newInstructions.trim();
     if (!trimmedName || !trimmedSlug || !trimmedInstructions) {
+      setInvalidSkillFields({
+        name: !trimmedName,
+        slug: !trimmedSlug,
+        instructions: !trimmedInstructions,
+      });
       setError(
         tx(
           "Ad, kısa ad (slug) ve talimatlar zorunludur.",
@@ -190,6 +203,7 @@ export function SkillsTab({ radars = [], now }: SkillsTabProps) {
       return;
     }
     setCreating(true);
+    setInvalidSkillFields(null);
     setError(null);
     setNotice(null);
     void createSkill({
@@ -222,6 +236,7 @@ export function SkillsTab({ radars = [], now }: SkillsTabProps) {
       .catch((err: unknown) => {
         const status = err instanceof ApiError ? err.status : null;
         const detail = err instanceof ApiError ? err.detail : null;
+        setInvalidSkillFields({ slug: true });
         setError(formatSkillErrorMessage(status, detail, localeRef.current));
         setCreating(false);
       });
@@ -230,6 +245,7 @@ export function SkillsTab({ radars = [], now }: SkillsTabProps) {
   const handleImport = (event: FormEvent): void => {
     event.preventDefault();
     if (!importMarkdownText.trim()) {
+      setInvalidSkillFields({ importMd: true });
       setError(
         tx(
           "İçe aktarılacak Markdown belgesini yapıştırın.",
@@ -239,6 +255,7 @@ export function SkillsTab({ radars = [], now }: SkillsTabProps) {
       return;
     }
     setImporting(true);
+    setInvalidSkillFields(null);
     setError(null);
     setNotice(null);
     void importSkillMarkdown({
@@ -261,6 +278,7 @@ export function SkillsTab({ radars = [], now }: SkillsTabProps) {
       .catch((err: unknown) => {
         const status = err instanceof ApiError ? err.status : null;
         const detail = err instanceof ApiError ? err.detail : null;
+        setInvalidSkillFields({ importMd: true });
         setError(formatSkillErrorMessage(status, detail, localeRef.current));
         setImporting(false);
       });
@@ -389,7 +407,7 @@ export function SkillsTab({ radars = [], now }: SkillsTabProps) {
   return (
     <div className="settings-stack" data-skills-tab="true">
       {error ? (
-        <div className="state-banner state-banner--danger" role="alert">
+        <div id={errorId} className="state-banner state-banner--danger" role="alert">
           <AlertOctagonIcon />
           <p className="state-banner-text">{error}</p>
         </div>
@@ -690,6 +708,8 @@ export function SkillsTab({ radars = [], now }: SkillsTabProps) {
               type="text"
               className="xray-input"
               maxLength={120}
+              aria-invalid={invalidSkillFields?.name ? true : undefined}
+              aria-describedby={error !== null && invalidSkillFields?.name ? errorId : undefined}
               value={newName}
               placeholder={tx(
                 "ör. Burs Önceliklendirme",
@@ -708,11 +728,14 @@ export function SkillsTab({ radars = [], now }: SkillsTabProps) {
               type="text"
               className="xray-input"
               maxLength={64}
+              aria-invalid={invalidSkillFields?.slug ? true : undefined}
+              aria-describedby={error !== null && invalidSkillFields?.slug ? errorId : undefined}
               value={newSlug}
               placeholder="scholarship-priority"
               onChange={(e) => {
                 setSlugTouched(true);
                 setNewSlug(e.target.value);
+                if (invalidSkillFields !== null) setInvalidSkillFields(null);
               }}
             />
           </div>
@@ -785,12 +808,17 @@ export function SkillsTab({ radars = [], now }: SkillsTabProps) {
             className="mcp-args-textarea"
             rows={4}
             maxLength={4000}
+            aria-invalid={invalidSkillFields?.instructions ? true : undefined}
+            aria-describedby={error !== null && invalidSkillFields?.instructions ? errorId : undefined}
             value={newInstructions}
             placeholder={tx(
               "Son başvuru tarihi 14 günden az kalan bursları yüksek öncelik olarak işaretle.",
               "Flag scholarships closing within 14 days as high priority.",
             )}
-            onChange={(e) => setNewInstructions(e.target.value)}
+            onChange={(e) => {
+              setNewInstructions(e.target.value);
+              if (invalidSkillFields !== null) setInvalidSkillFields(null);
+            }}
           />
         </div>
 
@@ -872,8 +900,13 @@ export function SkillsTab({ radars = [], now }: SkillsTabProps) {
               className="mcp-args-textarea"
               rows={7}
               spellCheck={false}
+              aria-invalid={invalidSkillFields?.importMd ? true : undefined}
+              aria-describedby={error !== null && invalidSkillFields?.importMd ? errorId : undefined}
               value={importMarkdownText}
-              onChange={(e) => setImportMarkdownText(e.target.value)}
+              onChange={(e) => {
+                setImportMarkdownText(e.target.value);
+                if (invalidSkillFields !== null) setInvalidSkillFields(null);
+              }}
             />
           </div>
 

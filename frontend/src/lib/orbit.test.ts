@@ -7,10 +7,17 @@ let calm = false;
 const onTurned = vi.fn();
 const onStart = vi.fn();
 
-function send(type: string, x: number, y: number, at: number, pointerType = "mouse"): void {
+function send(
+  type: string,
+  x: number,
+  y: number,
+  at: number,
+  pointerType = "mouse",
+  pointerId = 1,
+): void {
   const event = new MouseEvent(type, { clientX: x, clientY: y, button: 0, bubbles: true });
   Object.defineProperties(event, {
-    pointerId: { value: 1 },
+    pointerId: { value: pointerId },
     pointerType: { value: pointerType },
     timeStamp: { value: at },
   });
@@ -140,5 +147,40 @@ describe("createOrbit", () => {
     send("pointerup", 40, 30, 45, "touch");
     expect(orbit.pitch).toBe(0);
     expect(orbit.isMoving).toBe(false);
+  });
+
+  it("ignores a second pointer mid-drag and recovers cleanly from lostpointercapture and window blur", () => {
+    const orbit = make();
+    send("pointerdown", 0, 0, 0, "touch", 1);
+    send("pointermove", 10, 0, 10, "touch", 1);
+    send("pointermove", 50, 0, 20, "touch", 1);
+    const yawBeforeSecondFinger = orbit.yaw;
+
+    // A second finger landing and moving must not hijack or cancel the first drag.
+    send("pointerdown", 200, 0, 25, "touch", 2);
+    send("pointermove", 320, 0, 30, "touch", 2);
+    send("pointerup", 320, 0, 35, "touch", 2);
+    expect(orbit.yaw).toBeCloseTo(yawBeforeSecondFinger);
+    expect(stage.classList.contains("is-dragging")).toBe(true);
+
+    // Losing capture ends the drag cleanly so the very next drag works.
+    send("lostpointercapture", 50, 0, 40, "touch", 1);
+    expect(stage.classList.contains("is-dragging")).toBe(false);
+
+    send("pointerdown", 0, 0, 100, "mouse", 3);
+    send("pointermove", 20, 0, 110, "mouse", 3);
+    expect(stage.classList.contains("is-dragging")).toBe(true);
+
+    // Window blur mid-drag clears dragging state and unlocks pointer tracking.
+    window.dispatchEvent(new Event("blur"));
+    expect(stage.classList.contains("is-dragging")).toBe(false);
+
+    const yawAfterBlur = orbit.yaw;
+    send("pointerdown", 0, 0, 200, "mouse", 4);
+    send("pointermove", 10, 0, 210, "mouse", 4);
+    send("pointermove", 35, 0, 220, "mouse", 4);
+    send("pointerup", 35, 0, 260, "mouse", 4);
+    expect(orbit.yaw).not.toBeCloseTo(yawAfterBlur);
+    orbit.destroy();
   });
 });

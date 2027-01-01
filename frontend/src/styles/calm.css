@@ -168,21 +168,56 @@
   color: var(--text);
 }
 
-/* ---- Notices: the icon carries the color, the ground stays calm. ---- */
+/* ---- Notices & wayfinding hierarchy ---- */
 
-.state-banner--danger,
-.state-banner--warn,
-.state-banner--info,
-.explore-banner--danger,
-.explore-banner--warn,
-.explore-banner--info,
-.feed-incident-row {
-  border-color: transparent;
-  background-color: var(--surface);
+.map-pane .state-banner--info .quiet-details > summary {
+  color: var(--primary);
 }
 
-.map-pane :is(.state-banner--danger, .state-banner--warn) {
-  background-color: var(--surface-alt);
+.map-pane .state-banner--info .quiet-details > summary:hover {
+  color: var(--text);
+}
+
+.today-row-meta {
+  min-width: 0;
+}
+
+.today-row-meta button {
+  max-width: min(240px, 36vw);
+  overflow: hidden;
+  color: var(--primary);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.today-row-meta button:hover {
+  color: var(--text);
+}
+
+@media (max-width: 720px) {
+  .today-row-meta button {
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+    min-height: 32px;
+    padding-block: 4px;
+  }
+}
+
+.seg,
+.actions-filter-bar {
+  background-color: var(--band-hair);
+}
+
+.seg-btn {
+  border-radius: var(--radius-md);
+}
+
+.seg-btn.is-active {
+  background-color: var(--nav-pill-bg);
+  color: var(--nav-pill-text);
+  box-shadow: var(--nav-pill-shadow);
 }
 
 /* A notice and its close button share a line. */
@@ -289,16 +324,26 @@
   .btn.quiet.explore-btn-danger,
   .btn.quiet.feedback-note-save,
   .alerts-panel .alerts-select,
-  .explore-schedule-choice .explore-select {
+  .explore-schedule-choice .explore-select,
+  .schedule-select,
+  .xray-select,
+  .group-select {
     min-height: 36px;
     height: 36px;
     padding-inline: 14px;
   }
 
   /* Without this the text of the closed select is cut at the bottom in Chromium. */
+  .alerts-panel .alerts-select,
+  .explore-schedule-choice .explore-select,
+  .schedule-select,
+  .xray-select,
+  .group-select {
+    padding-block: 0;
+  }
+
   .explore-schedule-choice .explore-select {
     max-width: 320px;
-    padding-block: 0;
   }
 
   .feedback-votes .btn.btn.feedback-btn {
@@ -326,12 +371,20 @@
 
   .seg-btn.seg-btn,
   .map-pane .tabs--page.tabs--page > [role="tab"] {
-    min-height: 38px;
+    min-height: 44px;
+  }
+
+  .quiet-details > summary,
+  .quiet-more,
+  .feedback-note-open {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
   }
 
   .feedback-votes .btn.btn.feedback-btn {
-    width: 40px;
-    min-height: 40px;
+    width: 44px;
+    min-height: 44px;
     padding: 0;
   }
 
@@ -415,13 +468,14 @@
   }
 
   .map-pane .toolbar .seg-btn.seg-btn {
-    min-height: 36px;
+    min-height: 44px;
     padding-inline: 12px;
     border-radius: var(--radius-pill);
   }
 
   .map-pane .toolbar .seg-btn.is-active {
-    background-color: var(--surface-alt);
+    background-color: var(--nav-pill-bg);
+    box-shadow: inset 0 0 0 1px var(--nav-pill-border);
   }
 
   /* One line of chips that slides, as its end shows. */
@@ -482,20 +536,22 @@
     padding: 3px;
     border: 0;
     border-radius: var(--radius-lg);
-    background-color: var(--surface-alt);
+    background-color: var(--band-hair);
   }
 
   .xray-tabs > [role="tab"] {
     flex: 1 1 0;
     justify-content: center;
-    min-height: 38px;
+    min-height: 44px;
     padding: 0;
     border: 0;
     border-radius: var(--radius-md);
   }
 
   .xray-tabs > [role="tab"][aria-selected="true"] {
-    background-color: var(--bg);
+    background-color: var(--nav-pill-bg);
+    color: var(--nav-pill-text);
+    box-shadow: var(--nav-pill-shadow);
   }
 
   .xray-tabs > [role="tab"]::after {

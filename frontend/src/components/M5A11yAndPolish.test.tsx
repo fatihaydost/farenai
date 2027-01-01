@@ -101,10 +101,10 @@ afterEach(() => {
 });
 
 describe("M5 A11y & Polish Gates", () => {
-  it("darkens light-mode --faint to #596260 (M1b m5) and defines forced-colors fallback (M1b m9)", async () => {
+  it("darkens light-mode --faint to #44514e (WCAG AA on Muted Sage) and defines forced-colors fallback (M1b m9)", async () => {
     const tokensCss = await readStyleFile("tokens.css");
     const appCss = await readStyleFile("app.css");
-    expect(tokensCss).toContain("--faint: #596260;");
+    expect(tokensCss).toContain("--faint: #44514e;");
     expect(appCss).toContain("@media (forced-colors: active)");
   });
 

@@ -86,6 +86,68 @@ describe("MapLayout", () => {
     expect(clampShare(95, 1000)).toBe(58);
   });
 
+  it("ignores a second pointer mid-drag, clears dragging on blur or lostpointercapture, and supports Home/End", () => {
+    show(true);
+    const line = screen.getByRole("separator", { name: "Panel genişliği" });
+    const mapRoot = line.closest(".map") as HTMLElement;
+    vi.spyOn(mapRoot, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 1000,
+      bottom: 600,
+      width: 1000,
+      height: 600,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    vi.spyOn(mapRoot, "clientWidth", "get").mockReturnValue(1000);
+    vi.spyOn(line, "getBoundingClientRect").mockReturnValue({
+      left: 355,
+      top: 0,
+      right: 365,
+      bottom: 600,
+      width: 10,
+      height: 600,
+      x: 355,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    const firePointer = (type: string, pointerId: number, clientX: number): void => {
+      const event = new MouseEvent(type, { clientX, button: 0, bubbles: true });
+      Object.defineProperty(event, "pointerId", { value: pointerId });
+      fireEvent(line, event);
+    };
+
+    firePointer("pointerdown", 1, 360);
+    expect(mapRoot).toHaveAttribute("data-dragging");
+    firePointer("pointermove", 1, 440);
+    expect(line).toHaveAttribute("aria-valuenow", "44");
+
+    // Second pointer must not hijack or jump the active drag.
+    firePointer("pointerdown", 2, 560);
+    firePointer("pointermove", 2, 580);
+    firePointer("pointerup", 2, 580);
+    expect(line).toHaveAttribute("aria-valuenow", "44");
+    expect(mapRoot).toHaveAttribute("data-dragging");
+
+    // Window blur clears the dragging lock so subsequent drags work without reload.
+    fireEvent(window, new Event("blur"));
+    expect(mapRoot).not.toHaveAttribute("data-dragging");
+
+    firePointer("pointerdown", 3, 440);
+    expect(mapRoot).toHaveAttribute("data-dragging");
+    firePointer("lostpointercapture", 3, 440);
+    expect(mapRoot).not.toHaveAttribute("data-dragging");
+
+    // Home and End snap cleanly to clamped bounds.
+    fireEvent.keyDown(line, { key: "Home" });
+    expect(line).toHaveAttribute("aria-valuenow", "34");
+    fireEvent.keyDown(line, { key: "End" });
+    expect(line).toHaveAttribute("aria-valuenow", "58");
+  });
+
   it("always shows the radar when it stands above the list", () => {
     window.localStorage.setItem(SIDE_STORAGE_KEY, "closed");
     show(false);

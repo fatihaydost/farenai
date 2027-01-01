@@ -109,6 +109,7 @@ export function McpServersTab({
   const addPrefixId = useId();
   const addTimeoutId = useId();
   const addEnabledId = useId();
+  const errorId = useId();
 
   const mcpSecrets = secrets.filter(
     (sec) => sec.kind === "header" || sec.kind === "mcp_token",
@@ -117,6 +118,9 @@ export function McpServersTab({
   const [servers, setServers] = useState<readonly McpServerDTO[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [invalidMcpField, setInvalidMcpField] = useState<
+    "create-timeout" | "edit-timeout" | "create-url" | "edit-url" | null
+  >(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   // Add server form state
@@ -235,6 +239,7 @@ export function McpServersTab({
     event.preventDefault();
     const parsedTimeout = Number.parseFloat(newTimeout);
     if (!Number.isFinite(parsedTimeout) || parsedTimeout < 1 || parsedTimeout > 60) {
+      setInvalidMcpField("create-timeout");
       setError(
         tx(
           "Zaman aşımı 1 ile 60 saniye arasında olmalıdır.",
@@ -245,6 +250,7 @@ export function McpServersTab({
     }
 
     setCreating(true);
+    setInvalidMcpField(null);
     setError(null);
     setNotice(null);
 
@@ -281,6 +287,7 @@ export function McpServersTab({
       .catch((err: unknown) => {
         const status = err instanceof ApiError ? err.status : null;
         const detail = err instanceof ApiError ? err.detail : null;
+        setInvalidMcpField("create-url");
         setError(formatMcpErrorMessage(status, detail, localeRef.current));
         setCreating(false);
       });
@@ -296,6 +303,7 @@ export function McpServersTab({
     setEditPrefix(srv.auth_prefix ?? "");
     setEditTimeout(String(srv.timeout_s));
     setEditEnabled(srv.enabled ?? true);
+    setInvalidMcpField(null);
     setError(null);
     setNotice(null);
   };
@@ -303,6 +311,7 @@ export function McpServersTab({
   const handleSaveEdit = (serverId: string): void => {
     const parsedTimeout = Number.parseFloat(editTimeout);
     if (!Number.isFinite(parsedTimeout) || parsedTimeout < 1 || parsedTimeout > 60) {
+      setInvalidMcpField("edit-timeout");
       setError(
         tx(
           "Zaman aşımı 1 ile 60 saniye arasında olmalıdır.",
@@ -313,6 +322,7 @@ export function McpServersTab({
     }
 
     setSavingEdit(true);
+    setInvalidMcpField(null);
     setError(null);
     setNotice(null);
 
@@ -349,6 +359,7 @@ export function McpServersTab({
       .catch((err: unknown) => {
         const status = err instanceof ApiError ? err.status : null;
         const detail = err instanceof ApiError ? err.detail : null;
+        setInvalidMcpField("edit-url");
         setError(formatMcpErrorMessage(status, detail, localeRef.current));
         setSavingEdit(false);
       });
@@ -506,6 +517,7 @@ export function McpServersTab({
     <div className="settings-stack" data-settings-panel="mcp">
       {error !== null ? (
         <div
+          id={errorId}
           className="state-banner state-banner--danger"
           role="alert"
           data-settings-error="mcp"
@@ -709,8 +721,13 @@ export function McpServersTab({
                             id={`mcp-edit-url-${srv.server_id}`}
                             type="url"
                             className="xray-input"
+                            aria-invalid={invalidMcpField === "edit-url" ? true : undefined}
+                            aria-describedby={error !== null && invalidMcpField === "edit-url" ? errorId : undefined}
                             value={editUrl}
-                            onChange={(e) => setEditUrl(e.target.value)}
+                            onChange={(e) => {
+                              setEditUrl(e.target.value);
+                              if (invalidMcpField === "edit-url") setInvalidMcpField(null);
+                            }}
                           />
                         </div>
 
@@ -782,8 +799,13 @@ export function McpServersTab({
                             min={1}
                             max={60}
                             className="xray-input"
+                            aria-invalid={invalidMcpField === "edit-timeout" ? true : undefined}
+                            aria-describedby={error !== null && invalidMcpField === "edit-timeout" ? errorId : undefined}
                             value={editTimeout}
-                            onChange={(e) => setEditTimeout(e.target.value)}
+                            onChange={(e) => {
+                              setEditTimeout(e.target.value);
+                              if (invalidMcpField === "edit-timeout") setInvalidMcpField(null);
+                            }}
                           />
                         </div>
 
@@ -1180,8 +1202,13 @@ export function McpServersTab({
               type="url"
               className="xray-input"
               placeholder="mcp.example.com/mcp"
+              aria-invalid={invalidMcpField === "create-url" ? true : undefined}
+              aria-describedby={error !== null && invalidMcpField === "create-url" ? errorId : undefined}
               value={newUrl}
-              onChange={(e) => setNewUrl(e.target.value)}
+              onChange={(e) => {
+                setNewUrl(e.target.value);
+                if (invalidMcpField === "create-url") setInvalidMcpField(null);
+              }}
               required
             />
           </div>
@@ -1252,8 +1279,13 @@ export function McpServersTab({
               max={60}
               step={1}
               className="xray-input"
+              aria-invalid={invalidMcpField === "create-timeout" ? true : undefined}
+              aria-describedby={error !== null && invalidMcpField === "create-timeout" ? errorId : undefined}
               value={newTimeout}
-              onChange={(e) => setNewTimeout(e.target.value)}
+              onChange={(e) => {
+                setNewTimeout(e.target.value);
+                if (invalidMcpField === "create-timeout") setInvalidMcpField(null);
+              }}
               required
             />
           </div>

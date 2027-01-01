@@ -1,4 +1,6 @@
 import {
+  Suspense,
+  lazy,
   useCallback,
   useEffect,
   useMemo,
@@ -49,13 +51,18 @@ import {
   deriveRecordsFilterCounts,
 } from "./components/RecordsToolbar";
 import { ScheduleBar } from "./components/ScheduleBar";
-import { SettingsView } from "./components/SettingsView";
 import { RecordMap } from "./components/RecordMap";
 import { SourceHeader } from "./components/SourceHeader";
 import { StateBanner } from "./components/StateBanner";
 import { SourcesView } from "./components/SourcesView";
 import { TodayView } from "./components/TodayView";
-import { XRayDrawer } from "./components/XRayDrawer";
+
+const SettingsView = lazy(() =>
+  import("./components/SettingsView").then((m) => ({ default: m.SettingsView })),
+);
+const XRayDrawer = lazy(() =>
+  import("./components/XRayDrawer").then((m) => ({ default: m.XRayDrawer })),
+);
 import { useIsBeside } from "./hooks/useMapPanel";
 import { makeFeedbackKey, useRadarsAndAlerts } from "./hooks/useRadarsAndAlerts";
 import {
@@ -1608,16 +1615,18 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
               aria-labelledby="side-tab-xray"
               hidden={sideTab !== "xray"}
             >
-              <XRayDrawer
-                isOpen
-                isInline
-                sourceId={detail.source_id}
-                detail={detail}
-                lastSseEventId={lastSseEventId}
-                onClose={() => activateSideTab("radar")}
-                onSourceMutated={handleRefresh}
-                now={now}
-              />
+              <Suspense fallback={null}>
+                <XRayDrawer
+                  isOpen
+                  isInline
+                  sourceId={detail.source_id}
+                  detail={detail}
+                  lastSseEventId={lastSseEventId}
+                  onClose={() => activateSideTab("radar")}
+                  onSourceMutated={handleRefresh}
+                  now={now}
+                />
+              </Suspense>
             </div>
           ) : null}
         </>
@@ -1757,24 +1766,28 @@ function AppContent({ now, startView = "source", ...monitorOptions }: AppProps) 
     >
       <div className="page">{renderWorkspaceContent()}</div>
       {effectiveView === "settings" ? (
-        <SettingsView
-          radars={radars}
-          now={now}
-          onLocaleChange={handleExplicitLocaleChange}
-          onClose={handleCloseSettings}
-        />
+        <Suspense fallback={null}>
+          <SettingsView
+            radars={radars}
+            now={now}
+            onLocaleChange={handleExplicitLocaleChange}
+            onClose={handleCloseSettings}
+          />
+        </Suspense>
       ) : null}
-      {detail !== null ? (
-        <XRayDrawer
-          isOpen={isXRayOpen && !isSplit && effectiveView === "source"}
-          sourceId={detail.source_id}
-          detail={detail}
-          lastSseEventId={lastSseEventId}
-          returnFocusRef={xRayButtonRef}
-          onClose={handleCloseXRay}
-          onSourceMutated={handleRefresh}
-          now={now}
-        />
+      {detail !== null && isXRayOpen && !isSplit && effectiveView === "source" ? (
+        <Suspense fallback={null}>
+          <XRayDrawer
+            isOpen
+            sourceId={detail.source_id}
+            detail={detail}
+            lastSseEventId={lastSseEventId}
+            returnFocusRef={xRayButtonRef}
+            onClose={handleCloseXRay}
+            onSourceMutated={handleRefresh}
+            now={now}
+          />
+        </Suspense>
       ) : null}
     </AppShell>
   );

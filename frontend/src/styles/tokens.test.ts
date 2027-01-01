@@ -154,6 +154,20 @@ const REQUIRED_SEMANTIC_TOKENS = [
   "--info",
   "--nav-active",
   "--sidebar",
+  "--shell-bg",
+  "--nav-pill-bg",
+  "--nav-pill-border",
+  "--cta-subtle-bg",
+  "--cta-subtle-hover",
+  "--cta-subtle-border",
+  "--cta-subtle-text",
+  "--cta-subtle-icon",
+  "--selection-bg",
+  "--selection-text",
+  "--inset-border",
+  "--inset-sheen",
+  "--inset-shadow",
+  "--canvas-glow",
   "--banner-warn-bg",
   "--banner-danger-bg",
   "--banner-info-bg",
@@ -390,14 +404,15 @@ describe("tokens.css Set A dual-theme and accessibility contract", () => {
     const darkAttr = parseDeclarations(dataDarkBlock);
     const darkMedia = parseDeclarations(mediaDarkRoot);
 
-    // Light theme exact Set A colors
-    expect(resolveCssVar("--bg", light)).toBe("#f4f6f5");
-    expect(resolveCssVar("--surface", light)).toBe("#ffffff");
-    expect(resolveCssVar("--primary", light)).toBe("#1d4b43");
-    expect(resolveCssVar("--text", light)).toBe("#171d1c");
+    // Light theme exact warm broken-white Muted Sage colors
+    expect(resolveCssVar("--bg", light)).toBe("#dadcd4");
+    expect(resolveCssVar("--surface", light)).toBe("#e2e4dc");
+    expect(resolveCssVar("--sidebar", light)).toBe("#c7cbc2");
+    expect(resolveCssVar("--primary", light)).toBe("#154038");
+    expect(resolveCssVar("--text", light)).toBe("#111817");
     expect(resolveCssVar("--mark", light)).toBe("#e0304e");
-    expect(resolveCssVar("--accent-text", light)).toBe("#be1a3c");
-    expect(resolveCssVar("--danger", light)).toBe("#af3925");
+    expect(resolveCssVar("--accent-text", light)).toBe("#9e1230");
+    expect(resolveCssVar("--danger", light)).toBe("#922d1c");
 
     // #e0304e MUST NEVER be assigned to normal text tokens
     for (const textToken of [
@@ -439,7 +454,7 @@ describe("tokens.css Set A dual-theme and accessibility contract", () => {
     const lightDanger = resolveCssVar("--danger", light);
     const lightAccentText = resolveCssVar("--accent-text", light);
     const lightMark = resolveCssVar("--mark", light);
-    expect(lightDanger).toBe("#af3925");
+    expect(lightDanger).toBe("#922d1c");
     expect(lightDanger).not.toBe(lightAccentText);
     expect(lightDanger).not.toBe(lightMark);
 

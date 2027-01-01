@@ -27,7 +27,7 @@
 
 .sign-in-side h1 {
   margin: 0;
-  font-size: clamp(32px, 3.4vw, 48px);
+  font-size: clamp(2rem, 3.4vw, 3rem);
   font-weight: 500;
   letter-spacing: -0.025em;
   line-height: 1.08;
@@ -45,7 +45,7 @@
   display: grid;
   padding: 28px;
   border: 1px solid var(--border);
-  border-radius: 24px;
+  border-radius: var(--radius-card);
   background-color: var(--surface);
   text-align: left;
 }
@@ -90,19 +90,19 @@
 
 /* The pane keeps the brand green in both themes, like a picture. */
 .sign-in-stage {
-  --stage-bg: #142b27;
-  --stage-lit: #24574e;
-  --stage-dot: #50867c;
-  --stage-dot-lit: #d9f6ef;
-  --stage-echo: #f8606f;
-  --stage-alert: #f3bd7f;
-  --stage-text: #f1f4f3;
-  --stage-muted: #b3cfc8;
+  --stage-bg: var(--signin-stage-bg);
+  --stage-lit: var(--signin-stage-lit);
+  --stage-dot: var(--signin-stage-dot);
+  --stage-dot-lit: var(--signin-stage-dot-lit);
+  --stage-echo: var(--signin-stage-echo);
+  --stage-alert: var(--signin-stage-alert);
+  --stage-text: var(--signin-stage-text);
+  --stage-muted: var(--signin-stage-muted);
 
   position: relative;
   grid-row: 1 / -1;
   grid-column: 2;
-  border-radius: 24px;
+  border-radius: var(--radius-card);
   pointer-events: none;
 }
 

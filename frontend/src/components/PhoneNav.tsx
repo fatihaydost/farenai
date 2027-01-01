@@ -278,7 +278,9 @@ export function PhoneMenu({
           <label className="phone-search">
             <SearchIcon />
             <input
+              name="phone-source-search"
               type="search"
+              autoComplete="off"
               aria-label={tx("Kaynak ara", "Search sources")}
               placeholder={tx("Kaynak ara", "Search sources")}
               value={search}
