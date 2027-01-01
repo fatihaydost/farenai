@@ -157,6 +157,13 @@ const REQUIRED_SEMANTIC_TOKENS = [
   "--shell-bg",
   "--nav-pill-bg",
   "--nav-pill-border",
+  "--cta-subtle-bg",
+  "--cta-subtle-hover",
+  "--cta-subtle-border",
+  "--cta-subtle-text",
+  "--cta-subtle-icon",
+  "--selection-bg",
+  "--selection-text",
   "--inset-border",
   "--inset-sheen",
   "--inset-shadow",
@@ -397,15 +404,15 @@ describe("tokens.css Set A dual-theme and accessibility contract", () => {
     const darkAttr = parseDeclarations(dataDarkBlock);
     const darkMedia = parseDeclarations(mediaDarkRoot);
 
-    // Light theme exact Muted Sage (low-glare) colors
-    expect(resolveCssVar("--bg", light)).toBe("#dde4e1");
-    expect(resolveCssVar("--surface", light)).toBe("#e7edeb");
-    expect(resolveCssVar("--sidebar", light)).toBe("#cbd4d0");
+    // Light theme exact warm broken-white Muted Sage colors
+    expect(resolveCssVar("--bg", light)).toBe("#dadcd4");
+    expect(resolveCssVar("--surface", light)).toBe("#e2e4dc");
+    expect(resolveCssVar("--sidebar", light)).toBe("#c7cbc2");
     expect(resolveCssVar("--primary", light)).toBe("#154038");
     expect(resolveCssVar("--text", light)).toBe("#111817");
     expect(resolveCssVar("--mark", light)).toBe("#e0304e");
-    expect(resolveCssVar("--accent-text", light)).toBe("#ad1635");
-    expect(resolveCssVar("--danger", light)).toBe("#a6321f");
+    expect(resolveCssVar("--accent-text", light)).toBe("#9e1230");
+    expect(resolveCssVar("--danger", light)).toBe("#922d1c");
 
     // #e0304e MUST NEVER be assigned to normal text tokens
     for (const textToken of [
@@ -447,7 +454,7 @@ describe("tokens.css Set A dual-theme and accessibility contract", () => {
     const lightDanger = resolveCssVar("--danger", light);
     const lightAccentText = resolveCssVar("--accent-text", light);
     const lightMark = resolveCssVar("--mark", light);
-    expect(lightDanger).toBe("#a6321f");
+    expect(lightDanger).toBe("#922d1c");
     expect(lightDanger).not.toBe(lightAccentText);
     expect(lightDanger).not.toBe(lightMark);
 

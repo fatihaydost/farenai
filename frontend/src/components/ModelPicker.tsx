@@ -3,6 +3,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 import type { ProviderDTO, ProviderModelDTO } from "../api/providersClient";
 import { useLocale } from "../i18n";
 import type { Locale } from "../i18n";
+import { foldForSearch } from "../lib/format";
 import { CheckIcon, ChevronDownIcon, SearchIcon } from "./Icons";
 
 /** Rows shown before the search has to narrow the list. */
@@ -67,12 +68,12 @@ export function ModelPicker({
   const popRef = useRef<HTMLDivElement>(null);
 
   const found = useMemo(() => {
-    const words = query.toLocaleLowerCase(locale).split(/\s+/).filter(Boolean);
+    const words = foldForSearch(query).split(/\s+/).filter(Boolean);
     return options.filter(({ provider, model }) => {
-      const text = `${model.name} ${model.model} ${provider.name}`.toLocaleLowerCase(locale);
+      const text = foldForSearch(`${model.name} ${model.model} ${provider.name}`);
       return words.every((word) => text.includes(word));
     });
-  }, [options, query, locale]);
+  }, [options, query]);
   const shown = found.slice(0, MAX_ROWS);
   const hasSpecial = special !== undefined && query.trim() === "";
   const rowCount = shown.length + (hasSpecial ? 1 : 0);
@@ -173,7 +174,9 @@ export function ModelPicker({
             <SearchIcon />
             <input
               autoFocus
+              name="model-search"
               type="text"
+              autoComplete="off"
               role="combobox"
               aria-expanded="true"
               aria-controls={`${id}-list`}

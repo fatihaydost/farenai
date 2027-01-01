@@ -36,15 +36,15 @@
 
 .round-button--primary,
 .phone-fab {
-  background-color: light-dark(var(--primary), var(--text));
-  color: var(--bg);
+  background-color: var(--primary);
+  color: var(--on-primary);
 }
 
 /* ---- List of all sources ---- */
 
 .sources-view h1 {
   margin: 0;
-  font-size: 26px;
+  font-size: 1.625rem;
   font-weight: 600;
   line-height: 1.2;
 }
@@ -57,7 +57,7 @@
 
 .source-group {
   margin: 0;
-  padding: 18px 0 4px;
+  padding: 12px 0 0;
   font-size: var(--fs-sm);
   font-weight: 500;
   color: var(--muted);
@@ -67,7 +67,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  min-height: 32px;
+  min-height: 44px;
   padding: 0;
   border: 0;
   background: none;
@@ -134,7 +134,7 @@
 
 .source-row-name {
   overflow: hidden;
-  font-size: 15px;
+  font-size: 0.9375rem;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -181,7 +181,7 @@
   border: 0;
   border-radius: var(--radius-pill);
   box-shadow: var(--shadow-pop);
-  font: 600 15px var(--font-sans);
+  font: 600 0.9375rem var(--font-sans);
   cursor: pointer;
 }
 
@@ -244,7 +244,7 @@
     border-radius: var(--radius-lg);
     background: none;
     color: var(--muted);
-    font: 500 12px/1.3 var(--font-sans);
+    font: 500 0.75rem/1.3 var(--font-sans);
     cursor: pointer;
   }
 
@@ -264,11 +264,13 @@
   }
 
   .phone-tab[aria-current="page"] {
-    color: var(--text);
+    color: var(--nav-pill-text);
   }
 
   .phone-tab[aria-current="page"] .phone-tab-icon {
-    background-color: var(--surface-alt);
+    background-color: var(--nav-pill-bg);
+    box-shadow: inset 0 0 0 1px var(--nav-pill-border);
+    color: var(--nav-pill-icon);
   }
 
   .phone-tab-badge {
@@ -280,7 +282,7 @@
     border-radius: 9px;
     background-color: var(--accent);
     color: var(--on-accent);
-    font-size: 11px;
+    font-size: 0.6875rem;
     font-weight: 600;
     line-height: 18px;
     text-align: center;
@@ -300,7 +302,7 @@
     position: fixed;
     inset: 0;
     z-index: 75;
-    background-color: rgb(0 0 0 / 0.5);
+    background-color: var(--drawer-backdrop);
     animation: scrim-in 140ms ease-out;
   }
 
@@ -336,7 +338,7 @@
 
   .phone-menu-list .nav-item {
     min-height: 44px;
-    font-size: 15px;
+    font-size: 0.9375rem;
   }
 
   .phone-menu-list .nav-item--radar {
@@ -355,8 +357,19 @@
     height: 44px;
   }
 
+  .phone-menu-list .nav-item:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+
   .phone-menu-list .nav-item[aria-current="page"] {
-    background-color: var(--nav-selected);
+    background-color: var(--nav-pill-bg);
+    color: var(--nav-pill-text);
+    box-shadow: var(--nav-pill-shadow);
+  }
+
+  .phone-menu-list .nav-item[aria-current="page"] > .i {
+    color: var(--nav-pill-icon);
   }
 
   .phone-menu-foot {
@@ -399,7 +412,7 @@
     background: none;
     color: var(--text);
     /* Smaller type makes iPhones zoom into the field. */
-    font: 400 16px var(--font-sans);
+    font: 400 1rem var(--font-sans);
   }
 
   /* ---- Sources ---- */
@@ -429,7 +442,7 @@
   .alerts-title-row h1,
   .actions-view .page-head h1,
   .explore-create-panel .explore-panel-title {
-    font-size: 26px;
+    font-size: 1.625rem;
     font-weight: 600;
     line-height: 1.2;
   }
@@ -442,7 +455,7 @@
 
   .today .today-group {
     display: block;
-    padding: 0 12px 20px;
+    padding: 0 16px 20px;
     border: 0;
   }
 
@@ -451,7 +464,7 @@
     align-items: baseline;
     justify-content: space-between;
     margin: 0 0 8px;
-    padding: 0 4px;
+    padding: 0;
   }
 
   .today .today-group h2,
@@ -498,7 +511,7 @@
   }
 
   .today-attention .nav-item--source .nm {
-    font-size: 15px;
+    font-size: 0.9375rem;
     color: var(--text);
   }
 
@@ -524,11 +537,15 @@
     background-color: var(--surface);
   }
 
+  .map-pane .cards-head {
+    box-shadow: -10px 0 0 var(--surface), 10px 0 0 var(--surface);
+  }
+
   .map-pane .page-head-actions > .btn:first-child,
   .map-pane .radar-actions > .btn:first-child {
     flex: 1 1 auto;
-    background-color: light-dark(var(--primary), var(--text));
-    color: var(--bg);
+    background-color: var(--primary);
+    color: var(--on-primary);
   }
 
   .map-pane .group-chip.is-on {
@@ -546,7 +563,7 @@
     padding: 3px;
     border: 0;
     border-radius: var(--radius-lg);
-    background-color: var(--surface-alt);
+    background-color: var(--band-hair);
     /* While the list slides under it, nothing shows beside or right below the tabs. */
     box-shadow:
       0 0 0 8px var(--surface),
@@ -557,15 +574,16 @@
   .map-pane .tabs--page > [role="tab"] {
     flex: 1 1 auto;
     justify-content: center;
-    min-height: 40px;
+    min-height: 44px;
     padding: 0 6px;
     border: 0;
     border-radius: var(--radius-md);
   }
 
   .map-pane .tabs--page > [role="tab"][aria-selected="true"] {
-    background-color: var(--bg);
-    box-shadow: none;
+    background-color: var(--nav-pill-bg);
+    color: var(--nav-pill-text);
+    box-shadow: var(--nav-pill-shadow);
   }
 
   .map-pane .tabs--page > [role="tab"]::after {
@@ -662,7 +680,7 @@
   }
 
   .settings-view > .dialog-head h1 {
-    font-size: 22px;
+    font-size: var(--fs-xl);
   }
 
   .settings-view .settings-side {
@@ -699,12 +717,18 @@
     border-radius: 0;
     background-color: var(--surface);
     color: var(--text);
-    font-size: 15px;
+    font-size: 0.9375rem;
     font-weight: 500;
   }
 
   .settings-view .settings-nav-item[aria-selected="true"] {
     background-color: var(--surface);
+    color: var(--text);
+    box-shadow: none;
+  }
+
+  .settings-view .settings-nav-item[aria-selected="true"] .i {
+    color: inherit;
   }
 
   /* The bar above already names the section. */

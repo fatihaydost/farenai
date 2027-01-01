@@ -37,6 +37,8 @@ export interface GroupSceneOptions {
 interface Star extends DomePlace {
   readonly node: GroupNode;
   readonly label: HTMLElement;
+  labelW: number;
+  labelH: number;
   /** Label offset from the star; `null` while its name is not written. */
   offset: readonly [number, number] | null;
   /** Where the name is on its way there, and how much of it shows. */
@@ -69,7 +71,7 @@ const NAME_ALL_UP_TO = 6;
 const VERTEX = `#version 300 es
 in vec4 a;
 uniform vec2 view, centre, cam;
-uniform float size, sweep, sway, time, dpr, reveal;
+uniform float size, sweep, sway, time, dpr, reveal, ink;
 uniform vec4 glows[${MAX_GLOWS}];
 uniform vec3 base, lit, fresh, troubled;
 out float strength;
@@ -96,13 +98,23 @@ void main() {
   gl_Position = vec4(s.x / view.x * 2. - 1., 1. - s.y / view.y * 2., 0, 1);
   float side = smoothstep(-.35, .5, depth);
   bool ring = a.z > .5;
-  strength = ((ring ? .5 : .24) + .45 * tail + .3 * front + .55 * sum) * mix(.3, 1., side);
-  if (ground) strength = (.42 + .5 * tail) * (1.5 - a.w) * 1.5 * mix(.55, 1., side);
+  strength = ((ring ? mix(.5, .86, ink) : mix(.24, .58, ink)) + .45 * tail + .3 * front + .55 * sum) * mix(mix(.3, .54, ink), 1., side);
+  if (ground) strength = (mix(.42, .74, ink) + .5 * tail) * (1.5 - a.w) * 1.5 * mix(mix(.55, .72, ink), 1., side);
   strength = min(1., strength) * reveal;
-  gl_PointSize = ((ring ? 1.9 : 1.55) + 1.1 * tail + 1.1 * sum) * f * dpr * max(.7, size / 420.);
+  gl_PointSize = ((ring ? mix(1.9, 2.45, ink) : mix(1.55, 2.05, ink)) + 1.1 * tail + 1.1 * sum) * f * dpr * max(.7, size / 420.);
   tone = mix(base, lit, clamp(tail + front, 0., 1.));
   tone = mix(mix(tone, fresh, min(1., warm)), troubled, min(1., worry));
 }`;
+
+function isLightHex(hex: string): boolean {
+  if (!/^#[0-9a-f]{6}$/i.test(hex)) {
+    return false;
+  }
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  return r * 0.299 + g * 0.587 + b * 0.114 > 135;
+}
 
 const FRAGMENT = `#version 300 es
 precision mediump float;
@@ -213,7 +225,10 @@ export function createGroupScene(
       g.fillStyle = styles.getPropertyValue(name).trim();
       return String(g.fillStyle);
     };
+    const bg = read("--stage-bg");
     return {
+      bg,
+      ink: isLightHex(bg) ? 1 : 0,
       dot: read("--stage-dot"),
       lit: read("--stage-dot-lit"),
       fresh: read("--stage-echo"),
@@ -277,7 +292,7 @@ export function createGroupScene(
     const at = (name: string): WebGLUniformLocation | null => gl.getUniformLocation(program, name);
     const u = {
       view: at("view"), centre: at("centre"), cam: at("cam"), size: at("size"), sweep: at("sweep"),
-      sway: at("sway"), time: at("time"), dpr: at("dpr"), reveal: at("reveal"),
+      sway: at("sway"), time: at("time"), dpr: at("dpr"), reveal: at("reveal"), ink: at("ink"),
       glows: at("glows[0]"), base: at("base"), lit: at("lit"), fresh: at("fresh"),
       troubled: at("troubled"),
     };
@@ -318,6 +333,7 @@ export function createGroupScene(
       gl.uniform1f(u.time, time);
       gl.uniform1f(u.dpr, dpr);
       gl.uniform1f(u.reveal, reveal);
+      gl.uniform1f(u.ink, palette.ink);
       gl.uniform4fv(u.glows, glows);
       gl.uniform3fv(u.base, channels(palette.dot));
       gl.uniform3fv(u.lit, channels(palette.lit));
@@ -331,12 +347,13 @@ export function createGroupScene(
   const drawDome =
     createDome() ??
     ((): void => {
-      g.fillStyle = fade(palette.dot, 0.4);
+      g.fillStyle = fade(palette.dot, palette.ink > 0 ? 0.65 : 0.4);
+      const dotSize = palette.ink > 0 ? 2 : 1.5;
       for (let i = 0; i < points.length; i += 8) {
         const azimuth = (points[i + 1] ?? 0) + sway;
         if (Math.sin(azimuth) > -0.1) {
           const [x, y] = project((points[i] ?? 0) * reveal, azimuth, points[i + 3] ?? 1);
-          g.fillRect(x, y, 1.5, 1.5);
+          g.fillRect(x, y, dotSize, dotSize);
         }
       }
     });
@@ -388,6 +405,10 @@ export function createGroupScene(
     }
     from = held;
     glide = gliding && !still ? 0 : 1;
+    for (const star of stars) {
+      star.labelW = star.label.offsetWidth;
+      star.labelH = star.label.offsetHeight;
+    }
     layout();
     // A resized canvas is empty; without this it would flash while the pane is dragged.
     if (still || frameId !== 0) {
@@ -445,8 +466,8 @@ export function createGroupScene(
       if (star.node.state === "quiet" && f < 0.93) {
         continue;
       }
-      const w = star.label.offsetWidth;
-      const h = star.label.offsetHeight;
+      const w = star.labelW;
+      const h = star.labelH;
       // Names point away from the middle of the dome.
       const right = [18, -h / 2] as const;
       const left = [-w - 18, -h / 2] as const;
@@ -524,8 +545,10 @@ export function createGroupScene(
   /** The beam is an arc from the horizon to the top, with light falling off behind it. */
   function drawBeam(): void {
     const front = Math.sin(sweep) * 0.5 + 0.5;
+    const baseAlpha = 0.06 + 0.08 * palette.ink;
+    const frontAlpha = 0.34 + 0.1 * palette.ink;
     for (let layer = 0; layer < 9; layer += 1) {
-      g.strokeStyle = fade(palette.lit, (0.06 + 0.34 * front) * (1 - layer / 9) ** 2 * reveal);
+      g.strokeStyle = fade(palette.lit, (baseAlpha + frontAlpha * front) * (1 - layer / 9) ** 2 * reveal);
       g.lineWidth = layer === 0 ? 1.6 : 3;
       g.beginPath();
       for (let i = 0; i <= 28; i += 1) {
@@ -553,8 +576,8 @@ export function createGroupScene(
         g.fillRect(
           x + star.at[0],
           y + star.at[1] + 3,
-          star.label.offsetWidth,
-          star.label.offsetHeight - 6,
+          star.labelW,
+          star.labelH - 6,
         );
       }
     }
@@ -571,7 +594,7 @@ export function createGroupScene(
     const [x, y, f] = locate(star);
     // The far side of the dome is seen through its near side.
     const depth = Math.max(0, Math.min(1, (f - 0.84) / 0.18));
-    g.globalAlpha = 0.28 + 0.72 * depth;
+    g.globalAlpha = 0.28 + 0.2 * palette.ink + (0.72 - 0.2 * palette.ink) * depth;
 
     if (loud && !running) {
       const pulse = still ? 0.35 : (time * 0.4 + star.azimuth) % 1;
@@ -589,15 +612,21 @@ export function createGroupScene(
     g.beginPath();
     g.arc(x, y, halo, 0, TAU);
     g.fill();
+    const radius = ((loud ? 5 : 2.9 + 0.45 * palette.ink + 0.9 * star.lit) + 1.6 * star.glow) * f;
     g.fillStyle = fade(colour, reveal * (loud ? 1 : 0.8 + 0.2 * star.lit));
     g.beginPath();
-    g.arc(x, y, ((loud ? 5 : 2.9 + 0.9 * star.lit) + 1.6 * star.glow) * f, 0, TAU);
+    g.arc(x, y, radius, 0, TAU);
     g.fill();
+    if (palette.ink > 0) {
+      g.strokeStyle = fade(palette.bg, 0.9 * reveal);
+      g.lineWidth = 1.5 * f;
+      g.stroke();
+    }
 
     const offset =
       star.offset ??
       (star === hovered
-        ? ([x > width - 200 ? -star.label.offsetWidth - 18 : 18, -star.label.offsetHeight / 2] as const)
+        ? ([x > width - 200 ? -star.labelW - 18 : 18, -star.labelH / 2] as const)
         : null);
     g.globalAlpha = 1;
     const follow = still ? 1 : 1 - Math.exp(-step * 12);
@@ -605,7 +634,7 @@ export function createGroupScene(
       // An invisible name starts at its place; a visible one walks there.
       const [ax, ay] = star.shown < 0.05 ? offset : star.at;
       star.at = [ax + (offset[0] - ax) * follow, ay + (offset[1] - ay) * follow];
-      star.label.style.textAlign = offset[0] < -star.label.offsetWidth ? "right" : "left";
+      star.label.style.textAlign = offset[0] < -star.labelW ? "right" : "left";
     }
     star.shown += ((offset === null ? 0 : 1) - star.shown) * follow;
     star.label.style.transform = `translate(${x + star.at[0]}px, ${y + star.at[1]}px)`;
@@ -639,13 +668,13 @@ export function createGroupScene(
     let nearest = 22;
     for (const star of stars) {
       const [x, y] = locate(star);
-      const { offset, label } = star;
+      const { offset } = star;
       const onLabel =
         offset !== null &&
         px >= x + offset[0] &&
-        px <= x + offset[0] + label.offsetWidth &&
+        px <= x + offset[0] + star.labelW &&
         py >= y + offset[1] &&
-        py <= y + offset[1] + label.offsetHeight;
+        py <= y + offset[1] + star.labelH;
       const distance = onLabel ? 1 : Math.hypot(px - x, py - y);
       if (distance < nearest) {
         nearest = distance;
@@ -780,7 +809,7 @@ export function createGroupScene(
         label.append(name, note);
         labels.append(label);
         const place = places[index] ?? { elevation: 0.5, azimuth: Math.PI / 2 };
-        return { node, ...place, label, offset: null, at: [0, 0], shown: 0, lit: 0, glow: 0 };
+        return { node, ...place, label, labelW: 0, labelH: 0, offset: null, at: [0, 0], shown: 0, lit: 0, glow: 0 };
       });
       resize();
       schedule();

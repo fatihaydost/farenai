@@ -122,7 +122,7 @@ let introPlayed = false;
 const VERTEX = `#version 300 es
 in vec3 a;
 uniform vec2 view, centre;
-uniform float size, sweep, time, dpr, reveal, dist, turn;
+uniform float size, sweep, time, dpr, reveal, dist, turn, ink;
 uniform vec4 cam;
 uniform vec3 hills[${MAX_HILLS}];
 uniform vec3 base, lit, echo;
@@ -147,12 +147,22 @@ void main() {
   vec2 p = centre + vec2(s.x, -s.y) * f * size;
   gl_Position = vec4(p.x / view.x * 2. - 1., 1. - p.y / view.y * 2., 0, 1);
   bool ring = a.z > .5;
-  strength = min(1., (ring ? .62 : .24) + .36 * tail + .16 * front + .5 * red)
+  strength = min(1., (ring ? mix(.62, .88, ink) : mix(.24, .56, ink)) + .36 * tail + .20 * front + .5 * red)
     * smoothstep(r - .25, r, reveal * 1.3)
-    * mix(.55, 1.25, smoothstep(.70, 1.55, f));
-  gl_PointSize = ((ring ? 2.3 : 1.75) + 1.05 * tail + .6 * front + 1.3 * red) * f * dpr * max(.62, size / 520.);
+    * mix(mix(.55, .74, ink), 1.25, smoothstep(.70, 1.55, f));
+  gl_PointSize = ((ring ? mix(2.3, 2.8, ink) : mix(1.75, 2.2, ink)) + 1.05 * tail + .6 * front + 1.3 * red) * f * dpr * max(.62, size / 520.);
   tone = mix(mix(base, lit, clamp(tail + front, 0., 1.)), echo, red);
 }`;
+
+function isLightHex(hex: string): boolean {
+  if (!/^#[0-9a-f]{6}$/i.test(hex)) {
+    return false;
+  }
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  return r * 0.299 + g * 0.587 + b * 0.114 > 135;
+}
 
 const FRAGMENT = `#version 300 es
 precision mediump float;
@@ -171,6 +181,8 @@ interface Body {
   readonly x: number;
   readonly z: number;
   readonly label: HTMLElement | null;
+  labelW: number;
+  labelH: number;
   lit: number;
   lift: number;
   top: number;
@@ -193,6 +205,8 @@ interface Ring {
   /** Half the size of the name with its margin; 0 while there is no room for it. */
   half: readonly [number, number];
   readonly label: HTMLElement;
+  labelW: number;
+  labelH: number;
 }
 
 /** The seat of the disc; its height follows from the tilt. */
@@ -202,6 +216,8 @@ interface Place {
 }
 
 interface Palette {
+  readonly bg: string;
+  readonly ink: number;
   readonly dot: string;
   readonly lit: string;
   readonly echo: string;
@@ -351,7 +367,10 @@ export function createRadarScene(
       g.fillStyle = styles.getPropertyValue(name).trim();
       return String(g.fillStyle);
     };
+    const bg = read("--stage-bg");
     return {
+      bg,
+      ink: isLightHex(bg) ? (strip ? 0.65 : 1) : 0,
       dot: read("--stage-dot"),
       lit: read("--stage-dot-lit"),
       echo: read("--stage-echo"),
@@ -448,7 +467,8 @@ export function createRadarScene(
     const u = {
       view: at("view"), centre: at("centre"), size: at("size"), sweep: at("sweep"),
       time: at("time"), dpr: at("dpr"), reveal: at("reveal"), dist: at("dist"), turn: at("turn"),
-      cam: at("cam"), hills: at("hills[0]"), base: at("base"), lit: at("lit"), echo: at("echo"),
+      ink: at("ink"), cam: at("cam"), hills: at("hills[0]"), base: at("base"), lit: at("lit"),
+      echo: at("echo"),
     };
     const channels = (hex: string): [number, number, number] => [
       parseInt(hex.slice(1, 3), 16) / 255,
@@ -475,6 +495,7 @@ export function createRadarScene(
       },
       resize() {},
       palette() {
+        gl.uniform1f(u.ink, palette.ink);
         gl.uniform3fv(u.base, channels(palette.dot));
         gl.uniform3fv(u.lit, channels(palette.lit));
         gl.uniform3fv(u.echo, channels(palette.echo));
@@ -491,20 +512,34 @@ export function createRadarScene(
     const points = discPoints();
     let stale = true;
     return {
-      draw() {
-        if (!stale || pen === null || camera < 1) {
+      draw(_hills, _sweep, _time, currentReveal) {
+        if ((!stale && camera >= 1 && currentReveal >= 1) || pen === null) {
           return;
         }
-        stale = false;
+        stale = camera < 1 || currentReveal < 1;
         pen.setTransform(dpr, 0, 0, dpr, 0, 0);
         pen.clearRect(0, 0, width, height);
         pen.fillStyle = palette.dot;
+        const reach = currentReveal * 1.3;
         for (let i = 0; i < points.length; i += 3) {
+          const r = points[i] ?? 0;
+          if (r > reach) {
+            continue;
+          }
           const ring = (points[i + 2] ?? 0) > 0.5;
-          const [x, y, f] = project(points[i] ?? 0, points[i + 1] ?? 0, 0);
-          pen.globalAlpha = Math.min(1, (ring ? 0.62 : 0.3) * Math.min(1.25, f));
+          const [x, y, f] = project(r, points[i + 1] ?? 0, 0);
+          pen.globalAlpha = Math.min(
+            1,
+            (ring ? 0.62 + 0.24 * palette.ink : 0.3 + 0.25 * palette.ink) * Math.min(1.25, f),
+          );
           pen.beginPath();
-          pen.arc(x, y, (ring ? 1.15 : 0.9) * f * (size / 520), 0, TAU);
+          pen.arc(
+            x,
+            y,
+            (ring ? 1.15 + 0.25 * palette.ink : 0.9 + 0.2 * palette.ink) * f * (size / 520),
+            0,
+            TAU,
+          );
           pen.fill();
         }
         pen.globalAlpha = 1;
@@ -558,12 +593,24 @@ export function createRadarScene(
     return pane === undefined ? areas : [...areas, paneArea(stage, pane)];
   }
 
+  function measureLabels(): void {
+    for (const ring of rings) {
+      ring.labelW = ring.label.offsetWidth;
+      ring.labelH = ring.label.offsetHeight;
+    }
+    for (const body of bodies) {
+      body.labelW = body.label?.offsetWidth ?? 0;
+      body.labelH = body.label?.offsetHeight ?? 0;
+    }
+  }
+
   function resize(gliding = false): void {
     const nextW = stage.clientWidth;
     const nextH = stage.clientHeight;
     if (nextW < 40 || nextH < 40) {
       return;
     }
+    measureLabels();
     const held = seat();
     width = Math.max(1, nextW);
     height = Math.max(1, nextH);
@@ -653,8 +700,8 @@ export function createRadarScene(
   function placeRings(points: readonly Point[]): readonly Box[] {
     const taken: Box[] = [];
     for (const ring of rings) {
-      const w = ring.label.offsetWidth / 2 + 7;
-      const h = ring.label.offsetHeight / 2 + 1;
+      const w = ring.labelW / 2 + 7;
+      const h = ring.labelH / 2 + 1;
       let best: { readonly cost: number; readonly box: Box; readonly off: number } | null = null;
       for (let off = 0; off <= 60; off += 4) {
         for (const side of off === 0 ? [1] : [1, -1]) {
@@ -727,8 +774,8 @@ export function createRadarScene(
             key: body.mark.key,
             x,
             base,
-            width: (body.label?.offsetWidth ?? 0) + 12,
-            height: (body.label?.offsetHeight ?? 0) + 8,
+            width: body.labelW + 12,
+            height: body.labelH + 8,
             topAt: (lift) => project(body.r, body.angle, h + lift)[1],
           };
         }),
@@ -773,8 +820,13 @@ export function createRadarScene(
   }
 
   function setShort(body: Body, short: boolean): void {
+    if (body.short === short) {
+      return;
+    }
     body.short = short;
     body.label?.classList.toggle("is-short", short);
+    body.labelW = body.label?.offsetWidth ?? 0;
+    body.labelH = body.label?.offsetHeight ?? 0;
   }
 
   function makeLabel(mark: RadarMark, text: RadarSceneText): HTMLElement {
@@ -865,8 +917,8 @@ export function createRadarScene(
   }
 
   function drawRings(follow: number): void {
-    g.strokeStyle = fade(palette.lit, 0.34 * reveal);
-    g.lineWidth = 1;
+    g.strokeStyle = fade(palette.lit, (0.34 + 0.28 * palette.ink) * reveal);
+    g.lineWidth = 1 + 0.25 * palette.ink;
     for (const ring of rings) {
       const { r, half, label } = ring;
       ring.offNow = still ? ring.off : ring.offNow + (ring.off - ring.offNow) * follow;
@@ -915,7 +967,7 @@ export function createRadarScene(
     for (let layer = 0; layer < 10; layer += 1) {
       const low = project(1.045, sweep, 0.016 * layer);
       const high = project(1.045, sweep, 0.016 * (layer + 1));
-      const alpha = 0.16 * (1 - layer / 10) ** 2 * reveal;
+      const alpha = (0.16 + 0.1 * palette.ink) * (1 - layer / 10) ** 2 * reveal;
       const light = g.createLinearGradient(centre[0], centre[1], rim[0], rim[1]);
       light.addColorStop(0, fade(palette.lit, 0));
       light.addColorStop(0.75, fade(palette.lit, alpha));
@@ -927,7 +979,7 @@ export function createRadarScene(
       g.lineTo(high[0], high[1]);
       g.fill();
     }
-    g.strokeStyle = fade(palette.lit, 0.5 * reveal);
+    g.strokeStyle = fade(palette.lit, (0.5 + 0.28 * palette.ink) * reveal);
     g.lineWidth = 1.4;
     g.beginPath();
     g.moveTo(centre[0], centre[1]);
@@ -959,11 +1011,17 @@ export function createRadarScene(
     body.now.flip += ((body.flip ? 1 : 0) - body.now.flip) * follow;
     body.now.shown += ((body.hidden ? 0 : 1) - body.now.shown) * follow;
     if (body.mark.kind === null) {
-      g.globalAlpha = Math.min(1, body.strength + 0.35 * body.lit) * reveal * back;
+      const baseStrength = Math.max(body.strength, 0.42 + 0.26 * palette.ink);
+      g.globalAlpha = Math.min(1, baseStrength + 0.35 * body.lit) * reveal * back;
       g.fillStyle = palette.text;
       g.beginPath();
-      g.arc(x, y, (3.1 + 0.9 * body.lit) * f, 0, TAU);
+      g.arc(x, y, (3.1 + 0.35 * palette.ink + 0.9 * body.lit) * f, 0, TAU);
       g.fill();
+      if (!strip && palette.ink > 0) {
+        g.strokeStyle = fade(palette.bg, 0.9 * reveal);
+        g.lineWidth = 1.5 * f;
+        g.stroke();
+      }
       g.globalAlpha = 1;
       if (body.label !== null) {
         body.lift = still ? 1 : body.lift + (reveal - body.lift) * (1 - Math.exp(-step * 5));
@@ -1009,8 +1067,8 @@ export function createRadarScene(
       }
       const [x] = project(body.r, body.angle, 0);
       const top = project(body.r, body.angle, groundAt(body) + body.now.top * body.lift)[1];
-      const w = body.label.offsetWidth;
-      g.fillRect(x - w * body.now.flip, top + 2, w, body.label.offsetHeight - 6);
+      const w = body.labelW;
+      g.fillRect(x - w * body.now.flip, top + 2, w, body.labelH - 6);
     }
     g.shadowBlur = 6 * dpr;
     for (const { r, offNow, half } of rings) {
@@ -1035,7 +1093,7 @@ export function createRadarScene(
     g.moveTo(x, y);
     g.lineTo(x, topY);
     g.stroke();
-    const left = x - body.label.offsetWidth * body.now.flip;
+    const left = x - body.labelW * body.now.flip;
     body.label.style.transform = `translate(${left}px, ${topY}px)`;
     // The name arrives with the last part of the pole's rise.
     const risen = Math.max(0, Math.min(1, (body.lift - 0.6) / 0.3));
@@ -1233,7 +1291,7 @@ export function createRadarScene(
         label.className = "stage-ring";
         label.textContent = band.label;
         labels.append(label);
-        return { r: edges[index] ?? OUTER, label, off: 0, offNow: 0, half: [0, 0] };
+        return { r: edges[index] ?? OUTER, label, labelW: 0, labelH: 0, off: 0, offNow: 0, half: [0, 0] };
       });
       const places = bands.flatMap((band, index) =>
         Array.from({ length: band.count }, (_, i) => {
@@ -1274,6 +1332,8 @@ export function createRadarScene(
           x: r * Math.cos(angle),
           z: r * Math.sin(angle),
           label: wantsLabel ? makeLabel(mark, text) : null,
+          labelW: 0,
+          labelH: 0,
           lit: 0,
           lift: 0,
           top: 0.14,

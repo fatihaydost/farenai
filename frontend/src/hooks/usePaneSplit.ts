@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
 
 export const SPLIT_STORAGE_KEY = "faren.split";
 /** Share of the room the list takes until somebody drags the line. */
@@ -41,6 +41,8 @@ export function usePaneSplit(rootRef: RefObject<HTMLElement | null>) {
   const [share, setShare] = useState(readShare);
   const [isDragging, setIsDragging] = useState(false);
   const shareRef = useRef(share);
+  const draggingRef = useRef(false);
+  const activePointerIdRef = useRef<number | null>(null);
   /** Distance between the pointer and the line, so the line does not jump when it is grabbed. */
   const gripRef = useRef(0);
   shareRef.current = share;
@@ -64,11 +66,47 @@ export function usePaneSplit(rootRef: RefObject<HTMLElement | null>) {
     [rootRef],
   );
 
-  const stop = (): void => {
-    if (isDragging) {
+  const finishDrag = useCallback((): void => {
+    if (!draggingRef.current && activePointerIdRef.current === null) {
+      return;
+    }
+    activePointerIdRef.current = null;
+    if (draggingRef.current) {
+      draggingRef.current = false;
       setIsDragging(false);
       storeShare(shareRef.current);
     }
+  }, []);
+
+  useEffect(() => {
+    if (!isDragging) {
+      return;
+    }
+    const onVisibilityChange = (): void => {
+      if (document.visibilityState === "hidden") {
+        finishDrag();
+      }
+    };
+    window.addEventListener("blur", finishDrag);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.removeEventListener("blur", finishDrag);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [isDragging, finishDrag]);
+
+  const releaseForPointer = (event: PointerEvent<HTMLElement>): void => {
+    if (activePointerIdRef.current !== null && event.pointerId !== activePointerIdRef.current) {
+      return;
+    }
+    try {
+      if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+    } catch {
+      // Capture may already have been released by the browser.
+    }
+    finishDrag();
   };
 
   return {
@@ -81,27 +119,53 @@ export function usePaneSplit(rootRef: RefObject<HTMLElement | null>) {
       "aria-valuemax": 90,
       "aria-valuenow": Math.round(share),
       onPointerDown: (event: PointerEvent<HTMLElement>): void => {
-        if (event.button !== 0) {
+        if (event.button !== 0 || activePointerIdRef.current !== null) {
           return;
         }
         const line = event.currentTarget.getBoundingClientRect();
         gripRef.current = event.clientX - (line.left + line.width / 2);
-        event.currentTarget.setPointerCapture?.(event.pointerId);
+        activePointerIdRef.current = event.pointerId;
+        draggingRef.current = true;
+        try {
+          event.currentTarget.setPointerCapture?.(event.pointerId);
+        } catch {
+          // Synthetic events in tests may not support pointer capture.
+        }
         setIsDragging(true);
       },
       onPointerMove: (event: PointerEvent<HTMLElement>): void => {
+        if (!draggingRef.current || event.pointerId !== activePointerIdRef.current) {
+          return;
+        }
         const root = rootRef.current?.getBoundingClientRect();
-        if (isDragging && root !== undefined && root.width > 0) {
+        if (root !== undefined && root.width > 0) {
           move(((event.clientX - gripRef.current - root.left) / root.width) * 100);
         }
       },
-      onPointerUp: stop,
-      onPointerCancel: stop,
+      onPointerUp: releaseForPointer,
+      onPointerCancel: releaseForPointer,
+      onLostPointerCapture: (event: PointerEvent<HTMLElement>): void => {
+        if (activePointerIdRef.current === null || event.pointerId === activePointerIdRef.current) {
+          finishDrag();
+        }
+      },
       onDoubleClick: (): void => {
         move(USUAL);
         storeShare(USUAL);
       },
       onKeyDown: (event: KeyboardEvent<HTMLElement>): void => {
+        if (event.key === "Home") {
+          event.preventDefault();
+          move(10);
+          storeShare(shareRef.current);
+          return;
+        }
+        if (event.key === "End") {
+          event.preventDefault();
+          move(90);
+          storeShare(shareRef.current);
+          return;
+        }
         const step = event.key === "ArrowRight" ? STEP : event.key === "ArrowLeft" ? -STEP : 0;
         if (step !== 0) {
           event.preventDefault();

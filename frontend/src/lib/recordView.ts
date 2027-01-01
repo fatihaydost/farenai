@@ -4,6 +4,7 @@ import { getActiveLocale, tx, type Locale } from "../i18n";
 import {
   areTimestampsSameRun,
   compareTimestampsDesc,
+  foldForSearch,
   formatFieldValue,
   isSafeHttpUrl,
   parseUtcTimestampParts,
@@ -193,11 +194,9 @@ function isNonNegativeSafeInt(value: unknown): value is number {
 
 function normalizeSearch(
   text: string,
-  locale: Locale = getActiveLocale(),
+  _locale: Locale = getActiveLocale(),
 ): string {
-  return text
-    .normalize("NFC")
-    .toLocaleLowerCase(locale === "en" ? "en-US" : "tr-TR");
+  return foldForSearch(text);
 }
 
 function isKeyDriftErrorMessage(message: string | null | undefined): boolean {

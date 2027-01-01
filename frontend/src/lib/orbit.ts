@@ -163,10 +163,45 @@ export function createOrbit(stage: HTMLElement, options: OrbitOptions): Orbit {
     changeNow();
   };
 
+  const cancelGesture = (): void => {
+    if (pointer === null && !dragging) {
+      return;
+    }
+    const held = pointer;
+    pointer = null;
+    const wasDragging = dragging;
+    dragging = false;
+    samples = [];
+    stage.classList.remove("is-dragging");
+    if (held !== null) {
+      try {
+        if (stage.hasPointerCapture?.(held)) {
+          stage.releasePointerCapture(held);
+        }
+      } catch {
+        // Capture may already have been released by the browser.
+      }
+    }
+    if (wasDragging) {
+      if (options.isCalm()) {
+        pitch = clamp(pitch);
+      }
+      changeNow();
+    }
+  };
+
+  const handleLostCapture = (event: PointerEvent): void => {
+    if (event.pointerId === pointer) {
+      cancelGesture();
+    }
+  };
+
   stage.addEventListener("pointerdown", handleDown);
   stage.addEventListener("pointermove", handleMove);
   stage.addEventListener("pointerup", handleEnd);
   stage.addEventListener("pointercancel", handleEnd);
+  stage.addEventListener("lostpointercapture", handleLostCapture);
+  window.addEventListener("blur", cancelGesture);
 
   return {
     get yaw() {
@@ -238,11 +273,13 @@ export function createOrbit(stage: HTMLElement, options: OrbitOptions): Orbit {
       changeNow();
     },
     destroy() {
-      stage.classList.remove("is-dragging");
+      cancelGesture();
       stage.removeEventListener("pointerdown", handleDown);
       stage.removeEventListener("pointermove", handleMove);
       stage.removeEventListener("pointerup", handleEnd);
       stage.removeEventListener("pointercancel", handleEnd);
+      stage.removeEventListener("lostpointercapture", handleLostCapture);
+      window.removeEventListener("blur", cancelGesture);
     },
   };
 }

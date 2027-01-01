@@ -90,7 +90,7 @@ body {
 .sidebar .brand {
   min-height: 40px;
   margin-bottom: 8px;
-  padding: 0 2px 0 8px;
+  padding: 0 0 0 8px;
 }
 
 .sidebar .brand img {
@@ -147,8 +147,14 @@ body {
   font-weight: 400;
 }
 
-.sidebar .nav-item--primary {
+.sidebar .nav-item--primary,
+.sidebar .nav-item--foot {
   gap: 12px;
+}
+
+.sidebar .nav-item:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 
 .sidebar .nav-item--primary > .i,
@@ -175,6 +181,34 @@ body {
   color: var(--nav-pill-icon);
 }
 
+.sidebar .nav-new {
+  margin-bottom: 8px;
+  background-color: var(--cta-subtle-bg);
+  color: var(--cta-subtle-text);
+  box-shadow: inset 0 0 0 1px var(--cta-subtle-border);
+  font-weight: 500;
+}
+
+.sidebar .nav-new > .i {
+  color: var(--cta-subtle-icon);
+}
+
+.sidebar .nav-new:hover {
+  background-color: var(--cta-subtle-hover);
+}
+
+.sidebar .nav-new[aria-current="page"],
+.sidebar .nav-new.is-active {
+  background-color: var(--primary);
+  color: var(--on-primary);
+  box-shadow: none;
+}
+
+.sidebar .nav-new[aria-current="page"] > .i,
+.sidebar .nav-new.is-active > .i {
+  color: var(--on-primary);
+}
+
 .sidebar .nav-head {
   min-height: 30px;
   margin-top: 16px;
@@ -187,13 +221,18 @@ body {
 
 .sidebar .nav-add {
   min-height: 28px;
-  padding: 0 8px;
+  padding: 0 10px;
   color: var(--muted);
   font-size: var(--fs-xs);
 }
 
+.sidebar .nav-add .i {
+  color: var(--primary);
+}
+
 .sidebar .nav-add:hover {
-  color: var(--text);
+  background-color: var(--cta-subtle-bg);
+  color: var(--cta-subtle-text);
 }
 
 /* A group's name heads its sources; the arrow after it folds them. */
@@ -203,7 +242,7 @@ body {
 
 .sidebar .nav-item.nav-item--radar {
   min-height: 30px;
-  padding-left: 28px;
+  padding-left: 38px;
 }
 
 .sidebar .nav-item.nav-item--radar:not([aria-current="page"]) > .nm {
@@ -213,7 +252,7 @@ body {
 
 .sidebar .nav-toggle {
   top: 1px;
-  left: 2px;
+  left: 4px;
 }
 
 .sidebar .nav-toggle .i {
@@ -227,7 +266,7 @@ body {
 }
 
 .sidebar .nav-members .nav-item {
-  padding-left: 28px;
+  padding-left: 38px;
 }
 
 .sidebar .sidebar-foot {
@@ -276,8 +315,20 @@ body {
   background-color: transparent;
 }
 
+.crumb > span {
+  flex-shrink: 0;
+}
+
+.crumb b {
+  min-width: 0;
+}
+
 .topbar > .icon-button {
   animation: faren-fade-scale 150ms var(--ease-out);
+}
+
+.live[data-status="connected"] i {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 20%, transparent);
 }
 
 @media (min-width: 1160px) {
@@ -297,7 +348,7 @@ body {
   grid-template-rows: minmax(0, 1fr);
   place-items: center;
   padding: 24px;
-  background-color: rgb(0 0 0 / 0.5);
+  background-color: var(--drawer-backdrop);
   animation: scrim-in 140ms ease-out;
 }
 
@@ -311,7 +362,7 @@ body {
   border: 1px solid var(--border);
   border-radius: 14px;
   background-color: var(--bg);
-  box-shadow: 0 24px 64px rgb(0 0 0 / 0.4);
+  box-shadow: var(--dialog-shadow);
   animation: dialog-in 200ms var(--ease-out);
 }
 
@@ -468,11 +519,20 @@ body {
   background-color: var(--row-hover);
 }
 
+.settings-nav-item:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
 .settings-nav-item[aria-selected="true"] {
   background-color: var(--nav-pill-bg);
   color: var(--nav-pill-text);
   box-shadow: var(--nav-pill-shadow);
   font-weight: 500;
+}
+
+.settings-nav-item[aria-selected="true"] .i {
+  color: var(--nav-pill-icon);
 }
 
 /* The second block: how FarenAI thinks and what it may reach. */
@@ -553,6 +613,12 @@ body {
   min-width: 0;
 }
 
+.set-name {
+  display: block;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
 .set-text p,
 .set-empty,
 .set-note {
@@ -560,6 +626,13 @@ body {
   color: var(--muted);
   font-size: var(--fs-sm);
   line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.settings-main .xray-spec-item-badges strong,
+.settings-main .xray-helper-text code {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .set-empty {
@@ -603,7 +676,9 @@ body {
   width: 34px;
   height: 34px;
   border-radius: 9px;
-  background-color: var(--surface-alt);
+  background-color: var(--cta-subtle-bg);
+  color: var(--primary);
+  box-shadow: inset 0 0 0 1px var(--cta-subtle-border);
   font-size: var(--fs-md);
   font-weight: 600;
 }
@@ -641,6 +716,11 @@ body {
   transition: background-color 140ms ease;
 }
 
+.switch-toggle:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 /* A finger needs more room than the switch shows. */
 .switch-toggle::before {
   content: "";
@@ -656,16 +736,17 @@ body {
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background-color: #ffffff;
+  background-color: var(--bi-neutral-50);
   transition: transform 160ms var(--ease-out);
 }
 
 .switch-toggle[aria-checked="true"] {
-  background-color: var(--bi-primary-600);
+  background-color: var(--primary);
 }
 
 .switch-toggle[aria-checked="true"]::after {
   transform: translateX(16px);
+  background-color: var(--on-primary);
 }
 
 /* ---- Model picker ---- */
@@ -715,6 +796,7 @@ body {
   right: 0;
   z-index: 10;
   width: 400px;
+  max-width: min(400px, calc(100vw - 32px));
   scroll-margin: 12px;
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -901,6 +983,12 @@ body {
   background-color: var(--surface);
   color: var(--text);
   font: 400 var(--fs-md) var(--font-sans);
+}
+
+.field input[aria-invalid="true"],
+.settings-main .xray-input[aria-invalid="true"],
+.settings-main .mcp-args-textarea[aria-invalid="true"] {
+  border-color: var(--danger);
 }
 
 .field p {

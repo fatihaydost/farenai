@@ -191,7 +191,10 @@ export function ProviderDialog({ provider, presets, taken, onClose, onSaved }: P
               <label htmlFor={`${id}-url`}>{tx("Adres", "Address")}</label>
               <input
                 id={`${id}-url`}
+                name="provider-url"
                 type="url"
+                aria-invalid={error !== null ? true : undefined}
+                aria-describedby={error !== null ? `${id}-error` : undefined}
                 value={address}
                 placeholder={usualAddress ?? tx("Sonu genellikle /v1 olur", "Usually ends in /v1")}
                 onChange={(event) => {
@@ -213,10 +216,13 @@ export function ProviderDialog({ provider, presets, taken, onClose, onSaved }: P
               </label>
               <input
                 id={`${id}-key`}
+                name="provider-api-key"
                 data-autofocus={provider !== null ? "" : undefined}
                 type="password"
                 autoComplete="off"
                 spellCheck={false}
+                aria-invalid={!hasAddress && error !== null ? true : undefined}
+                aria-describedby={!hasAddress && error !== null ? `${id}-error` : `${id}-key-hint`}
                 value={key}
                 placeholder={provider !== null && provider.key_source !== "none" ? tx("Boş bırakırsanız kayıtlı anahtar kalır", "Leave empty to keep the saved key") : ""}
                 onChange={(event) => {
@@ -224,7 +230,7 @@ export function ProviderDialog({ provider, presets, taken, onClose, onSaved }: P
                   forget();
                 }}
               />
-              <p>
+              <p id={`${id}-key-hint`}>
                 {tx("Bu bilgisayarda şifreli saklanır ve bir daha gösterilmez.", "Stored encrypted on this computer and never shown again.")}{" "}
                 {keyUrl !== null ? (
                   <a href={keyUrl} target="_blank" rel="noopener noreferrer">
@@ -238,7 +244,7 @@ export function ProviderDialog({ provider, presets, taken, onClose, onSaved }: P
           <Reveal kind="more" label={tx("Gelişmiş", "Advanced")}>
             <div className="field">
               <label htmlFor={`${id}-name`}>{tx("Listede görünecek ad", "Name in the list")}</label>
-              <input id={`${id}-name`} type="text" maxLength={80} value={name} placeholder={info?.name} onChange={(event) => setName(event.target.value)} />
+              <input id={`${id}-name`} name="provider-name" type="text" maxLength={80} value={name} placeholder={info?.name} onChange={(event) => setName(event.target.value)} />
             </div>
           </Reveal>
 
@@ -251,7 +257,7 @@ export function ProviderDialog({ provider, presets, taken, onClose, onSaved }: P
               </div>
             </div>
           ) : null}
-          {error !== null ? <p className="form-error" role="alert">{error}</p> : null}
+          {error !== null ? <p id={`${id}-error`} className="form-error" role="alert">{error}</p> : null}
 
           <footer className="dialog-foot">
             <button type="button" className="btn quiet" onClick={onClose}>{tx("Vazgeç", "Cancel")}</button>

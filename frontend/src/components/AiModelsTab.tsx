@@ -237,6 +237,9 @@ export function AiModelsTab() {
   const explorerModel = roles.find((r) => r.role === "explorer")?.targets[0]?.model;
 
   const check = (provider: ProviderDTO): void => {
+    if (checks[provider.provider_id] === "busy") {
+      return;
+    }
     setChecks((all) => ({ ...all, [provider.provider_id]: "busy" }));
     checkProvider({
       preset: provider.preset,
@@ -279,7 +282,7 @@ export function AiModelsTab() {
       <section aria-labelledby={`${id}-providers`}>
         <div className="set-head">
           <h3 id={`${id}-providers`}>{tx("Sağlayıcılar", "Providers")}</h3>
-          <button type="button" className="btn quiet" data-action="add-provider" onClick={() => setDialog("new")}>
+          <button type="button" className="btn quiet" data-action="add-provider" disabled={busy} onClick={() => setDialog("new")}>
             <PlusIcon />
             <span>{tx("Sağlayıcı ekle", "Add provider")}</span>
           </button>
@@ -313,10 +316,10 @@ export function AiModelsTab() {
               <div className="set-actions">
                 {isConfirming ? (
                   <>
-                    <button type="button" className="btn quiet radar-btn-danger" onClick={() => remove(provider)}>
+                    <button type="button" className="btn quiet radar-btn-danger" disabled={busy} onClick={() => remove(provider)}>
                       {tx("Kaldır", "Remove")}
                     </button>
-                    <button type="button" className="btn quiet" onClick={() => setConfirming(null)}>
+                    <button type="button" className="btn quiet" disabled={busy} onClick={() => setConfirming(null)}>
                       {tx("Vazgeç", "Cancel")}
                     </button>
                   </>

@@ -91,6 +91,7 @@ function SignInScreen({ onSignedIn }: { readonly onSignedIn: () => void }) {
           <label htmlFor="sign-in-password">{tx("Parola", "Password")}</label>
           <input
             id="sign-in-password"
+            name="password"
             type="password"
             autoComplete="current-password"
             autoFocus

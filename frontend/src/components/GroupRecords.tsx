@@ -137,6 +137,7 @@ export function GroupRecords({ sources, findings, onSelectSource, now }: GroupRe
           </div>
         ) : (
           <select
+            name="group-source-filter"
             className="group-select"
             aria-label={tx("Kaynağa göre süz", "Filter by source")}
             value={only?.source_id ?? ""}

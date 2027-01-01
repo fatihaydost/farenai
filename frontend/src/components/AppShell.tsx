@@ -418,7 +418,9 @@ export function AppShell({
           {search !== null ? (
             <input
               autoFocus
+              name="sidebar-source-search"
               type="search"
+              autoComplete="off"
               className="sidebar-search"
               aria-label={tx("Kaynak ara", "Search sources")}
               placeholder={tx("Kaynak ara", "Search sources")}

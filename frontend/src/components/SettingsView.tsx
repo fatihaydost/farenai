@@ -25,7 +25,7 @@ import { useBackToClose } from "../hooks/useBackToClose";
 import { useIsPhone } from "../hooks/useIsPhone";
 import { useDialogFocus } from "../hooks/useDialogFocus";
 import { useLocale, type Locale } from "../i18n";
-import { formatCount, formatTimestampTr } from "../lib/format";
+import { foldForSearch, formatCount, formatTimestampTr } from "../lib/format";
 import { formatSettingsErrorMessage } from "../lib/recordView";
 import { AiModelsTab } from "./AiModelsTab";
 import {
@@ -117,6 +117,7 @@ export function SettingsView({
   const secretKindId = useId();
   const secretDomainsId = useId();
   const secretValueId = useId();
+  const secretErrorId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   useDialogFocus(rootRef, onClose);
   const [search, setSearch] = useState("");
@@ -134,6 +135,12 @@ export function SettingsView({
   const [secrets, setSecrets] = useState<readonly SecretMetadataDTO[]>([]);
   const [secretsLoading, setSecretsLoading] = useState(false);
   const [secretsError, setSecretsError] = useState<string | null>(null);
+  const [secretInvalid, setSecretInvalid] = useState<{
+    readonly name?: boolean;
+    readonly domains?: boolean;
+    readonly value?: boolean;
+    readonly rotate?: boolean;
+  } | null>(null);
   const [secretsNotice, setSecretsNotice] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
   const [newKind, setNewKind] = useState<SecretKind>("header");
@@ -156,6 +163,8 @@ export function SettingsView({
 
   const [workspaceUsage, setWorkspaceUsage] =
     useState<WorkspaceUsageResponse | null>(null);
+  const [usageLoading, setUsageLoading] = useState(true);
+  const [usageError, setUsageError] = useState(false);
 
   const loadSecrets = useCallback((signal?: AbortSignal): void => {
     setSecretsLoading(true);
@@ -180,20 +189,30 @@ export function SettingsView({
       });
   }, []);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    loadSecrets(controller.signal);
-    fetchWorkspaceUsage(controller.signal)
+  const loadUsage = useCallback((signal?: AbortSignal): void => {
+    setUsageLoading(true);
+    setUsageError(false);
+    fetchWorkspaceUsage(signal)
       .then((usage) => {
-        if (!controller.signal.aborted) {
+        if (!signal?.aborted) {
           setWorkspaceUsage(usage);
+          setUsageLoading(false);
         }
       })
       .catch(() => {
-        // The tab then says that there is nothing to show.
+        if (!signal?.aborted) {
+          setUsageError(true);
+          setUsageLoading(false);
+        }
       });
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    loadSecrets(controller.signal);
+    loadUsage(controller.signal);
     return () => controller.abort();
-  }, [loadSecrets]);
+  }, [loadSecrets, loadUsage]);
 
   // Clear transient notices on live locale change (Public+i18n m2)
   useEffect(() => {
@@ -202,6 +221,9 @@ export function SettingsView({
 
   const handleCreateSecret = (event: FormEvent): void => {
     event.preventDefault();
+    if (creatingSecret) {
+      return;
+    }
     const trimmedName = newName.trim();
     const domains = parseDomainsInput(newDomains);
     const secretVal = newValue;
@@ -212,6 +234,11 @@ export function SettingsView({
       domains.length === 0 ||
       secretVal.length === 0
     ) {
+      setSecretInvalid({
+        name: trimmedName.length === 0,
+        domains: domains.length === 0,
+        value: secretVal.length === 0,
+      });
       setSecretsError(
         tx(
           "Ad, en az bir alan adı ve gizli değer zorunludur.",
@@ -221,6 +248,7 @@ export function SettingsView({
       return;
     }
     setCreatingSecret(true);
+    setSecretInvalid(null);
     setSecretsError(null);
     setSecretsNotice(null);
     void createSecret({
@@ -244,6 +272,7 @@ export function SettingsView({
       .catch((err: unknown) => {
         const status = err instanceof ApiError ? err.status : null;
         const msg = err instanceof ApiError ? err.detail : null;
+        setSecretInvalid({ name: true });
         setSecretsError(formatSettingsErrorMessage(status, msg, locale));
         setCreatingSecret(false);
       });
@@ -255,15 +284,20 @@ export function SettingsView({
     setRotateDomains(item.allowed_domains.join(", "));
     setRotateValue("");
     setConfirmDeleteName(null);
+    setSecretInvalid(null);
     setSecretsError(null);
     setSecretsNotice(null);
   };
 
   const handleSaveRotate = (name: string): void => {
+    if (savingRotate) {
+      return;
+    }
     const domains = parseDomainsInput(rotateDomains);
     const nextVal = rotateValue;
     setRotateValue("");
     if (domains.length === 0 && nextVal.length === 0) {
+      setSecretInvalid({ rotate: true });
       setSecretsError(
         tx(
           "Güncellemek için yeni bir değer veya alan adı girin.",
@@ -273,6 +307,7 @@ export function SettingsView({
       return;
     }
     setSavingRotate(true);
+    setSecretInvalid(null);
     setSecretsError(null);
     setSecretsNotice(null);
     void updateSecret(name, {
@@ -294,12 +329,16 @@ export function SettingsView({
       .catch((err: unknown) => {
         const status = err instanceof ApiError ? err.status : null;
         const msg = err instanceof ApiError ? err.detail : null;
+        setSecretInvalid({ rotate: true });
         setSecretsError(formatSettingsErrorMessage(status, msg, locale));
         setSavingRotate(false);
       });
   };
 
   const handleDeleteSecret = (name: string): void => {
+    if (deletingName !== null) {
+      return;
+    }
     setDeletingName(name);
     setSecretsError(null);
     setSecretsNotice(null);
@@ -318,35 +357,6 @@ export function SettingsView({
         setSecretsError(formatSettingsErrorMessage(status, msg, locale));
         setDeletingName(null);
       });
-  };
-
-  const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>): void => {
-    const current = SETTINGS_TAB_ORDER.indexOf(activeTab);
-    const count = SETTINGS_TAB_ORDER.length;
-    let nextIndex: number;
-    // The list is vertical on a wide window and a wrapped row on a phone.
-    switch (event.key) {
-      case "ArrowDown":
-      case "ArrowRight":
-        nextIndex = (current + 1) % count;
-        break;
-      case "ArrowUp":
-      case "ArrowLeft":
-        nextIndex = (current - 1 + count) % count;
-        break;
-      case "Home":
-        nextIndex = 0;
-        break;
-      case "End":
-        nextIndex = count - 1;
-        break;
-      default:
-        return;
-    }
-    event.preventDefault();
-    const next = SETTINGS_TAB_ORDER[nextIndex] ?? "general";
-    setActiveTab(next);
-    tabRefs.current[next]?.focus();
   };
 
   const tabs: Readonly<
@@ -407,9 +417,49 @@ export function SettingsView({
     },
   };
 
-  const isFound = (tab: SettingsTab): boolean => {
-    const wanted = search.trim().toLocaleLowerCase(locale);
-    return `${tabs[tab].label} ${tabs[tab].lead}`.toLocaleLowerCase(locale).includes(wanted);
+  const wantedSearch = foldForSearch(search);
+  const isFound = (tab: SettingsTab): boolean =>
+    wantedSearch === "" ||
+    foldForSearch(`${tabs[tab].label} ${tabs[tab].lead}`).includes(wantedSearch);
+  const visibleTabs = SETTINGS_TAB_ORDER.filter(isFound);
+  const firstVisibleTab = visibleTabs[0] ?? null;
+
+  useEffect(() => {
+    if (firstVisibleTab !== null && !visibleTabs.includes(activeTab)) {
+      setActiveTab(firstVisibleTab);
+    }
+  }, [activeTab, firstVisibleTab, wantedSearch]);
+
+  const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>): void => {
+    if (visibleTabs.length === 0) {
+      return;
+    }
+    const current = Math.max(0, visibleTabs.indexOf(activeTab));
+    const count = visibleTabs.length;
+    let nextIndex: number;
+    // The list is vertical on a wide window and a wrapped row on a phone.
+    switch (event.key) {
+      case "ArrowDown":
+      case "ArrowRight":
+        nextIndex = (current + 1) % count;
+        break;
+      case "ArrowUp":
+      case "ArrowLeft":
+        nextIndex = (current - 1 + count) % count;
+        break;
+      case "Home":
+        nextIndex = 0;
+        break;
+      case "End":
+        nextIndex = count - 1;
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    const next = visibleTabs[nextIndex] ?? visibleTabs[0] ?? "general";
+    setActiveTab(next);
+    tabRefs.current[next]?.focus();
   };
 
   const renderPanelHead = (tab: SettingsTab): ReactNode => (
@@ -462,7 +512,9 @@ export function SettingsView({
         <label className="settings-search">
           <SearchIcon />
           <input
+            name="settings-search"
             type="search"
+            autoComplete="off"
             aria-label={tx("Ayarlarda ara", "Search settings")}
             placeholder={tx("Ara", "Search")}
             value={search}
@@ -488,7 +540,7 @@ export function SettingsView({
               aria-selected={activeTab === tab}
               aria-controls={`settings-panel-${tab}`}
               tabIndex={activeTab === tab ? 0 : -1}
-              data-autofocus={activeTab === tab ? "" : undefined}
+              data-autofocus={activeTab === tab && !showsList ? "" : undefined}
               hidden={!isFound(tab)}
               onClick={() => {
                 setActiveTab(tab);
@@ -502,6 +554,11 @@ export function SettingsView({
             </button>
           ))}
         </div>
+        {visibleTabs.length === 0 ? (
+          <p className="nav-empty" role="status">
+            {tx("Eşleşen ayar yok.", "No matching setting.")}
+          </p>
+        ) : null}
       </div>
 
       <div className="settings-main" hidden={showsList}>
@@ -537,6 +594,7 @@ export function SettingsView({
 
             {secretsError !== null ? (
               <div
+                id={secretErrorId}
                 className="state-banner state-banner--danger"
                 role="alert"
                 data-settings-error="secrets"
@@ -670,13 +728,17 @@ export function SettingsView({
                                 </label>
                                 <input
                                   id={`rotate-val-${item.secret_id}`}
+                                  name="rotate-secret-value"
                                   type="password"
                                   autoComplete="new-password"
                                   className="xray-input"
+                                  aria-invalid={secretInvalid?.rotate ? true : undefined}
+                                  aria-describedby={secretsError !== null && secretInvalid?.rotate ? secretErrorId : undefined}
                                   value={rotateValue}
-                                  onChange={(e) =>
-                                    setRotateValue(e.target.value)
-                                  }
+                                  onChange={(e) => {
+                                    setRotateValue(e.target.value);
+                                    if (secretInvalid !== null) setSecretInvalid(null);
+                                  }}
                                 />
                               </div>
                               <div className="xray-field">
@@ -685,12 +747,16 @@ export function SettingsView({
                                 </label>
                                 <input
                                   id={`rotate-dom-${item.secret_id}`}
+                                  name="rotate-secret-domains"
                                   type="text"
                                   className="xray-input"
+                                  aria-invalid={secretInvalid?.rotate ? true : undefined}
+                                  aria-describedby={secretsError !== null && secretInvalid?.rotate ? secretErrorId : undefined}
                                   value={rotateDomains}
-                                  onChange={(e) =>
-                                    setRotateDomains(e.target.value)
-                                  }
+                                  onChange={(e) => {
+                                    setRotateDomains(e.target.value);
+                                    if (secretInvalid !== null) setSecretInvalid(null);
+                                  }}
                                 />
                               </div>
                             </div>
@@ -767,11 +833,17 @@ export function SettingsView({
                   </label>
                   <input
                     id={secretNameId}
+                    name="secret-name"
                     type="text"
                     className="xray-input"
                     placeholder="portal_token"
+                    aria-invalid={secretInvalid?.name ? true : undefined}
+                    aria-describedby={secretsError !== null && secretInvalid?.name ? secretErrorId : undefined}
                     value={newName}
-                    onChange={(e) => setNewName(e.target.value)}
+                    onChange={(e) => {
+                      setNewName(e.target.value);
+                      if (secretInvalid !== null) setSecretInvalid(null);
+                    }}
                     required
                   />
                 </div>
@@ -780,6 +852,7 @@ export function SettingsView({
                   <label htmlFor={secretKindId}>{tx("Tür", "Kind")}</label>
                   <select
                     id={secretKindId}
+                    name="secret-kind"
                     className="xray-select"
                     value={newKind}
                     onChange={(e) => setNewKind(e.target.value as SecretKind)}
@@ -805,11 +878,17 @@ export function SettingsView({
                   </label>
                   <input
                     id={secretDomainsId}
+                    name="secret-domains"
                     type="text"
                     className="xray-input"
                     placeholder="example.org, portal.example.org"
+                    aria-invalid={secretInvalid?.domains ? true : undefined}
+                    aria-describedby={secretsError !== null && secretInvalid?.domains ? secretErrorId : undefined}
                     value={newDomains}
-                    onChange={(e) => setNewDomains(e.target.value)}
+                    onChange={(e) => {
+                      setNewDomains(e.target.value);
+                      if (secretInvalid !== null) setSecretInvalid(null);
+                    }}
                     required
                   />
                 </div>
@@ -820,11 +899,17 @@ export function SettingsView({
                   </label>
                   <input
                     id={secretValueId}
+                    name="secret-value"
                     type="password"
                     autoComplete="new-password"
                     className="xray-input"
+                    aria-invalid={secretInvalid?.value ? true : undefined}
+                    aria-describedby={secretsError !== null && secretInvalid?.value ? secretErrorId : undefined}
                     value={newValue}
-                    onChange={(e) => setNewValue(e.target.value)}
+                    onChange={(e) => {
+                      setNewValue(e.target.value);
+                      if (secretInvalid !== null) setSecretInvalid(null);
+                    }}
                     required
                   />
                 </div>
@@ -881,9 +966,6 @@ export function SettingsView({
                 aria-label={tx("Çalışma alanı kullanımı", "Workspace usage")}
                 data-workspace-usage="true"
               >
-                <header className="xray-card-head">
-                  <h2>{tx("Kullanım", "Usage")}</h2>
-                </header>
                 <div className="xray-kpi-row">
                   <div className="xray-kpi">
                     <span className="xray-kpi-label">
@@ -908,13 +990,28 @@ export function SettingsView({
                       {tx("Yapay zekâsız kontrol (30 gün)", "Checks without AI (30 days)")}
                     </span>
                     <strong className="xray-kpi-value num">
-                      {locale === "en"
-                        ? `${Math.round(workspaceUsage.steady_state_zero_cost_ratio * 100)}%`
-                        : `%${Math.round(workspaceUsage.steady_state_zero_cost_ratio * 100)}`}
+                      {(() => {
+                        const pct = Number.isFinite(workspaceUsage.steady_state_zero_cost_ratio)
+                          ? Math.round(workspaceUsage.steady_state_zero_cost_ratio * 100)
+                          : 0;
+                        return locale === "en" ? `${pct}%` : `%${pct}`;
+                      })()}
                     </strong>
                   </div>
                 </div>
               </section>
+            ) : usageLoading ? (
+              <p className="xray-empty">{tx("Yükleniyor…", "Loading…")}</p>
+            ) : usageError ? (
+              <div className="state-banner state-banner--danger" role="alert" data-settings-error="usage">
+                <AlertOctagonIcon />
+                <div className="state-banner-body">
+                  <p>{tx("Kullanım bilgileri okunamadı.", "Usage could not be read.")}</p>
+                </div>
+                <button type="button" className="btn quiet" onClick={() => loadUsage()}>
+                  {tx("Yeniden dene", "Try again")}
+                </button>
+              </div>
             ) : (
               <p className="xray-empty">{tx("Henüz kullanım bilgisi yok.", "No usage yet.")}</p>
             )}

@@ -60,10 +60,12 @@ export function PreferencesTab({ radars = [], now }: PreferencesTabProps) {
   const fieldId = useId();
   const weightId = useId();
   const scopeId = useId();
+  const rulesErrorId = useId();
 
   const [rules, setRules] = useState<readonly PreferenceRuleDTO[]>([]);
   const [rulesLoading, setRulesLoading] = useState(false);
   const [rulesError, setRulesError] = useState<string | null>(null);
+  const [invalidRuleField, setInvalidRuleField] = useState<"pattern" | "weight" | null>(null);
   const [rulesNotice, setRulesNotice] = useState<string | null>(null);
 
   const [newKind, setNewKind] = useState<RuleKind>("mute");
@@ -140,6 +142,7 @@ export function PreferencesTab({ radars = [], now }: PreferencesTabProps) {
     event.preventDefault();
     const trimmedPattern = newPattern.trim();
     if (trimmedPattern.length < 2) {
+      setInvalidRuleField("pattern");
       setRulesError(
         tx(
           "Anahtar ifade en az 2 karakter olmalıdır.",
@@ -154,6 +157,7 @@ export function PreferencesTab({ radars = [], now }: PreferencesTabProps) {
       newKind === "boost" &&
       (!Number.isFinite(parsedWeight) || parsedWeight <= 0 || parsedWeight > 1)
     ) {
+      setInvalidRuleField("weight");
       setRulesError(
         tx(
           "Öncelik ağırlığı 0,01 ile 1,00 arasında olmalıdır.",
@@ -164,6 +168,7 @@ export function PreferencesTab({ radars = [], now }: PreferencesTabProps) {
     }
 
     setCreatingRule(true);
+    setInvalidRuleField(null);
     setRulesError(null);
     setRulesNotice(null);
     void createPreferenceRule({
@@ -188,6 +193,7 @@ export function PreferencesTab({ radars = [], now }: PreferencesTabProps) {
       .catch((err: unknown) => {
         const status = err instanceof ApiError ? err.status : null;
         const msg = err instanceof ApiError ? err.detail : null;
+        setInvalidRuleField("pattern");
         setRulesError(
           formatPreferenceErrorMessage(status, msg, localeRef.current),
         );
@@ -469,7 +475,7 @@ export function PreferencesTab({ radars = [], now }: PreferencesTabProps) {
         </div>
 
         {rulesError !== null ? (
-          <div className="explore-alert explore-alert--danger" role="alert">
+          <div id={rulesErrorId} className="explore-alert explore-alert--danger" role="alert">
             <AlertOctagonIcon />
             <p className="explore-alert-text">{rulesError}</p>
           </div>
@@ -617,8 +623,13 @@ export function PreferencesTab({ radars = [], now }: PreferencesTabProps) {
                 type="text"
                 className="xray-input"
                 maxLength={160}
+                aria-invalid={invalidRuleField === "pattern" ? true : undefined}
+                aria-describedby={rulesError !== null && invalidRuleField === "pattern" ? rulesErrorId : undefined}
                 value={newPattern}
-                onChange={(e) => setNewPattern(e.target.value)}
+                onChange={(e) => {
+                  setNewPattern(e.target.value);
+                  if (invalidRuleField === "pattern") setInvalidRuleField(null);
+                }}
                 placeholder={tx("Örn: doktora bursu", "e.g. fellowship")}
                 disabled={creatingRule}
               />
@@ -652,8 +663,13 @@ export function PreferencesTab({ radars = [], now }: PreferencesTabProps) {
                   min="0.05"
                   max="1"
                   className="xray-input"
+                  aria-invalid={invalidRuleField === "weight" ? true : undefined}
+                  aria-describedby={rulesError !== null && invalidRuleField === "weight" ? rulesErrorId : undefined}
                   value={newWeight}
-                  onChange={(e) => setNewWeight(e.target.value)}
+                  onChange={(e) => {
+                    setNewWeight(e.target.value);
+                    if (invalidRuleField === "weight") setInvalidRuleField(null);
+                  }}
                   disabled={creatingRule}
                 />
               </div>
